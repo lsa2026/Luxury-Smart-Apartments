@@ -22,6 +22,22 @@ fresh, isolated_settings, flow = base.fresh, base.isolated_settings, base.flow
 pytestmark = pytest.mark.django_db
 
 
+def test_root_fractional_second_fence_is_never_rounded_early():
+    item = base.bare()
+    item.prepared_at_epoch = 1000
+    proof = base.physical(item, 1, total=1, state="unknown")
+    proof.update(
+        provider_message_id=None, wamid=None, observed_at_epoch=None, provider_attempted=None
+    )
+    frame = base.packet(item, [proof], total=1, fence="1970-01-01T00:16:45.200000Z")
+    frame["packet"]["automatic_basis"]["basis"] = "known_failure"
+    item.source_binding = attempts.merge(item, [frame], now_epoch=1010, website=True)
+    item.attempts_claimed, item.state = 1, "uncertain"
+    assert attempts.retry_not_before(item) == 1006
+    assert not attempts.automatic_ready(item, 1005)
+    assert attempts.automatic_ready(item, 1006)
+
+
 def known_http(flow, client, monkeypatch, *, basis, total=1):
     _, proof, history = flow
     assert base.post(client, proof).status_code == 200

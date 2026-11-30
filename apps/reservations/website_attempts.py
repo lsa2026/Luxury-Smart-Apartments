@@ -7,6 +7,7 @@ payment binding is retained separately from append-only evidence in the same JSO
 import json
 import re
 from hashlib import sha256
+from math import ceil
 
 from django.conf import settings
 from django.core import signing
@@ -224,7 +225,7 @@ def retry_not_before(expectation):
     # a provider event. Do not invent a signed observation for that outcome.
     lower = max(failures) + 5 if failures else expectation.prepared_at_epoch + 5
     return (
-        int(fence.timestamp())
+        ceil(fence.timestamp())
         if fence and timezone.is_aware(fence) and int(fence.timestamp()) >= lower
         else None
     )
