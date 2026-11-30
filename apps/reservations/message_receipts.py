@@ -549,6 +549,9 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None, physical
             from apps.payments.payment_request_source import consume_ack as consume_payment_ack
 
             consume_payment_ack(expectation)
+            from .website_attempts import attach
+
+            attach(expectation, facts)
             manager_bootstrap.finish(row, expectation, bootstrap)
             return "prepared"
         if (
@@ -569,6 +572,17 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None, physical
             if frames[0]["packet"]["attempts_claimed"] != proof.get("attempts_claimed"):
                 raise morning_attempts.Incomplete("receipt_scan_incomplete")
             return morning_attempts.import_frames(prior, frames)
+        from . import website_attempts
+
+        if website_attempts.active(prior):
+            frames = (
+                physical_frames
+                if physical_frames is not None
+                else morning_attempts.scan(request_id, capability)
+            )
+            if frames[0]["packet"]["attempts_claimed"] != proof.get("attempts_claimed"):
+                raise website_attempts.Incomplete("receipt_scan_incomplete")
+            return website_attempts.import_frames(prior, frames)
         claims = proof.get("attempts_claimed")
         if type(claims) is not int or claims not in {0, 1} or claims < prior.attempts_claimed:
             raise ValueError
@@ -762,6 +776,7 @@ def initial_binding_relay(request_id, binding_ref, capability):
 @sensitive_variables()
 def receipt(request):
     from . import morning07_attempt_http as morning_attempts
+    from . import website_attempts
 
     request._disable_google_integrations = True
     capability = request.META.pop("HTTP_X_LSA_RECEIPT_CAPABILITY", "")
@@ -814,7 +829,7 @@ def receipt(request):
         ).first()
         frames = (
             morning_attempts.scan(body["request_id"], capability)
-            if prior and morning_attempts.active(prior)
+            if prior and (morning_attempts.active(prior) or website_attempts.active(prior))
             else None
         )
         state = reconcile(
@@ -830,6 +845,10 @@ def receipt(request):
         ).first()
         if prior and morning_attempts.active(prior):
             extra = morning_attempts.refresh(prior.pk, capability, frames=frames)
+            if extra:
+                result["read_authorization"] = extra
+        elif prior and website_attempts.active(prior):
+            extra = website_attempts.refresh(prior.pk, capability, frames=frames)
             if extra:
                 result["read_authorization"] = extra
     except morning_attempts.Incomplete:

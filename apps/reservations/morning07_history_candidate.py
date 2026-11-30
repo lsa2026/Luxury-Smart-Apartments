@@ -48,29 +48,38 @@ def complete_known_failure(expectation):
     )
 
 
-def _physical(ref, rid):
-    child = re.fullmatch(r"backend19:morning-physical:([1-9][0-9]*):([0-9a-f]{64})(?::(.+))?", ref)
+def _physical(ref, rid, *, namespace="morning"):
+    child = re.fullmatch(
+        rf"backend19:{namespace}-physical:([1-9][0-9]*):([0-9a-f]{{64}})(?::(.+))?", ref
+    )
     if child:
         return int(child[1]), child[2], bool(child[3])
-    original = "backend19:morning-original:1:" + rid
+    original = f"backend19:{namespace}-original:1:" + rid
     if ref == original or ref.startswith(original + ":"):
         return 1, "original:" + rid, ref != original
     raise ValueError("s07_physical_namespace_mismatch")
 
 
-def merge(expectation, frames, *, now_epoch):
+def merge(expectation, frames, *, now_epoch, website=False):
     """Retain all signed observations and actual claim totals before projection.
 
     Every scan restarts at0 and visits every physical ordinal; a prior cursor
     cannot conceal a late D/R observation on an earlier physical attempt.
     """
     identity = expectation.identity
-    if identity.get("scenario") != "07" or identity.get("source_family") not in HEADERS:
+    namespace, history_key, maximum = "morning", "s07_attempt_history", 32767
+    if website:
+        from .website_attempts import active
+
+        if not active(expectation):
+            raise ValueError("website_history_scope_required")
+        namespace, history_key, maximum = "website", "website_attempt_history", 3
+    elif identity.get("scenario") != "07" or identity.get("source_family") not in HEADERS:
         raise ValueError("s07_history_scope_required")
     binding = deepcopy(expectation.source_binding)
-    if binding.get("morning_source_version") != "unified-morning-2":
+    if not website and binding.get("morning_source_version") != "unified-morning-2":
         raise ValueError("s07_no_historical_adoption")
-    history = deepcopy(binding.get("s07_attempt_history", {}))
+    history = deepcopy(binding.get(history_key, {}))
     entries = history.setdefault("physical", {})
     seen, after, total = set(), 0, None
     for index, frame in enumerate(frames):
@@ -78,11 +87,11 @@ def merge(expectation, frames, *, now_epoch):
         if (
             frame["after_ordinal"] != after
             or set(p) != KEYS
-            or p["contract_version"] != "yc19-morning-receipt-history-1"
+            or p["contract_version"] != f"yc19-{namespace}-receipt-history-1"
             or p["request_id"] != expectation.request_id
             or p["dispatch_allowed"] is not False
             or type(p["attempts_claimed"]) is not int
-            or not 0 <= p["attempts_claimed"] <= 32767
+            or not 0 <= p["attempts_claimed"] <= maximum
             or not isinstance(p["proofs"], list)
             or len(p["proofs"]) > 40
         ):
@@ -111,7 +120,7 @@ def merge(expectation, frames, *, now_epoch):
                 "retry_not_before",
                 "dispatch_allowed",
             }
-            or basis["contract_version"] != "yc19-morning-attempt-basis-1"
+            or basis["contract_version"] != f"yc19-{namespace}-attempt-basis-1"
             or basis["request_id"] != expectation.request_id
             or type(basis["total_attempts"]) is not int
             or basis["total_attempts"] != total
@@ -129,7 +138,7 @@ def merge(expectation, frames, *, now_epoch):
             ):
                 raise ValueError("s07_physical_binding_mismatch")
             ordinal, physical, signed = _physical(
-                proof["receipt_evidence_ref"], expectation.request_id
+                proof["receipt_evidence_ref"], expectation.request_id, namespace=namespace
             )
             if not after < ordinal <= total:
                 raise ValueError("s07_physical_ordinal_mismatch")
@@ -223,8 +232,10 @@ def merge(expectation, frames, *, now_epoch):
         any_delivered_or_read=any_dr,
         any_signed_sent=any(o["state"] == "sent" for o in all_observations),
     )
+    if website:
+        history["automatic_basis"] = deepcopy(basis)
     history["history_sha256"] = sha256(
         json.dumps(entries, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
-    binding["s07_attempt_history"] = history
+    binding[history_key] = history
     return binding
