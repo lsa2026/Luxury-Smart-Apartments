@@ -752,8 +752,10 @@ def project_receipt(expectation):
     delivery.provider_message_id = provider or ""
     delivery.sent_at = delivery.sent_at or (timezone.now() if provider else None)
     delivery.save(update_fields=["status", "provider_message_id", "sent_at"])
+    from apps.reservations.website_attempts import canonical_failure
+
     if state in {"failed", "uncertain"} and (
-        not _physical(expectation) or state == "uncertain" or expectation.attempts_claimed >= 3
+        not _physical(expectation) or state == "uncertain" and not canonical_failure(expectation)
     ):
         alert(delivery.pk, "rejected" if state == "failed" else "uncertain")
 

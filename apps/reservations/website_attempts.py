@@ -7,6 +7,7 @@ payment binding is retained separately from append-only evidence in the same JSO
 import json
 import re
 from hashlib import sha256
+from math import ceil
 
 from django.conf import settings
 from django.core import signing
@@ -21,7 +22,14 @@ from .morning07_history_candidate import merge
 VERSION = "unified-website-2"
 MARKER = "shared_website_source_version"
 HISTORY = "website_attempt_history"
-PRIVATE_KEYS = {MARKER, HISTORY, "website_retry_wakes", "website_wake_pending"}
+PRIVATE_KEYS = {
+    MARKER,
+    HISTORY,
+    "website_retry_wakes",
+    "website_wake_pending",
+    "website_failure_followup",
+    "website_notice_pending",
+}
 SALT = "reservations.website.attempt-read.v1"
 PAYLOAD_CONTRACT = "site01-website-attempt-read-1"
 RESPONSE_CONTRACT = "site01-website-read-authorization-1"
@@ -168,6 +176,61 @@ def _identity(expectation, facts, family):
     return identity
 
 
+def canonical_failure(expectation):
+    """Authenticated Root basis, distinct from a signed provider observation."""
+    if not active(expectation):
+        return False
+    total = expectation.attempts_claimed
+    h = expectation.source_binding.get(HISTORY, {})
+    b = h.get("automatic_basis", {})
+    return bool(
+        1 <= total <= 3
+        and h.get("complete_through_ordinal") == total
+        and h.get("any_signed_sent") is False
+        and h.get("any_delivered_or_read") is False
+        and b.get("contract_version") == "yc19-website-attempt-basis-1"
+        and b.get("request_id") == expectation.request_id
+        and b.get("total_attempts") == total
+        and b.get("state") in {"ready", "waiting", "exhausted"}
+        and b.get("dispatch_allowed") is False
+        and (
+            b.get("basis") in {"known_failure", "known_prepost_failure"}
+            or b.get("basis") == "known_failed"
+            and h.get("current_state") == "known_failed"
+        )
+    )
+
+
+def retry_not_before(expectation):
+    if not canonical_failure(expectation) or expectation.attempts_claimed >= 3:
+        return None
+    h = expectation.source_binding[HISTORY]
+    b = h["automatic_basis"]
+    if (
+        b["state"] not in {"ready", "waiting"}
+        or b.get("next_attempt_ordinal") != expectation.attempts_claimed + 1
+    ):
+        return None
+    try:
+        fence = parse_datetime(b["retry_not_before"])
+    except (TypeError, ValueError, KeyError):
+        return None
+    failures = [
+        o["observed_at_epoch"]
+        for row in h["physical"].values()
+        for o in row["observations"]
+        if o["state"] == "failed"
+    ]
+    # Root owns the five-second clock for known HTTP/prePOST failure without
+    # a provider event. Do not invent a signed observation for that outcome.
+    lower = max(failures) + 5 if failures else expectation.prepared_at_epoch + 5
+    return (
+        ceil(fence.timestamp())
+        if fence and timezone.is_aware(fence) and int(fence.timestamp()) >= lower
+        else None
+    )
+
+
 def automatic_ready(expectation, now_epoch):
     if not active(expectation) or not 0 <= expectation.attempts_claimed < 3:
         return False
@@ -186,24 +249,8 @@ def automatic_ready(expectation, now_epoch):
         return False
     if total == 0:
         return expectation.state == "prepared" and history.get("current_state") == "prepared"
-    if expectation.state != "failed" or history.get("current_state") != "known_failed":
-        return False
-    failures = [
-        o["observed_at_epoch"]
-        for row in history["physical"].values()
-        for o in row["observations"]
-        if o["state"] == "failed"
-    ]
-    try:
-        fence = parse_datetime(basis["retry_not_before"])
-    except (TypeError, ValueError, KeyError):
-        return False
-    return bool(
-        failures
-        and fence
-        and timezone.is_aware(fence)
-        and max(failures) + 5 <= int(fence.timestamp()) <= now_epoch
-    )
+    fence = retry_not_before(expectation)
+    return fence is not None and fence <= now_epoch
 
 
 def issue(expectation, facts, *, now_epoch):

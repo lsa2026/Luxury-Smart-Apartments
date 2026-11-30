@@ -126,6 +126,9 @@ jobs:
           tests/test_reservation_payment_links.py
           tests/test_payment_request_source.py
           tests/test_website_physical_attempts.py
+          tests/test_website_failure_followup.py
+          tests/test_website_ack_recovery.py
+          tests/test_website_canonical_failure.py
           tests/test_payment_link_revisions.py
           tests/test_revised_payment_flow.py
           tests/test_payment_link_purchase_receipts.py
