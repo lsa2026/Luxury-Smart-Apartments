@@ -707,16 +707,21 @@ def initial_binding_relay(request_id, binding_ref, capability):
     if scenario in {"01", "02"}:
         from . import website_attempts
 
-        prior = WebsiteMessageExpectation.objects.filter(
-            request_id=request_id,
-            prepare_ref=proof.get("prepare_ref"),
-            prepared_at_epoch=proof.get("prepared_at_epoch"),
-            attempts_claimed=0,
-            state="prepared",
-            relay__scenario=scenario,
-            relay__state="accepted",
-            relay__request_id=request_id,
-        ).first()
+        prior = (
+            WebsiteMessageExpectation.objects.filter(
+                request_id=request_id,
+                prepare_ref=proof.get("prepare_ref"),
+                prepared_at_epoch=proof.get("prepared_at_epoch"),
+                attempts_claimed=0,
+                state="prepared",
+                relay__scenario=scenario,
+            )
+            .filter(
+                Q(relay__state="accepted", relay__request_id=request_id)
+                | Q(relay__state="forwarding", relay__request_id="")
+            )
+            .first()
+        )
         if (
             website_attempts.active(prior)
             and prior.identity == {key: proof.get(key) for key in IDENTITY_FIELDS}
@@ -727,6 +732,12 @@ def initial_binding_relay(request_id, binding_ref, capability):
             # A repeated authenticated ACK0 resolves its original pristine
             # expectation; refresh still requires current source/finance.
             return prior.relay_id
+        if WebsiteMessageExpectation.objects.filter(
+            request_id=request_id,
+            relay__scenario=scenario,
+            source_binding__shared_website_source_version=website_attempts.VERSION,
+        ).exists():
+            raise ValueError("website_ack0_existing_binding_not_pristine")
     if scenario == "01":
         from apps.payments.payment_request_source import initial_relay
 

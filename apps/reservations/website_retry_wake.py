@@ -13,37 +13,12 @@ def capture(expectation):
     binding = expectation.source_binding
     wakes = binding.setdefault("website_retry_wakes", {})
     history = binding.get(attempts.HISTORY, {})
-    basis = history.get("automatic_basis", {})
     total = expectation.attempts_claimed
-    if not (
-        attempts.active(expectation)
-        and expectation.state == "failed"
-        and 1 <= total < 3
-        and history.get("any_signed_sent") is False
-        and history.get("any_delivered_or_read") is False
-        and history.get("current_state") == "known_failed"
-        and basis.get("state") in {"ready", "waiting"}
-        and basis.get("total_attempts") == total
-        and basis.get("next_attempt_ordinal") == total + 1
-    ):
+    fence = attempts.retry_not_before(expectation)
+    if fence is None:
         for wake in wakes.values():
             if wake["state"] == "pending":
                 wake["state"] = "cancelled"
-        binding["website_wake_pending"] = False
-        return
-    from django.utils.dateparse import parse_datetime
-
-    try:
-        fence = parse_datetime(basis["retry_not_before"])
-    except (KeyError, ValueError, TypeError):
-        fence = None
-    observed = [
-        o["observed_at_epoch"]
-        for p in history["physical"].values()
-        for o in p["observations"]
-        if o["state"] == "failed"
-    ]
-    if not fence or not timezone.is_aware(fence) or not observed:
         binding["website_wake_pending"] = False
         return
     wake = wakes.setdefault(
@@ -52,10 +27,12 @@ def capture(expectation):
             "contract_version": "site01-website-retry-wake-1",
             "next_attempt_ordinal": total + 1,
             "basis_history_sha256": history["history_sha256"],
-            "not_before_epoch": max(int(fence.timestamp()), max(observed) + 5),
+            "not_before_epoch": fence,
             "state": "pending",
         },
     )
+    if wake["state"] == "pending":
+        wake["not_before_epoch"] = max(wake["not_before_epoch"], fence)
     binding["website_wake_pending"] = wake["state"] == "pending"
 
 
@@ -164,7 +141,9 @@ def failure_notice_needed(expectation):
     h = expectation.source_binding.get(attempts.HISTORY, {})
     if h.get("complete_through_ordinal") != expectation.attempts_claimed:
         return False
-    if expectation.attempts_claimed == 3 and h.get("current_state") == "known_failed":
+    if expectation.attempts_claimed == 3 and (
+        h.get("current_state") == "known_failed" or attempts.canonical_failure(expectation)
+    ):
         return True
     for physical in h.get("physical", {}).values():
         observations = physical.get("observations", [])

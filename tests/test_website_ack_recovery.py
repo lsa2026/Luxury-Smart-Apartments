@@ -18,11 +18,13 @@ pytestmark = pytest.mark.django_db
 
 
 @pytest.mark.parametrize("change", [None, "prepare", "identity", "physical"])
-def test_repeated_ack0_retains_original_pristine_expectation(flow, client, change):
+@pytest.mark.parametrize("relay_state", ["accepted", "forwarding"])
+def test_repeated_ack0_retains_original_pristine_expectation(flow, client, change, relay_state):
     row, proof, _ = flow
     assert base.post(client, proof).status_code == 200
     prior = WebsiteMessageExpectation.objects.get()
-    row.state, row.request_id = "accepted", proof["request_id"]
+    row.state = relay_state
+    row.request_id = proof["request_id"] if relay_state == "accepted" else ""
     row.save(update_fields=["state", "request_id"])
     if change == "prepare":
         proof["prepare_ref"] = "c" * 64
@@ -45,4 +47,5 @@ def test_repeated_ack0_retains_original_pristine_expectation(flow, client, chang
         assert response.json()["read_authorization"]["next_attempt_ordinal"] == 1
     assert WebsiteMessageExpectation.objects.count() == 1
     row.refresh_from_db()
-    assert row.state == "accepted" and row.request_id == proof["request_id"]
+    assert row.state == relay_state
+    assert row.request_id == (proof["request_id"] if relay_state == "accepted" else "")
