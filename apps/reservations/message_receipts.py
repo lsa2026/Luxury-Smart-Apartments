@@ -10,6 +10,7 @@ from uuid import UUID
 
 import httpx
 from django.conf import settings
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from django.views.decorators.csrf import csrf_exempt
@@ -294,7 +295,10 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None, physical
         pk=row_id, message_type="loyalty_invitation"
     ).exists()
     with source_lock(is_loyalty=is_loyalty):
+        from . import morning07_manager_bootstrap as manager_bootstrap
+
         row = relay.WebsiteMessageRelay.objects.select_for_update().get(pk=row_id)
+        bootstrap = None
         prior = (
             WebsiteMessageExpectation.objects.select_for_update()
             .filter(request_id=request_id)
@@ -329,6 +333,8 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None, physical
                 else relay.enabled()
             ):
                 return "held"
+            if before:
+                bootstrap = manager_bootstrap.begin(row, proof, render_source)
             current = relay.current_event(row)
             if current is None:
                 raise ValueError
@@ -358,6 +364,7 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None, physical
                     )
                 if not facts:
                     raise ValueError
+            manager_bootstrap.validate(bootstrap, facts)
             identity = verified_identity(proof, facts, request_id)
             language = (
                 facts["language"]
@@ -374,6 +381,7 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None, physical
                 and render_source.get("contract_version") == "yc19-render-source-view-2"
             )
             if version2 and not getattr(settings, "MESSAGE_SOURCE_V2_ENABLED", False):
+                manager_bootstrap.restore(row, bootstrap)
                 return "held"
             if version2 and identity["waba_id"] != "2075336595945655":
                 raise ValueError
@@ -381,7 +389,9 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None, physical
                 "yc19-render-source-view-2" if version2 else "yc19-render-source-view-1"
             )
             provenance = (
-                "authenticated_source01_review+private_runtime_rpc_review_policy20"
+                "private_runtime_rpc_source20_manager_prepare_only"
+                if bootstrap is not None
+                else "authenticated_source01_review+private_runtime_rpc_review_policy20"
                 if version2
                 and facts["source_message_type"]
                 in {"review_followup_1", "review_followup_2", "review_followup_3"}
@@ -400,16 +410,19 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None, physical
             if before and (
                 not isinstance(render_source, dict)
                 or set(render_source)
-                != {
-                    "contract_version",
-                    "request_id",
-                    "prepare_ref",
-                    "prepared_at_epoch",
-                    "context",
-                    "source_provenance",
-                    "domain_recheck_required",
-                    "dispatch_allowed",
-                }
+                != (
+                    {
+                        "contract_version",
+                        "request_id",
+                        "prepare_ref",
+                        "prepared_at_epoch",
+                        "context",
+                        "source_provenance",
+                        "domain_recheck_required",
+                        "dispatch_allowed",
+                    }
+                    | ({"manager_retry_admission"} if bootstrap is not None else set())
+                )
                 or render_source.get("contract_version") != render_contract
                 or render_source.get("request_id") != request_id
                 or render_source.get("prepare_ref") != proof.get("prepare_ref")
@@ -420,6 +433,7 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None, physical
             ):
                 raise ValueError
             if not before or row.state != "forwarding" or facts["domain_authorized"] is not True:
+                manager_bootstrap.restore(row, bootstrap)
                 return "held"
             if version2:
                 from .website_template_policy_v2 import policy_from_source
@@ -443,6 +457,7 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None, physical
                     event, facts, render_source.get("context") if before else None
                 )
             if not policy:
+                manager_bootstrap.restore(row, bootstrap)
                 return "held"
             now = int(timezone.now().timestamp())
             prepared_at = proof.get("prepared_at_epoch")
@@ -534,6 +549,7 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None, physical
             from apps.payments.payment_request_source import consume_ack as consume_payment_ack
 
             consume_payment_ack(expectation)
+            manager_bootstrap.finish(row, expectation, bootstrap)
             return "prepared"
         if (
             prior.relay_id != row.pk
@@ -701,6 +717,26 @@ def initial_binding_relay(request_id, binding_ref, capability):
         or not re.fullmatch(r"[a-f0-9]{64}", proof["job_sha256"])
     ):
         raise ValueError
+    if scenario == "07":
+        # Recover a lost manager ACK0 response without reopening any relay or
+        # replacing its expectation. The same proof capability must still
+        # authenticate the exact pristine binding/prepare and original job.
+        existing = WebsiteMessageExpectation.objects.filter(
+            request_id=request_id,
+            identity__binding_ref=binding_ref,
+            identity__job_sha256=proof["job_sha256"],
+            prepare_ref=proof.get("prepare_ref"),
+            prepared_at_epoch=proof.get("prepared_at_epoch"),
+            attempts_claimed=0,
+            state="prepared",
+            relay__scenario="07",
+            relay__stay_id=stay_id,
+            relay__event_id=event_id,
+            relay__state="accepted",
+            source_binding__s07_manager_bootstrap__contract_version="site01-morning07-manager-bootstrap-1",
+        ).first()
+        if existing is not None:
+            return existing.relay_id
     rows = list(
         relay.WebsiteMessageRelay.objects.filter(
             scenario=scenario,
@@ -710,8 +746,12 @@ def initial_binding_relay(request_id, binding_ref, capability):
             message_type=proof.get("source_message_type"),
             revision=proof["reservation_revision"],
             job_sha256=proof["job_sha256"],
-            state="forwarding",
-        ).values_list("pk", flat=True)[:2]
+        )
+        .filter(
+            Q(state="forwarding")
+            | Q(scenario="07", recipient_epoch_id__isnull=False, state__in=["pending", "held"])
+        )
+        .values_list("pk", flat=True)[:2]
     )
     if len(rows) != 1:
         raise ValueError
