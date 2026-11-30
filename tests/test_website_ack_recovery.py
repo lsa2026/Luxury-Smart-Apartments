@@ -3,6 +3,7 @@ import json
 import pytest
 from django.urls import reverse
 
+from apps.reservations import message_receipts as receipts
 from apps.reservations.message_receipt_models import WebsiteMessageExpectation
 from tests import test_website_physical_attempts as base
 
@@ -17,11 +18,32 @@ fresh, isolated_settings, flow = base.fresh, base.isolated_settings, base.flow
 pytestmark = pytest.mark.django_db
 
 
+def expire_views(monkeypatch):
+    original = receipts.fetch
+
+    def fetch(rid, cap, **view):
+        if view.get("content") or view.get("render_source"):
+            raise ValueError("active_source_preparation_required")
+        return original(rid, cap, **view)
+
+    monkeypatch.setattr(receipts, "fetch", fetch)
+
+
+def test_first_ack_cannot_skip_independent_active_source_views(flow, client, monkeypatch):
+    _, proof, _ = flow
+    expire_views(monkeypatch)
+    assert base.post(client, proof).status_code == 409
+    assert not WebsiteMessageExpectation.objects.exists()
+
+
 @pytest.mark.parametrize("change", [None, "prepare", "identity", "physical"])
 @pytest.mark.parametrize("relay_state", ["accepted", "forwarding"])
-def test_repeated_ack0_retains_original_pristine_expectation(flow, client, change, relay_state):
+def test_repeated_ack0_retains_original_pristine_expectation(
+    flow, client, monkeypatch, change, relay_state
+):
     row, proof, _ = flow
     assert base.post(client, proof).status_code == 200
+    expire_views(monkeypatch)
     prior = WebsiteMessageExpectation.objects.get()
     row.state = relay_state
     row.request_id = proof["request_id"] if relay_state == "accepted" else ""

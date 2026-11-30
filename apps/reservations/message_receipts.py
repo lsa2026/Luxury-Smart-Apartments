@@ -287,8 +287,20 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None, physical
         and proof["attempts_claimed"] == 0
         and proof.get("provider_attempted") is False
     )
-    planned = fetch(request_id, capability, content=True) if before else None
-    render_source = fetch(request_id, capability, render_source=True) if before else None
+    from .website_attempts import active as website_profile
+
+    # A repeated ACK0 may outlive Root's active render view. The existing
+    # independently verified Website binding is checked again under the lock;
+    # it neither needs nor consumes that view a second time. Initial ACK0 and
+    # all other source profiles retain their original view requirements.
+    persisted_website = before and website_profile(
+        WebsiteMessageExpectation.objects.filter(
+            request_id=request_id, relay_id=row_id, attempts_claimed=0, state="prepared"
+        ).first()
+    )
+    need_view = before and not persisted_website
+    planned = fetch(request_id, capability, content=True) if need_view else None
+    render_source = fetch(request_id, capability, render_source=True) if need_view else None
     from .website_loyalty_source_v2 import source_lock
 
     is_loyalty = relay.WebsiteMessageRelay.objects.filter(
