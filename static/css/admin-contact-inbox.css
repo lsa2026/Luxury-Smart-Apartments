@@ -63,3 +63,5 @@
   .lsa-contact__reply-form select { max-width: none; }
   .lsa-contact__body { font-size: 16px; }
 }
+.lsa-contact__translation{margin-block:1rem;padding:1rem;background:#f0f5f1;border-inline-start:3px solid #b79a42;border-radius:.6rem;overflow-wrap:anywhere}
+.lsa-contact__translation h3{margin-block:0 .6rem}

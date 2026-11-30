@@ -8,6 +8,7 @@ import pytest
 from django.contrib.staticfiles import finders
 from django.urls import reverse
 
+from apps.core.contact_translation import translations_for
 from tests import test_contact_workspace as workspace
 from tests.test_phase9_notifications import make_contact
 
@@ -43,7 +44,7 @@ def _standalone(html):
     return re.sub(r'src="/static/([^"]+)"', image, html)
 
 
-def test_render_contact_layout(client, tmp_path, settings):
+def test_render_contact_layout(client, owner, tmp_path, settings):
     settings.OPERATIONS_EMAIL = "business@example.invalid"
     rows = [
         make_contact(
@@ -61,6 +62,13 @@ def test_render_contact_layout(client, tmp_path, settings):
     ]
     output = Path(os.environ.get("LSA_CONTACT_VISUAL_DIR", tmp_path))
     output.mkdir(parents=True, exist_ok=True)
+    for job in translations_for(rows, owner).values():
+        job.status = "ready"
+        job.translated_subject = "استفسار عن الإقامة والخدمات المتاحة"
+        job.body = "أود معرفة الخدمات والأسعار وشروط الوصول لإقامة عائلية في الرياض."
+        job.detected_language = "ar"
+        job.detected_language_name_ar = "العربية"
+        job.save()
     for name, url in (
         ("detail", reverse("admin:core_contactmessage_change", args=[rows[1].pk])),
         ("list", reverse("admin:core_contactmessage_changelist")),

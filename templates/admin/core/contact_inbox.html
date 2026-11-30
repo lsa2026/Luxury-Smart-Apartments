@@ -1,5 +1,7 @@
 {% extends "admin/core/contact_base.html" %}
 {% load tz %}
+{% load static %}
+{% block extrahead %}{{ block.super }}<script src="{% static 'js/admin-contact-draft.js' %}" defer></script>{% endblock %}
 {% block content %}
 <main class="lsa-contact" dir="rtl">
   <header class="lsa-contact__header"><div><p class="lsa-contact__eyebrow">تواصل معنا</p><h1>رسائل التواصل</h1><p>رسائل زوار الموقع ومتابعة الردود، في مكان واحد.</p></div><span class="lsa-contact__badge">{{ new_count }} رسالة جديدة</span></header>
@@ -13,7 +15,13 @@
     {% for row in rows %}<a class="lsa-contact__row" href="{{ row.url }}">
       <div class="lsa-contact__row-head"><strong dir="auto">{{ row.item.subject }}</strong><span class="lsa-contact__status lsa-contact__status--{{ row.item.status }}">{{ row.status_label }}</span></div>
       <p class="lsa-contact__sender"><span dir="auto">{{ row.item.name }}</span><bdi>{{ row.item.email }}</bdi></p>
-      <p class="lsa-contact__snippet" dir="auto">{{ row.item.message|truncatechars:180 }}</p>
+      <div class="lsa-contact__translation" lang="ar" dir="rtl" data-contact-translation="{{ row.item.pk }}" data-translation-state="{{ row.translation.status }}" data-translation-preview>
+        <p class="lsa-contact__eyebrow">ترجمة سما إلى العربية</p>
+        <strong data-translation-subject{% if row.translation.status != 'ready' %} hidden{% endif %}>{{ row.translation.translated_subject }}</strong>
+        <p class="lsa-contact__snippet" data-translation-body{% if row.translation.status != 'ready' %} hidden{% endif %}>{{ row.translation.body|truncatechars:220 }}</p>
+        <p class="lsa-contact__muted" data-translation-status{% if row.translation.status == 'ready' %} hidden{% endif %}>{% if row.translation.status == 'failed' %}تعذرت الترجمة؛ افتح الرسالة لإعادة المحاولة.{% else %}سما تترجم السؤال إلى العربية…{% endif %}</p>
+      </div>
+      <p class="lsa-contact__snippet" dir="auto" aria-label="النص الأصلي">{{ row.item.message|truncatechars:180 }}</p>
       <div class="lsa-contact__row-foot"><time>{% timezone "Asia/Riyadh" %}{{ row.item.created_at|date:"Y/m/d H:i" }}{% endtimezone %} · الرياض</time><span>فتح الرسالة ←</span></div>
     </a>{% empty %}<div class="lsa-contact__empty"><h2>لا توجد رسائل في هذا العرض</h2><p>جرّب بحثًا آخر أو اختر «كل الحالات».</p></div>{% endfor %}
   </section>
