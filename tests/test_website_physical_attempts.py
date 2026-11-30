@@ -549,6 +549,30 @@ def test_old_cutover_does_not_mark_unbound_existing_resource(flow, settings):
     assert attempts.selected(row) is True
 
 
+def test_pause_cannot_reenable_the_legacy_initial_read_capability(flow, client, settings):
+    row, proof, history = flow
+    if row.scenario == "01":
+        capability = payment_tests.source.read_capability(row)
+        path = "integrations:payment_request_source_authorization"
+        header = "HTTP_X_LSA_PAYMENT_REQUEST_TOKEN"
+    else:
+        from apps.reservations.models import StayExtensionEvent
+
+        extension = StayExtensionEvent.objects.get(pk=row.event_id).extension
+        capability = extension_tests.ext.read_capability(row, extension)
+        path = "integrations:extension_checkout_source_authorization"
+        header = "HTTP_X_LSA_EXTENSION_TOKEN"
+    assert post(client, proof).status_code == 200
+    settings.MESSAGE_SHARED_WEBSITE_ATTEMPTS_ENABLED = False
+    result = client.post(
+        reverse(path),
+        data=json.dumps({"job_sha256": row.job_sha256}),
+        content_type="application/json",
+        **{header: capability},
+    )
+    assert result.status_code == 404
+
+
 @pytest.mark.django_db(transaction=True)
 def test_concurrent_receipt_import_retains_one_wake_and_one_logical_binding(
     flow, client, monkeypatch

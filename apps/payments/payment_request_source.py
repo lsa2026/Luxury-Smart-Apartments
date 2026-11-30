@@ -588,7 +588,7 @@ def authorization(request):
                 source_binding_sha256=claims["binding"],
             )
             _, facts = facts_for_row(row)
-            if website_attempts.bound_current(row):
+            if website_attempts.bound_profile(row):
                 raise ValueError("website_fresh_bound_read_required")
     except Exception:
         return source.response({"code": "unavailable", "dispatch_allowed": False}, 404)

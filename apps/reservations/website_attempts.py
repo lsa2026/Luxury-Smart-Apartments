@@ -111,14 +111,19 @@ def attach(expectation, facts):
         expectation.save(update_fields=["source_binding"])
 
 
-def bound_current(row):
-    """Identity/current finance are verified by callers; this only selects scope."""
+def bound_profile(row):
     from .message_receipt_models import WebsiteMessageExpectation
 
     prior = WebsiteMessageExpectation.objects.filter(relay=row).first()
+    return prior if active(prior) else None
+
+
+def bound_current(row):
+    """Identity/current finance are verified by callers; this only selects scope."""
+    prior = bound_profile(row)
     return bool(
         enabled()
-        and active(prior)
+        and prior
         and (prior.request_id == row.request_id or not row.request_id and row.state == "forwarding")
     )
 

@@ -447,7 +447,7 @@ def authorization(request):
                 message_type="reminder_checkout",
             )
             event, facts = facts_for_row(row)
-            if website_attempts.bound_current(row):
+            if website_attempts.bound_profile(row):
                 raise ValueError("website_fresh_bound_read_required")
             if (
                 str(event.extension_id) != claims["extension_id"]
