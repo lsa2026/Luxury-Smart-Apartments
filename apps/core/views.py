@@ -215,6 +215,9 @@ class ContactView(View):
         )
 
     def post(self, request: HttpRequest) -> HttpResponse:
+        # Unpublishing the contact page must also reject direct/previously
+        # loaded form submissions before saving a message or queuing mail.
+        get_object_or_404(SitePage, slug="contact", is_published=True)
         if is_rate_limited(
             request,
             scope="contact",
