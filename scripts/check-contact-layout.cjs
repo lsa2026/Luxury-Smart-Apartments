@@ -83,12 +83,20 @@ const { pathToFileURL } = require("node:url");
           width: window.innerWidth,
           scrollWidth: document.documentElement.scrollWidth,
           smallTargets: [...document.querySelectorAll(".lsa-contact__button, .morning-payment-send .lsa-btn")]
-            .filter(el => el.getBoundingClientRect().height < 44).length,
+            .filter(el => el.getClientRects().length && el.getBoundingClientRect().height < 44).length,
         }));
         if (layout.scrollWidth > layout.width + 1 || layout.smallTargets) {
           throw new Error(`${name} ${width}: invalid layout ${JSON.stringify(layout)}`);
         }
         if (name === "detail") {
+          const retry = page.locator('[data-translation-retry]');
+          if (await retry.count()) {
+            await retry.evaluate(el => { el.hidden = false; });
+            const button = await retry.locator('button').boundingBox();
+            if (!button || button.height < 44) throw new Error('Translation retry target is too small');
+            if (await page.evaluate(() => document.documentElement.scrollWidth) > width + 1) throw new Error('Translation retry overflows');
+            await retry.evaluate(el => { el.hidden = true; });
+          }
           if (await page.locator('[rel="next"]').count() !== 1) throw new Error("Next message missing");
           if (await page.locator('[rel="prev"]').count() !== 1) throw new Error("Previous message missing");
           await page.locator("#id_body").fill("مسودة تجريبية للمراجعة فقط");
