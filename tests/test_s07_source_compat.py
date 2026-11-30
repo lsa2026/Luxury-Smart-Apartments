@@ -28,9 +28,17 @@ from tests import test_website_review_source_v2 as review_tests
 
 isolated = morning_tests.isolated
 flags = host_tests.flags
-record = auth_tests.record
 campaign = review_tests.campaign
 pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(params=["07", "08"])
+def record(request, settings, monkeypatch):
+    # This module also imports the morning isolated context guard. Restore the
+    # nested source fixture patches before that guard exits, irrespective of
+    # the shared monkeypatch fixture's teardown ordering in a broad test run.
+    with monkeypatch.context() as scoped:
+        yield auth_tests.record.__wrapped__(request, settings, scoped)
 
 
 def export(name, data):
