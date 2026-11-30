@@ -58,6 +58,9 @@ def import_frames(expectation, frames):
     expectation.wamid = selected.get("wamid") or ""
     expectation.receipt_evidence_ref = selected.get("receipt_evidence_ref") or ""
     expectation.observed_at_epoch = selected.get("observed_at_epoch")
+    from .morning07_retry_wake import capture
+
+    capture(expectation)
     expectation.save(
         update_fields=[
             "source_binding",

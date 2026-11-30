@@ -47,7 +47,9 @@ def marked(linked, settings, monkeypatch):
     settings.SITE_BASE_URL = "https://luxurysmartapartments.com"
     settings.MORNING07_UNIFIED_SOURCE_ENABLED = True
     monkeypatch.setattr(invitation, "ready", lambda: True)
-    monkeypatch.setattr("httpx.Client.request", lambda *a, **k: pytest.fail("network forbidden"))
+    # The isolated fixture already guards live HTTP. Stacking a monkeypatch
+    # over its context patch can restore that mock after the context exits and
+    # leak it into unrelated MockTransport tests in a full-suite run.
     with transaction.atomic():
         rows = core.register(event)
     assert len(rows) == 4
@@ -264,6 +266,11 @@ def test_actual_independent_ack_retains_site_snapshot_across_personal_update(
     assert retained["render_source_event_id"] == str(original.pk)
     assert retained["trusted_render_variables"]["guest_name"] == original.payload["guest_name"]
     assert retained["latest_data_event_id"] == str(current.pk)
+    assert retained["source_snapshot"]["guest_name"] == current.payload["guest_name"]
+    assert retained["source_snapshot"]["guest_email"] == current.payload["guest_email"]
+    assert retained["source_snapshot"]["source_event_id"] == str(current.pk)
+    assert retained["source_snapshot"]["booking_verified"] is True
+    assert retained["source_snapshot"]["hostaway_reservation_id"]
     assert retained["reservation_revision"] == str(original.revision)
     assert receipts.reconcile(row.pk, proof["request_id"], "synthetic-receipt-cap") == "prepared"
     assert WebsiteMessageExpectation.objects.count() == 1
@@ -487,6 +494,8 @@ def test_original_slot_read_token_keeps_dispatch_identity_after_personal_data_ch
     assert facts["reservation_revision"] == "1"
     assert facts["source_event_key"] == f"website:07:core:{first.pk}"
     assert facts["latest_data_event_id"] == str(current.pk)
+    assert facts["source_snapshot"]["source_event_id"] == str(current.pk)
+    assert facts["source_snapshot"]["guest_name"] == current.payload["guest_name"]
     assert facts["domain_authorized"] is True
     assert "no-store" in reply["Cache-Control"] and reply["Referrer-Policy"] == "no-referrer"
     update(stay, guest_phone="+16502530001")

@@ -21,7 +21,11 @@ pytestmark = pytest.mark.django_db
 
 @pytest.fixture
 def flow(marked, monkeypatch):
-    row, facts, proof, wrapper = core_tests.prepare(marked, "house_rules", monkeypatch)
+    return flow_for(core_tests.prepare(marked, "house_rules", monkeypatch), monkeypatch)
+
+
+def flow_for(prepared, monkeypatch):
+    row, facts, proof, wrapper = prepared
     old_fetch = receipts.fetch
     history = {"proofs": [], "total": 0, "calls": [], "broken": False}
 

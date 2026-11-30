@@ -65,6 +65,10 @@ def test_review_step_is_independent_and_personal_update_keeps_three_slots(campai
     _, after = facts(slot)
     assert after["job_sha256"] == before["job_sha256"]
     assert after["review_scope"] == before["review_scope"]
+    assert after["source_snapshot"]["guest_name"] == stay.guest_name
+    assert after["source_snapshot"]["source_event_id"] == after["latest_data_event_id"]
+    assert after["source_snapshot"]["booking_verified"] is True
+    assert after["source_snapshot"]["payment_verified"] is True
     assert list(item.slots.values_list("pk", "job_sha256", "not_before", "expires_at")) == original
     core_tests.previous.export("resource-review-personal", {"before": before, "after": after})
 

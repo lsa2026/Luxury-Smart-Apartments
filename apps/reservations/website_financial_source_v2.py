@@ -234,7 +234,10 @@ def scoped_snapshot(result, stay):
                 else {}
             ),
             source_occurred_at__gte=at,
-            state__in=["pending", "forwarding", "bound", "satisfied"]
+            # The marked resource's ACK remains accepted while its own bound
+            # physical attempts advance. Keep its current source readable;
+            # Root's fixed expectation/physical ledger still controls retry.
+            state__in=["pending", "forwarding", "accepted", "bound", "satisfied"]
             if result.get("resource_binding")
             else ["pending", "forwarding"],
         ).exists()

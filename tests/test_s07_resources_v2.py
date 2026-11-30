@@ -121,6 +121,14 @@ def test_financial_personal_changes_keep_resource_fingerprint_and_bound_content(
     assert after["financial_identity"] == before["financial_identity"]
     assert after["reservation_revision"] == before["reservation_revision"]
     assert after["latest_data_revision"] != before["latest_data_revision"]
+    assert after["source_snapshot"]["guest_name"] == stay.guest_name
+    assert after["source_snapshot"]["source_event_id"] == after["latest_data_event_id"]
+    assert after["source_snapshot"]["booking_verified"] is True
+    assert after["source_snapshot"]["hostaway_reservation_id"]
+    assert after["source_snapshot"]["payment_verified"] is (kind == "payment_success")
+    assert after["source_snapshot"]["payment_status"] == (
+        "paid" if kind == "payment_success" else "unpaid"
+    )
     old.refresh_from_db()
     assert old.attempts_claimed == 0
     core_tests.previous.export("resource-personal-" + kind, {"before": before, "after": after})
@@ -168,12 +176,29 @@ def test_financial_material_change_still_blocks_resource(source, kind):
     assert result.get("available") is False
 
 
+def test_snapshot_updates_payment_bookkeeping_without_creating_a_core_data_event(source):
+    original = source.latest_communication_event()
+    assert original.payload["payment_verified"] is False
+    pay(source)
+    row = relay.WebsiteMessageRelay.objects.get(message_type="payment_success")
+    current = snapshot(row)
+    assert current["latest_data_event_id"] == str(original.pk)
+    assert current["source_snapshot"]["source_event_id"] == str(original.pk)
+    assert current["source_snapshot"]["payment_verified"] is True
+    assert current["source_snapshot"]["payment_status"] == "paid"
+    original.refresh_from_db()
+    assert original.payload["payment_verified"] is False  # Immutable historical bytes.
+
+
 def test_checkout_resource_identity_and_original_due_survive_personal_and_phone_changes(source):
     stay = source
     original = relay.WebsiteMessageRelay.objects.get(message_type="reminder_checkout")
     before = snapshot(original)
     core_tests.update(stay, guest_name="Synthetic Personal")
-    assert snapshot(original)["job_sha256"] == before["job_sha256"]
+    personal = snapshot(original)
+    assert personal["job_sha256"] == before["job_sha256"]
+    assert personal["source_snapshot"]["guest_name"] == stay.guest_name
+    assert personal["source_snapshot"]["source_event_id"] == personal["latest_data_event_id"]
     core_tests.update(stay, guest_phone="+16502530001")
     current = relay.WebsiteMessageRelay.objects.get(
         message_type="reminder_checkout", recipient_epoch_id=stay.latest_communication_event().pk
@@ -182,7 +207,7 @@ def test_checkout_resource_identity_and_original_due_survive_personal_and_phone_
     assert original.not_before == current.not_before == stay.ends_at - timedelta(hours=1)
     assert relay.current_event(original) is None
     core_tests.previous.export(
-        "resource-checkout", {"before": before, "current": snapshot(current)}
+        "resource-checkout", {"before": before, "personal": personal, "current": snapshot(current)}
     )
 
 

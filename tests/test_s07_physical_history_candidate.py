@@ -210,10 +210,12 @@ def test_history_counter_cannot_decrease_or_silently_change_during_pagination():
 
 def test_actual_root_generated_fixture_retains_late_read_and_blocks_a_new_cap(settings):
     path = Path(__file__).parent / "fixtures/s07/receipt-history.synthetic.json"
-    blob = path.read_bytes()
+    # The peer file was captured on Windows. Git normalizes CRLF on Linux;
+    # pin the canonical LF bytes, without changing any JSON field/value.
+    blob = path.read_bytes().replace(b"\r\n", b"\n")
     assert (
         hashlib.sha256(blob).hexdigest()
-        == "f3db210b3b3fef2490d51bcfdc7e7fceb665b9f9588737a168e69c1e2be470c5"
+        == "5ee4bd3f09cb669e9ac1bf63d635e5656cd3abc80db54c965732fb5af5e3b198"
     )
     packet = json.loads(blob)
     p = packet["proofs"][0]

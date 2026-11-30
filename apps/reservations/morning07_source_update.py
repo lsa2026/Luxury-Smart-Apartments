@@ -28,6 +28,21 @@ ACK_KEYS = {
 }
 
 
+def source_snapshot(event):
+    """Current captured data, separate from a retained message's render event.
+
+    Payment-only bookkeeping intentionally creates no communication event, so
+    refresh those two fields using the same current source checks as capture.
+    No capability, journal, notes or provider access material enters this view.
+    Callers must first validate that event is the current typed Site snapshot.
+    """
+    result = dict(event.payload)
+    result["payment_verified"] = comms.verified_payment(event.stay)
+    if result.get("contract_version") == 2:
+        result["payment_status"] = "paid" if event.stay.paid_at else "unpaid"
+    return result
+
+
 def key(event):
     return f"lsa07:{event.stay_id}:source_update:{event.revision}"
 
@@ -79,7 +94,7 @@ def read_facts(stay, event, locator):
         receipt_expectation=None,
         morning_source_version=MARKER,
         source_update_authorized=True,
-        source_snapshot=dict(event.payload),
+        source_snapshot=source_snapshot(event),
         morning_lifecycle=basis,
         dispatch_allowed=False,
         domain_authorized=False,

@@ -7,7 +7,7 @@ from django.utils import timezone
 from . import message_source_authorization as source
 from . import morning07_communications as comms
 from . import morning07_lifecycle_candidate as lifecycle
-from .morning07_source_update import MARKER, lineage
+from .morning07_source_update import MARKER, lineage, source_snapshot
 
 SLOTS = {
     "status_new": "recipient_epoch",
@@ -105,6 +105,7 @@ def facts(stay, locator, *, render_source_event_id=None, prepared_at_epoch=None)
         morning_source_version=MARKER,
         latest_data_event_id=str(event.pk),
         latest_data_revision=str(event.revision),
+        source_snapshot=source_snapshot(event),
         recipient_epoch=dict(basis["recipient_epoch"]),
         morning_lifecycle=basis,
         render_source_event_id=str(snapshot.pk),

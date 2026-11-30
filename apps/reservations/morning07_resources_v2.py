@@ -7,7 +7,7 @@ from uuid import uuid5
 from . import message_source_authorization as source
 from . import morning07_lifecycle_candidate as lifecycle
 from .morning07_core_v2 import owns
-from .morning07_source_update import MARKER, lineage
+from .morning07_source_update import MARKER, lineage, source_snapshot
 
 VERSION = "site01-morning07-resource-binding-2"
 
@@ -113,6 +113,7 @@ def bound(
     }
     result.update(
         morning_source_version=MARKER,
+        source_snapshot=source_snapshot(event),
         resource_binding=resource,
         latest_data_event_id=str(event.pk),
         latest_data_revision=str(event.revision),

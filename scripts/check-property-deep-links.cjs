@@ -74,6 +74,12 @@ async function chooseEssentialOnly(page) {
         assert.equal(await page.locator("[data-price-property]").textContent(), await page.locator("[data-property-price-calendar]").getAttribute("data-price-calendar-name"));
         assert.equal(await page.locator("[data-price-calendar]").evaluate(node => node.scrollWidth > node.clientWidth + 1), false);
         const ready = page.locator(".price-calendar__day:not([disabled])");
+        // On the last day of a month the mobile view has only one date.
+        // Navigate normally before selecting the synthetic two-day stay.
+        if (await ready.count() < 2) {
+          await page.locator("[data-price-next]").click();
+          await page.locator("[data-price-months][aria-busy='true']").waitFor({state: "hidden"});
+        }
         await ready.nth(0).click();
         await ready.nth(1).click();
         const continuation = new URL(await page.locator("[data-price-continue]").getAttribute("href"));

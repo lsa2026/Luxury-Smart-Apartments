@@ -345,6 +345,12 @@ def current_event(row):
 
 @sensitive_variables()
 def forward_due(*, client=None, limit=1):
+    from .morning07_retry_wake import forward_due as forward_morning_wakes
+
+    wakes = forward_morning_wakes(client=client, limit=limit)
+    if wakes:
+        return {"accepted": 0, "s07_retry_wakes": wakes}
+
     from apps.payments import payment_request_source
 
     from . import extension_checkout_source_v2 as extension
