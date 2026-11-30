@@ -164,6 +164,93 @@ def test_duplicate_and_format_only_phone_do_not_make_another_generation(linked):
     assert same["recipient_epoch"] == basis["recipient_epoch"]
 
 
+def test_personal_render_retains_real_site_event_and_unbound_uses_current_name(linked):
+    stay = linked
+    first = stay.latest_communication_event()
+    basis = candidate.project(first)
+    stay.guest_name = "Synthetic Later Name"
+    stay.save()
+    stay.refresh_from_db()
+    update = stay.latest_communication_event()
+    current = candidate.project(update, previous_event=first, previous_basis=basis)
+    retained = candidate.personal_render_snapshot(
+        update,
+        current,
+        pinned_event_id=first.pk,
+        prepared_at_epoch=int(update.created_at.timestamp()),
+    )
+    assert retained["guest_name"] == first.payload["guest_name"]
+    assert candidate.personal_render_snapshot(update, current)["guest_name"] == stay.guest_name
+    assert retained["source_event"]["event_id"] == str(first.pk)
+    assert "email" not in retained and retained["dispatch_allowed"] is False
+    export(
+        "personal-render-retention-candidate",
+        {
+            "site_original": retained,
+            "unbound_current": candidate.personal_render_snapshot(update, current),
+            "not_hooked_to_ack_yet": True,
+        },
+    )
+
+
+def test_retained_personal_source_cannot_cross_a_real_phone_epoch(linked):
+    stay = linked
+    first = stay.latest_communication_event()
+    basis = candidate.project(first)
+    stay.guest_phone = "+16502530001"
+    stay.save()
+    stay.refresh_from_db()
+    changed = stay.latest_communication_event()
+    new_phone = candidate.project(changed, previous_event=first, previous_basis=basis)
+    with pytest.raises(ValueError, match="current_scope"):
+        candidate.personal_render_snapshot(changed, new_phone, pinned_event_id=first.pk)
+
+
+@pytest.mark.parametrize("purpose", ["booking_confirmation", "house_rules", "checkin_guide"])
+def test_message_semantic_slot_tracks_real_phone_epoch_and_return(linked, purpose):
+    stay = linked
+    event = stay.latest_communication_event()
+    basis = candidate.project(event)
+    initial = candidate.message_slot(event, basis, purpose)
+    loyalty = candidate.message_slot(event, basis, "loyalty_invitation")
+    original_phone = stay.guest_phone
+    slots = [initial]
+    for phone in ("+16502530001", original_phone):
+        stay.guest_phone = phone
+        stay.save()
+        stay.refresh_from_db()
+        current = stay.latest_communication_event()
+        basis = candidate.project(current, previous_event=event, previous_basis=basis)
+        slots.append(candidate.message_slot(current, basis, purpose))
+        assert candidate.message_slot(current, basis, "loyalty_invitation") == loyalty
+        event = current
+    assert len({slot["semantic_key"] for slot in slots}) == 3
+
+
+def test_personal_keeps_semantic_slots_and_schedule_uses_actual_dispatch(linked):
+    stay = linked
+    first = stay.latest_communication_event()
+    basis = candidate.project(first)
+    initial = candidate.message_slot(first, basis, "booking_confirmation")
+    stay.guest_name = "Synthetic Personal Update"
+    stay.save()
+    stay.refresh_from_db()
+    personal = stay.latest_communication_event()
+    updated = candidate.project(personal, previous_event=first, previous_basis=basis)
+    assert candidate.message_slot(personal, updated, "booking_confirmation") == initial
+    stay.ends_at += timedelta(minutes=30)
+    stay.save()
+    stay.refresh_from_db()
+    schedule = stay.latest_communication_event()
+    period = candidate.project(schedule, previous_event=personal, previous_basis=updated)
+    change = candidate.message_slot(schedule, period, "booking_change")
+    assert change["source_slot_event_id"] == str(schedule.pk)
+    assert candidate.message_slot(schedule, period, "booking_confirmation") == initial
+    with pytest.raises(ValueError, match="not_frozen"):
+        candidate.message_slot(schedule, period, "payment_confirmation")
+    export("semantic-slot-candidate", {"initial": initial, "schedule_change": change})
+
+
 def test_material_identity_or_old_cohort_cannot_be_adopted(linked):
     event = linked.latest_communication_event()
     old = deepcopy(event)

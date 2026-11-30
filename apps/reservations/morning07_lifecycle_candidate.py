@@ -5,6 +5,7 @@ The output is compatibility data, never READ/ACK/claim or dispatch authority.
 It leaves original payloads, financial proofs, ledgers and all S08 code intact.
 """
 
+import json
 from copy import deepcopy
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -125,5 +126,85 @@ def project(event, *, previous_event=None, previous_basis=None):
         "proposed_message_types": kinds,
         "loyalty_once_booking_event_id": origin["event_id"],
         "financial_authority_changed": False,
+        "dispatch_allowed": False,
+    }
+
+
+def personal_render_snapshot(event, basis, *, pinned_event_id=None, prepared_at_epoch=None):
+    """Read a real Site data event, never recover a name from a planned body.
+
+    A future first ACK pins this real event reference after independent render
+    verification. Binding/ACK code does not call this candidate helper yet.
+    """
+    current, phone, window = _scope(event)
+    if basis.get("latest_update") != _ref(event):
+        raise ValueError("s07_current_lineage_required")
+    snapshot = (
+        event.stay.communication_events.filter(pk=pinned_event_id).first()
+        if pinned_event_id
+        else event
+    )
+    if snapshot is None:
+        raise ValueError("s07_render_snapshot_not_in_stay")
+    p, prior_phone, prior_window = _scope(snapshot)
+    if (
+        snapshot.revision < int(basis["recipient_epoch"]["revision"])
+        or snapshot.revision > event.revision
+        or phone != prior_phone
+        or window != prior_window
+        or any(p.get(k) != current.get(k) for k in MATERIAL)
+        or p["hostaway_reservation_id"] != current["hostaway_reservation_id"]
+        or (
+            prepared_at_epoch is not None
+            and (
+                type(prepared_at_epoch) is not int
+                or snapshot.created_at.timestamp() >= prepared_at_epoch + 1
+            )
+        )
+    ):
+        raise ValueError("s07_render_snapshot_current_scope_mismatch")
+    return {
+        "source_event": _ref(snapshot),
+        "guest_name": p["guest_name"],
+        "language": p["guest_language"],
+        "source_state_fingerprint": p["state_fingerprint"],
+        "dispatch_allowed": False,
+    }
+
+
+def message_slot(event, basis, purpose):
+    """Propose source-owned semantic slots, without changing live facts or jobs.
+
+    Booking loyalty is once per actual creation. Core messages follow the real
+    phone epoch, including a return to an earlier number. A schedule update has
+    its own real dispatch occurrence. Financial/review resources need their own
+    matched source identity and are deliberately outside this candidate.
+    """
+    p, _, _ = _scope(event)
+    if (
+        basis.get("contract_version") != CONTRACT
+        or basis.get("latest_update") != _ref(event)
+        or basis.get("reservation_key") != p["reservation_key"]
+    ):
+        raise ValueError("s07_current_lineage_required")
+    field = {
+        "booking_confirmation": "recipient_epoch",
+        "house_rules": "recipient_epoch",
+        "checkin_guide": "recipient_epoch",
+        "booking_change": "dispatch_event",
+        "loyalty_invitation": "booking_created",
+    }.get(purpose)
+    if field is None:
+        raise ValueError("s07_message_slot_source_not_frozen")
+    origin = basis[field]
+    source = event.stay.communication_events.filter(pk=origin["event_id"]).first()
+    if source is None or _ref(source) != origin:
+        raise ValueError("s07_message_slot_source_mismatch")
+    version = "site01-morning07-message-slot-2"
+    preimage = [version, p["reservation_key"], purpose, origin["event_id"]]
+    return {
+        "semantic_key": sha256(json.dumps(preimage, separators=(",", ":")).encode()).hexdigest(),
+        "semantic_key_version": version,
+        "source_slot_event_id": origin["event_id"],
         "dispatch_allowed": False,
     }
