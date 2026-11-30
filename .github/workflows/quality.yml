@@ -108,6 +108,7 @@ jobs:
           tests/test_day_use_readiness.py
           tests/test_contact_workspace.py
           tests/test_contact_draft_api.py
+          tests/test_contact_translation.py
           tests/test_contact_inbox_navigation.py
           tests/test_sama_booking_api.py
           tests/test_sama_day_use_availability.py
@@ -359,7 +360,7 @@ jobs:
         run: node --test tests/checkout-address.test.cjs tests/guest-draft-country.test.cjs tests/unified-address-validation.test.cjs
 
       - name: Test checkout phone country and normalization
-        run: node --test tests/checkout-phone.test.cjs tests/phone-delivery.test.cjs tests/contact-phone.test.cjs
+        run: node --test tests/checkout-phone.test.cjs tests/phone-delivery.test.cjs tests/contact-phone.test.cjs tests/contact-translation.test.cjs
 
       - name: Test explicit guest history recovery status and form safety
         run: node --test tests/booking-history.test.cjs

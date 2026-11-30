@@ -445,6 +445,10 @@ class ContactAIDraft(models.Model):
     contact = models.ForeignKey(ContactMessage, on_delete=models.CASCADE, related_name="ai_drafts")
     requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     language = models.CharField(max_length=10)
+    purpose = models.CharField(max_length=12, default="reply")
+    detected_language = models.CharField(max_length=35, blank=True)
+    detected_language_name_ar = models.CharField(max_length=80, blank=True)
+    translated_subject = models.CharField(max_length=500, blank=True)
     instructions = models.CharField(max_length=1000, blank=True)
     source_hash = models.CharField(max_length=64)
     status = models.CharField(max_length=20, default="pending")
@@ -455,6 +459,13 @@ class ContactAIDraft(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["contact", "source_hash"],
+                condition=Q(purpose="translation"),
+                name="contact_translation_source_unique",
+            ),
+        ]
 
     def __str__(self):
         return f"Contact draft {self.pk}"

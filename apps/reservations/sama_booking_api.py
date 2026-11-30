@@ -39,7 +39,7 @@ def response(code, http_status=200, **fields):
     return result
 
 
-def authenticated(method):
+def authenticated(method, *, max_body_bytes=8192):
     def decorate(view):
         @csrf_exempt
         @wraps(view)
@@ -60,7 +60,7 @@ def authenticated(method):
             if request.method != method:
                 return response("method_not_allowed", 405)
             if method == "POST" and (
-                request.content_type != "application/json" or len(request.body) > 8192
+                request.content_type != "application/json" or len(request.body) > max_body_bytes
             ):
                 return response("invalid_request", 400)
             try:

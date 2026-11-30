@@ -1,6 +1,5 @@
 """Owner-only, local contact workspace with explicitly submitted email replies."""
 
-import hashlib
 import uuid
 from datetime import timedelta
 from email.utils import parseaddr
@@ -25,6 +24,7 @@ from apps.notifications.models import EmailDelivery
 from apps.notifications.services.audit import record_audit
 from apps.notifications.services.email import queue_email, recipient_hmac
 
+from .contact_translation import source_hash, translation_response, translations_for
 from .models import ContactAIDraft, ContactMessage, ContactReply
 
 STATUS_LABELS = {
@@ -54,7 +54,9 @@ class ReplyForm(forms.Form):
         error_messages={"required": "اكتب نص الرد أولًا.", "max_length": "الحد الأقصى ٥٠٠٠ حرف."},
     )
     language = forms.ChoiceField(
-        label="لغة البريد", choices=(("ar", "العربية"), ("en", "English"), ("fr", "Français"))
+        label="لغة تنسيق البريد",
+        choices=(("ar", "العربية"), ("en", "English"), ("fr", "Français")),
+        widget=forms.HiddenInput,
     )
     request_token = forms.CharField(widget=forms.HiddenInput)
 
@@ -113,11 +115,15 @@ def inbox(request, model_admin):
         return HttpResponseNotAllowed(["GET"])
     params = _params(request)
     page = Paginator(_queryset(params), 25).get_page(params.get("page"))
+    translations = translations_for(page.object_list, request.user)
+    if request.GET.get("translation_status") == "1":
+        return translation_response(translations)
     rows = [
         {
             "item": item,
             "status_label": STATUS_LABELS.get(item.status, "غير محددة"),
             "url": _detail_url(item, params),
+            "translation": translations[item.pk],
         }
         for item in page.object_list
     ]
@@ -226,6 +232,9 @@ def detail(request, model_admin, object_id):
         contact = get_object_or_404(ContactMessage, pk=object_id)
     except (TypeError, ValueError) as exc:
         raise Http404 from exc
+    translation = translations_for([contact], request.user)[contact.pk]
+    if request.method == "GET" and request.GET.get("translation_status") == "1":
+        return translation_response({contact.pk: translation})
     if request.method == "GET":
         changed = ContactMessage.objects.filter(pk=contact.pk, status="new").update(status="read")
         if changed:
@@ -233,11 +242,17 @@ def detail(request, model_admin, object_id):
     contact.ai_drafts.filter(
         status="pending", created_at__lt=timezone.now() - timedelta(minutes=3)
     ).update(status="failed")
-    draft = contact.ai_drafts.first()
+    draft = contact.ai_drafts.filter(purpose="reply", source_hash=source_hash(contact)).first()
     params = _params(request)
     form = ReplyForm(
         initial={
-            "language": contact.language,
+            "language": (
+                draft.detected_language
+                if draft and draft.detected_language in {"ar", "en", "fr"}
+                else "en"
+                if draft and draft.detected_language
+                else contact.language
+            ),
             "request_token": _token(contact, request.user),
             "body": draft.body if draft and draft.status == "ready" else "",
         }
@@ -248,23 +263,28 @@ def detail(request, model_admin, object_id):
         if action == "draft":
             try:
                 identity = _read_token(request.POST.get("request_token", ""), contact, request.user)
-                language = request.POST.get("language", contact.language)
-                if language not in {"ar", "en", "fr"}:
-                    raise ValidationError("اختر لغة صحيحة.")
                 ContactAIDraft.objects.get_or_create(
                     pk=identity,
                     defaults={
                         "contact": contact,
                         "requested_by": request.user,
-                        "language": language,
+                        "language": "auto",
+                        "purpose": "reply",
                         "instructions": request.POST.get("instructions", "").strip()[:1000],
-                        "source_hash": hashlib.sha256(
-                            (contact.subject + "\n" + contact.message).encode()
-                        ).hexdigest(),
+                        "source_hash": source_hash(contact),
                     },
                 )
                 messages.success(request, "طُلبت مسودة من سما؛ لم يُرسل أي بريد.")
                 return redirect(_detail_url(contact, params) + "#reply-form")
+            except ValidationError as exc:
+                form.add_error(None, exc)
+        elif action == "translate":
+            try:
+                _read_token(request.POST.get("request_token", ""), contact, request.user)
+                ContactAIDraft.objects.filter(
+                    pk=translation.pk, status="failed", purpose="translation"
+                ).update(status="pending", lease=None, started_at=None, requested_by=request.user)
+                return redirect(_detail_url(contact, params))
             except ValidationError as exc:
                 form.add_error(None, exc)
         elif action == "status":
@@ -333,6 +353,7 @@ def detail(request, model_admin, object_id):
     context.update(
         {
             "ai_draft": draft,
+            "translation": translation,
             "contact": contact,
             "contact_status_label": STATUS_LABELS.get(contact.status, "غير محددة"),
             "reply_form": form,

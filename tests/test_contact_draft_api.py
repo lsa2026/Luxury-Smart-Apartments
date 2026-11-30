@@ -37,15 +37,21 @@ def test_sama_drafts_require_owner_request_and_never_send(client, settings):
         client.post(path, {"action": "draft", "request_token": token, "language": "ar"}).status_code
         == 302
     )
-    assert ContactAIDraft.objects.count() == 1
+    assert ContactAIDraft.objects.filter(purpose="reply").count() == 1
+    assert ContactAIDraft.objects.filter(purpose="translation").count() == 1
     item = api(client, "claim", {}).json()["draft"]
     assert "email" not in item and "phone" not in item
+    assert item["purpose"] == "reply" and item["language"] == "auto"
+    assert api(client, "claim", {}).json()["draft"]["purpose"] == "translation"
     assert api(client, "claim", {}).json()["code"] == "empty"
     data = {
         "id": item["id"],
         "lease": item["lease"],
         "body": "مسودة للمراجعة فقط",
         "status": "ready",
+        "detected_language": "ar",
+        "detected_language_name_ar": "العربية",
+        "translated_subject": "",
     }
     assert api(client, "complete", data).json()["code"] == "completed"
     assert api(client, "complete", data).status_code == 409
