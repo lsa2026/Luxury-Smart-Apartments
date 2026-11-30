@@ -14,7 +14,48 @@ def policy_from_source(
     event, facts, context, *, text_access=False, retained_message=None, retained_at=None, now=None
 ):
     scenario = facts.get("scenario")
-    if scenario == "07" and facts.get("morning_source_version") == "unified-morning-2":
+    if (
+        scenario == "07"
+        and facts.get("resource_binding")
+        and facts.get("source_message_type") == "reminder_checkout"
+    ):
+        from .morning07_resources_v2 import checkout_facts
+
+        try:
+            fresh = checkout_facts(
+                event.stay_id,
+                facts["job_sha256"],
+                render_source_event_id=context["render_source_event_id"],
+                prepared_at_epoch=retained_at,
+            )
+            if (
+                not fresh
+                or not fresh["domain_authorized"]
+                or any(
+                    context.get(k) != fresh.get(k)
+                    for k in ("resource_binding", "render_source_event_id")
+                )
+            ):
+                return None
+            bound = selector.match_context({**fresh, "source_family": "lsa07"}, context)
+            if any(
+                k in bound["values"] and bound["values"][k] != v
+                for k, v in fresh["variables"].items()
+            ):
+                return None
+            chosen = selector.select_source_message({**fresh, "source_family": "lsa07"}, bound)
+            return {
+                "language": fresh["language"],
+                "message": chosen.message,
+                "render_policy_ref": chosen.selection_ref,
+            }
+        except Exception:
+            return None
+    if (
+        scenario == "07"
+        and facts.get("morning_source_version") == "unified-morning-2"
+        and not facts.get("resource_binding")
+    ):
         from .morning07_core_v2 import policy
 
         try:
@@ -52,10 +93,32 @@ def policy_from_source(
         current = None
         if kind == "payment_link":
             resource = facts.get("financial_identity", {}).get("delivery_id")
-            current = financial.payment_link_source(resource, scenario)
+            current = financial.payment_link_source(
+                resource,
+                scenario,
+                **(
+                    {
+                        "render_source_event_id": context.get("render_source_event_id"),
+                        "prepared_at_epoch": retained_at,
+                    }
+                    if facts.get("resource_binding")
+                    else {}
+                ),
+            )
             family = f"lsa{scenario}_payment_link"
         elif kind == "payment_success":
-            current = financial.payment_confirmation_source(event.pk, scenario)
+            current = financial.payment_confirmation_source(
+                event.pk,
+                scenario,
+                **(
+                    {
+                        "render_source_event_id": context.get("render_source_event_id"),
+                        "prepared_at_epoch": retained_at,
+                    }
+                    if facts.get("resource_binding")
+                    else {}
+                ),
+            )
             family = f"lsa{scenario}_payment"
         elif kind == "loyalty_invitation":
             from .website_loyalty_source_v2 import source as loyalty_source
@@ -93,6 +156,11 @@ def policy_from_source(
             if type(current.get(key)) is not type(facts.get(key)) or current[key] != facts[key]:
                 return None
         canonical_facts = {**current, "source_family": family, "source_owner_family": "website"}
+        if current.get("resource_binding") and (
+            current.get("resource_binding") != context.get("resource_binding")
+            or current.get("render_source_event_id") != context.get("render_source_event_id")
+        ):
+            return None
         bound = selector.match_context(canonical_facts, context)
         if kind in {"payment_link", "payment_success", "loyalty_invitation"}:
             # Financial variables and URLs are re-read from source01 under its locks.

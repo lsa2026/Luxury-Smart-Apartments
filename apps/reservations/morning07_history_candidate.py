@@ -1,8 +1,8 @@
-"""Offline, unconnected physical-history importer for the frozen Root S07 wire.
+"""Physical-history validator for the frozen Root S07 receipt wire.
 
-Frames must come from the fixed authenticated Root receipt GET, never an HTTP
-caller. The caller commits the returned append-only source_binding atomically.
-This module neither fetches data nor writes/authorizes a new provider attempt.
+Frames come from the fixed authenticated Root receipt GET, never an HTTP caller.
+The consumer commits returned append-only source_binding under source locks.
+This pure module does not fetch data, write rows or authorize a provider attempt.
 """
 
 import json

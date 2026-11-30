@@ -135,6 +135,16 @@ def capture_event(stay_id):
         "source_updated_at": timezone.now().isoformat(),
         "state_fingerprint": fingerprint,
     }
+    from .morning07_core_v2 import owns
+    from .morning_hostaway import booking_state
+
+    marked = (
+        owns(stay)
+        or revision == 1
+        and booking_state(stay).get("communications_source_version") == "unified-morning-2"
+    )
+    if marked:
+        event.payload["morning_source_version"] = "unified-morning-2"
     event.save()
     MorningCommunicationEvent.objects.filter(stay=stay, state="pending").exclude(
         pk=event.pk
@@ -145,8 +155,21 @@ def capture_event(stay_id):
     from .message_source_relay import register_event
     from .telegram_stay_transport import register as register_telegram
 
-    register_telegram(event, "07")
-    register_event(event, "07")
+    if marked:
+        from .morning07_core_v2 import register as register_core
+        from .morning07_source_update import register as register_data
+
+        stay.refresh_from_db()
+        event.stay = stay
+        register_core(event)
+        from .morning07_resources_v2 import register_checkout, register_financial
+
+        register_financial(stay)
+        register_checkout(stay)
+        register_data(event)
+    else:
+        register_telegram(event, "07")
+        register_event(event, "07")
     from .website_review_source_v2 import capture_new_core
 
     capture_new_core(event, "07")
@@ -156,8 +179,13 @@ def capture_event(stay_id):
 def queue_stay_event(stay_id):
     """Dispatch only this committed booking; no periodic poller."""
     from .guest_message_transport import mode
+    from .morning07_core_v2 import owns
     from .tasks import deliver_morning07_events
     from .telegram_stay_models import TelegramStayChannel
+
+    stay = MorningStay.objects.get(pk=stay_id)
+    if owns(stay):
+        return
 
     if TelegramStayChannel.objects.filter(scenario="07", stay_id=stay_id).exists():
         return

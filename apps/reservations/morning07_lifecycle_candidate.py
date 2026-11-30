@@ -29,7 +29,7 @@ def _scope(event):
         or event.revision < 1
         or p.get("contract_version") != 2
         or p.get("booking_verified") is not True
-        or p.get("event_type") not in {"new", "modified"}
+        or p.get("event_type") not in {"new", "modified", "cancelled"}
         or type(p.get("hostaway_reservation_id")) is not int
         or p["hostaway_reservation_id"] <= 0
     ):
@@ -92,14 +92,22 @@ def project(event, *, previous_event=None, previous_basis=None):
             raise ValueError("s07_ordered_source_update_required")
         timing = window != old_window
         phone_changed = phone != old_phone
+        cancelled = p["event_type"] == "cancelled"
+        newly_cancelled = cancelled and before["event_type"] != "cancelled"
+        if before["event_type"] == "cancelled" and not cancelled:
+            raise ValueError("s07_reopening_requires_source_contract")
         personal = any(
             p.get(k) != before.get(k) for k in ("guest_name", "guest_email", "guest_language")
         )
         origin = previous_basis["booking_created"]
-        dispatch = ref if timing or phone_changed else previous_basis["dispatch_event"]
+        dispatch = (
+            ref if timing or phone_changed or newly_cancelled else previous_basis["dispatch_event"]
+        )
         recipient = ref if phone_changed else previous_basis["recipient_epoch"]
         change = (
-            "recipient_changed"
+            "cancelled"
+            if newly_cancelled
+            else "recipient_changed"
             if phone_changed
             else "timing_changed"
             if timing
@@ -109,6 +117,8 @@ def project(event, *, previous_event=None, previous_basis=None):
         )
         # A booking invitation has one creation slot, not another slot per phone.
         kinds = list(CORE) if phone_changed else ["status_modified"] if timing else []
+        if cancelled:
+            kinds = ["status_cancelled"] if newly_cancelled or phone_changed else []
     return {
         "contract_version": CONTRACT,
         "reservation_key": p["reservation_key"],
@@ -192,6 +202,7 @@ def message_slot(event, basis, purpose):
         "house_rules": "recipient_epoch",
         "checkin_guide": "recipient_epoch",
         "booking_change": "dispatch_event",
+        "booking_cancellation": "dispatch_event",
         "loyalty_invitation": "booking_created",
     }.get(purpose)
     if field is None:

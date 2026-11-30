@@ -49,14 +49,17 @@ in financial job projection, old relay production, source authority and the old
 paid queue/permit. Payment-success capture and financial verification stay intact;
 unmarked S07 and all S08 flows retain their existing behavior.
 
-## Deliberately not connected
+## Coordinated release remains closed
 
-The capture code does not select the new marker or call the explicit
-`morning07_core_v2.register` producer. No flag, production row or dispatch is
-changed. Root physical-history import/fresh120s READ HTTP hooks are separate
-pending work; their tested offline candidates are not enabled by this patch.
-Checkout/financial/review resource identities are not inferred from this core
-contract. The existing sole Site review producer remains unchanged.
+The follow-up resource wire implements the capture hook behind a default-closed
+selection flag and the existing source-owned creation claim. Existing confirmed
+or unknown operations cannot gain ownership on reopen. No runtime flag or
+production row is changed by this code. Physical receipt history and fresh120s
+READ now use the existing receipt and four family authorization HTTP paths.
+`RESOURCE-WIRE.v1.json` defines the explicit resource/recipient presentations;
+it preserves original resource IDs, unknown history and the single Site review
+campaign/three slots. Cancellation uses its real source dispatch event and final
+provider cancellation proof; it does not assert a refund.
 
 Tests use actual Django READ/selector/independent ACK and synthetic records, with
 Root GET responses mocked. They cover all three languages and retained prepared

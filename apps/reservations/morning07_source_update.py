@@ -57,7 +57,6 @@ def read_facts(stay, event, locator):
     if (
         event.stay_id != stay.pk
         or stay.environment != "production"
-        or stay.status == "cancelled"
         or stay.ends_at <= timezone.now()
         or not comms.admitted(stay)
         or not source.current_core(stay, event, comms)

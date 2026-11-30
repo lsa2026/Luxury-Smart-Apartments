@@ -82,6 +82,11 @@ def register_event(event, scenario, *, financial=False):
     ):
         return
     if financial:
+        if scenario == "07":
+            from .morning07_core_v2 import owns
+
+            if owns(stay):
+                return  # Explicit resource/epoch producer retains original financial UUID.
         if not stay.paid_at or stay.paid_at < start:
             return
         payments = source.SOURCES[scenario][5]
@@ -169,11 +174,59 @@ def register_payment_link(event, scenario):
 
 
 def current_event(row):
+    if row.scenario == "07" and row.recipient_epoch_id and row.message_type == "reminder_checkout":
+        from .morning07_resources_v2 import checkout_facts
+
+        result = checkout_facts(row.stay_id, row.job_sha256)
+        if not result or any(
+            (
+                result["source_event_key"] != f"website:07:core:{row.event_id}",
+                result["reservation_revision"] != row.revision,
+                parse_datetime(result["not_before"]) != row.not_before,
+                parse_datetime(result["expires_at"]) != row.expires_at,
+            )
+        ):
+            return None
+        return source.SOURCES["07"][1].objects.select_related("stay__property").get(
+            pk=row.event_id
+        ), result
+    if (
+        row.scenario == "07"
+        and row.recipient_epoch_id
+        and row.message_type in {"payment_link", "payment_success"}
+    ):
+        if row.financial and not source.SOURCES["07"][5].enabled():
+            return None
+        from . import website_financial_source_v2 as financial
+
+        result = (
+            financial.payment_link_source(row.event_id, "07")
+            if row.message_type == "payment_link"
+            else financial.payment_confirmation_source(row.event_id, "07")
+        )
+        if result.get("available") is not True or any(
+            (
+                result.get("job_sha256") != row.job_sha256,
+                result.get("reservation_revision") != row.revision,
+                result.get("recipient_epoch", {}).get("event_id") != str(row.recipient_epoch_id),
+            )
+        ):
+            return None
+        model = source.SOURCES["07"][2] if row.financial else source.SOURCES["07"][1]
+        event_id = row.event_id if row.financial else result["booking_event_id"]
+        return model.objects.select_related("stay__property").get(pk=event_id), result
     if (
         row.scenario == "07"
         and not row.financial
         and row.message_type
-        in {"status_new", "status_modified", "house_rules", "checkin_guide", "loyalty_invitation"}
+        in {
+            "status_new",
+            "status_modified",
+            "status_cancelled",
+            "house_rules",
+            "checkin_guide",
+            "loyalty_invitation",
+        }
     ):
         from .morning07_core_v2 import facts_for_row, owns
 

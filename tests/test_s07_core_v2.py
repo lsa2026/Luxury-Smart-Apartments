@@ -44,6 +44,8 @@ def marked(linked, settings, monkeypatch):
     settings.MESSAGE_SOURCE_V2_ENABLED = True
     settings.MESSAGE_SOURCE_CUTOVER_AT = (event.created_at - timedelta(seconds=1)).isoformat()
     settings.MESSAGE_RECEIPTS_ENABLED = True
+    settings.SITE_BASE_URL = "https://luxurysmartapartments.com"
+    settings.MORNING07_UNIFIED_SOURCE_ENABLED = True
     monkeypatch.setattr(invitation, "ready", lambda: True)
     monkeypatch.setattr("httpx.Client.request", lambda *a, **k: pytest.fail("network forbidden"))
     with transaction.atomic():
@@ -100,7 +102,28 @@ def prepare(marked, kind, monkeypatch):
     with transaction.atomic(), paid_loyalty.source_lock():
         paid_loyalty.prepare_for_relay(row)
         event, facts = relay.current_event(row)
-    context = context_for(event, facts)
+    family = (
+        "lsa07_review"
+        if kind.startswith("review_followup_")
+        else "lsa07_payment_link"
+        if kind == "payment_link"
+        else "lsa07_payment"
+        if kind == "payment_success"
+        else "lsa07"
+    )
+    context = (
+        {**facts["template_context"], "source_family": family}
+        if kind in {"payment_link", "payment_success"}
+        else context_for(event, facts)
+    )
+    if kind.startswith("review_followup_"):
+        from apps.reservations import website_review_source_v2 as review
+        from tests.test_website_review_source_v2 import packet
+
+        slot = review.WebsiteReviewSlot.objects.select_related("campaign").get(pk=row.event_id)
+        context = review.compose_review_context(
+            facts, facts["template_context"], packet(facts, slot.campaign)
+        )
     at = int(timezone.now().timestamp())
     selected = policy.policy_from_source(event, facts, context, retained_at=at, now=at)
     assert selected is not None, facts
@@ -109,7 +132,7 @@ def prepare(marked, kind, monkeypatch):
         **{k: facts[k] for k in receipts.IDENTITY_FIELDS if k in facts},
         "request_id": rid,
         "binding_ref": "synthetic-core-binding",
-        "source_family": "lsa07",
+        "source_family": family,
         "business_sender": "synthetic-sender",
         "waba_id": "2075336595945655",
         "phone_id": "synthetic-phone",
@@ -153,12 +176,42 @@ def prepare(marked, kind, monkeypatch):
         "prepare_ref": proof["prepare_ref"],
         "prepared_at_epoch": at,
         "context": context,
-        "source_provenance": "private_runtime_rpc_source20",
+        "source_provenance": "authenticated_source01_review+private_runtime_rpc_review_policy20"
+        if kind.startswith("review_followup_")
+        else "authenticated_source01_financial"
+        if kind in {"payment_link", "payment_success"}
+        else "private_runtime_rpc_source20",
         "domain_recheck_required": True,
         "dispatch_allowed": False,
     }
 
-    def fetch(*args, content=False, render_source=False):
+    def fetch(*args, content=False, render_source=False, physical_after=None):
+        if physical_after is not None:
+            observation = deepcopy(proof)
+            if proof["attempts_claimed"]:
+                observation["receipt_evidence_ref"] = (
+                    f"backend19:morning-original:1:{proof['request_id']}:synthetic-signed-"
+                    + proof["state"]
+                )
+            return {
+                "contract_version": "yc19-morning-receipt-history-1",
+                "request_id": proof["request_id"],
+                "attempts_claimed": proof["attempts_claimed"],
+                "manager_basis": "known_failed",
+                "automatic_basis": {
+                    "contract_version": "yc19-morning-attempt-basis-1",
+                    "request_id": proof["request_id"],
+                    "state": "ready",
+                    "basis": "known_failed",
+                    "total_attempts": proof["attempts_claimed"],
+                    "next_attempt_ordinal": proof["attempts_claimed"] + 1,
+                    "retry_not_before": None,
+                    "dispatch_allowed": False,
+                },
+                "proofs": [observation] if proof["attempts_claimed"] else [],
+                "next_after_ordinal": None,
+                "dispatch_allowed": False,
+            }
         return deepcopy(wrapper if render_source else planned if content else proof)
 
     monkeypatch.setattr(receipts, "fetch", fetch)

@@ -1,4 +1,4 @@
-"""New marked S07 core source; no live capture hook selects this ownership yet."""
+"""S07 core source selected only by a default-closed durable creation claim."""
 
 from copy import copy
 
@@ -14,6 +14,7 @@ SLOTS = {
     "house_rules": "recipient_epoch",
     "checkin_guide": "recipient_epoch",
     "status_modified": "dispatch_event",
+    "status_cancelled": "dispatch_event",
     "loyalty_invitation": "booking_created",
 }
 
@@ -35,7 +36,6 @@ def current(stay):
     if (
         event is None
         or stay.environment != "production"
-        or stay.status == "cancelled"
         or stay.ends_at <= timezone.now()
         or not comms.admitted(stay)
         or not source.current_core(stay, event, comms)
@@ -48,7 +48,10 @@ def current(stay):
 def identity(stay, event, basis, kind):
     ref = basis[SLOTS[kind]]
     slot = stay.communication_events.get(pk=ref["event_id"])
-    if kind == "status_modified" and kind not in lineage(slot)["proposed_message_types"]:
+    if (
+        kind in {"status_modified", "status_cancelled"}
+        and kind not in lineage(slot)["proposed_message_types"]
+    ):
         return None
     semantic = lifecycle.message_slot(event, basis, source.PURPOSES[kind])
     return slot, {
@@ -67,6 +70,8 @@ def facts(stay, locator, *, render_source_event_id=None, prepared_at_epoch=None)
     event, basis = pair
     selected = None
     for kind in SLOTS:
+        if (stay.status == "cancelled") != (kind == "status_cancelled"):
+            continue
         candidate = identity(stay, event, basis, kind)
         if candidate and candidate[1]["job_sha256"] == locator:
             selected = kind, *candidate
@@ -139,6 +144,13 @@ def facts(stay, locator, *, render_source_event_id=None, prepared_at_epoch=None)
     if source.SOURCES["07"][3].objects.filter(stay=stay).exists():
         result.update(domain_authorized=False, legacy_state="unknown")
         result["blockers"].append("parallel_legacy_attempt")
+    if kind == "status_cancelled":
+        from .website_cancellation_source_v2 import verified_fields
+
+        result.update(verified_fields(stay, event, "07"))
+        result["domain_authorized"] = (
+            result["domain_authorized"] and result.get("final_cancellation_verified") is True
+        )
     if kind == "loyalty_invitation":
         from .morning07_booking_invitation import enrich
 
@@ -271,6 +283,7 @@ def register(event):
             financial=False,
             event_id=slot.pk,
             message_type=kind,
+            recipient_epoch_id=basis["recipient_epoch"]["event_id"],
             defaults={
                 "stay_id": event.stay_id,
                 "revision": str(slot.revision),

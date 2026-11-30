@@ -13,6 +13,7 @@ class WebsiteMessageRelay(models.Model):
     event_id = models.UUIDField()
     stay_id = models.UUIDField()
     revision = models.CharField(max_length=64)
+    recipient_epoch_id = models.UUIDField(null=True, blank=True, editable=False)
     payment_request_delivery = models.OneToOneField(
         "payments.PaymentRequestDelivery",
         on_delete=models.PROTECT,
@@ -37,7 +38,17 @@ class WebsiteMessageRelay(models.Model):
             models.UniqueConstraint(
                 fields=["scenario", "financial", "event_id", "message_type"],
                 name="website_relay_event_kind_uniq",
-            )
+                condition=models.Q(recipient_epoch_id__isnull=True),
+            ),
+            models.UniqueConstraint(
+                fields=["scenario", "financial", "event_id", "message_type", "recipient_epoch_id"],
+                name="website_relay_recipient_epoch_uniq",
+                condition=models.Q(recipient_epoch_id__isnull=False),
+            ),
+            models.CheckConstraint(
+                condition=models.Q(recipient_epoch_id__isnull=True) | models.Q(scenario="07"),
+                name="website_relay_epoch_s07_only",
+            ),
         ]
         indexes = [models.Index(fields=["state", "not_before"], name="website_relay_due_idx")]
 

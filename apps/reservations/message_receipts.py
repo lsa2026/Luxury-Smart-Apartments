@@ -109,21 +109,40 @@ def content_digest(language, message):
 
 
 @sensitive_variables()
-def fetch(request_id, capability, *, content=False, render_source=False):
+def fetch(request_id, capability, *, content=False, render_source=False, physical_after=None):
     view = "render-source" if render_source else "content"
     path = (
         f"/v1/automation/prepared-intents/{request_id}/{view}/"
         if content or render_source
         else f"/v1/automation/receipts/{request_id}/"
     )
+    if physical_after is not None:
+        if (
+            content
+            or render_source
+            or type(physical_after) is not int
+            or not 0 <= physical_after <= 32767
+        ):
+            raise ValueError
+        path += f"?view=physical&after_ordinal={physical_after}"
     with httpx.Client(timeout=httpx.Timeout(8, connect=3), follow_redirects=False) as client:
         with client.stream("GET", ORIGIN + path, headers={HEADER: capability}) as reply:
             if reply.status_code != 200:
+                if physical_after is not None and reply.status_code >= 500:
+                    from .morning07_history_candidate import Incomplete
+
+                    raise Incomplete("receipt_scan_incomplete")
                 raise ValueError
             raw = bytearray()
             for chunk in reply.iter_bytes():
                 raw.extend(chunk)
-                if len(raw) > (131072 if content or render_source else 32768):
+                if len(raw) > (
+                    524288
+                    if physical_after is not None
+                    else 131072
+                    if content or render_source
+                    else 32768
+                ):
                     raise ValueError
     value = json.loads(raw, object_pairs_hook=source.unique_object)
     if not isinstance(value, dict):
@@ -255,7 +274,7 @@ def historical_website_scope(row):
 
 
 @sensitive_variables()
-def reconcile(row_id, request_id, capability, *, expected_binding=None):
+def reconcile(row_id, request_id, capability, *, expected_binding=None, physical_frames=None):
     # This capability is independently authenticated by19. It never reuses or
     # promotes a source READ capability to write authority.
     proof = fetch(request_id, capability)
@@ -322,12 +341,21 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None):
                 )
                 if not context.get("render_source_event_id"):
                     raise ValueError
-                facts = core_facts(
-                    event.stay,
-                    row.job_sha256,
-                    render_source_event_id=context["render_source_event_id"],
-                    prepared_at_epoch=proof.get("prepared_at_epoch"),
-                )
+                if facts.get("resource_binding"):
+                    from .morning07_resources_v2 import render_facts
+
+                    facts = render_facts(
+                        row,
+                        render_source_event_id=context["render_source_event_id"],
+                        prepared_at_epoch=proof.get("prepared_at_epoch"),
+                    )
+                else:
+                    facts = core_facts(
+                        event.stay,
+                        row.job_sha256,
+                        render_source_event_id=context["render_source_event_id"],
+                        prepared_at_epoch=proof.get("prepared_at_epoch"),
+                    )
                 if not facts:
                     raise ValueError
             identity = verified_identity(proof, facts, request_id)
@@ -355,12 +383,14 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None):
             provenance = (
                 "authenticated_source01_review+private_runtime_rpc_review_policy20"
                 if version2
-                and facts.get("morning_source_version") != "unified-morning-2"
                 and facts["source_message_type"]
                 in {"review_followup_1", "review_followup_2", "review_followup_3"}
                 else "authenticated_source01_financial"
                 if version2
-                and facts.get("morning_source_version") != "unified-morning-2"
+                and (
+                    facts.get("morning_source_version") != "unified-morning-2"
+                    or facts.get("resource_binding")
+                )
                 and facts["source_message_type"]
                 in {"payment_link", "payment_success", "loyalty_invitation"}
                 else "private_runtime_rpc_source20"
@@ -486,6 +516,11 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None):
                 source_binding={
                     "morning_source_version": "unified-morning-2",
                     "render_source_event_id": facts["render_source_event_id"],
+                    **(
+                        {"resource_binding": facts["resource_binding"]}
+                        if facts.get("resource_binding")
+                        else {}
+                    ),
                 }
                 if facts.get("morning_source_version") == "unified-morning-2"
                 else {},
@@ -507,6 +542,17 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None):
             or prior.prepared_at_epoch != proof.get("prepared_at_epoch")
         ):
             raise ValueError
+        from . import morning07_attempt_http as morning_attempts
+
+        if morning_attempts.active(prior):
+            frames = (
+                physical_frames
+                if physical_frames is not None
+                else morning_attempts.scan(request_id, capability)
+            )
+            if frames[0]["packet"]["attempts_claimed"] != proof.get("attempts_claimed"):
+                raise morning_attempts.Incomplete("receipt_scan_incomplete")
+            return morning_attempts.import_frames(prior, frames)
         claims = proof.get("attempts_claimed")
         if type(claims) is not int or claims not in {0, 1} or claims < prior.attempts_claimed:
             raise ValueError
@@ -675,6 +721,8 @@ def initial_binding_relay(request_id, binding_ref, capability):
 @csrf_exempt  # No cookie/session authority. Only one-request backend proof capability.
 @sensitive_variables()
 def receipt(request):
+    from . import morning07_attempt_http as morning_attempts
+
     request._disable_google_integrations = True
     capability = request.META.pop("HTTP_X_LSA_RECEIPT_CAPABILITY", "")
     request.__dict__.pop("headers", None)
@@ -721,10 +769,36 @@ def receipt(request):
             row_id = UUID(body["relay_ref"])
         if not relay.WebsiteMessageRelay.objects.filter(pk=row_id).exists():
             raise ValueError
-        state = reconcile(row_id, body["request_id"], capability, expected_binding=expected_binding)
+        prior = WebsiteMessageExpectation.objects.filter(
+            request_id=body["request_id"], relay_id=row_id
+        ).first()
+        frames = (
+            morning_attempts.scan(body["request_id"], capability)
+            if prior and morning_attempts.active(prior)
+            else None
+        )
+        state = reconcile(
+            row_id,
+            body["request_id"],
+            capability,
+            expected_binding=expected_binding,
+            physical_frames=frames,
+        )
+        result = {"code": state, "dispatch_allowed": False}
+        prior = WebsiteMessageExpectation.objects.filter(
+            request_id=body["request_id"], relay_id=row_id
+        ).first()
+        if prior and morning_attempts.active(prior):
+            extra = morning_attempts.refresh(prior.pk, capability, frames=frames)
+            if extra:
+                result["read_authorization"] = extra
+    except morning_attempts.Incomplete:
+        return source.response(
+            {"error": "receipt_scan_incomplete", "retry_only": True, "dispatch_allowed": False}, 503
+        )
     except Exception:
         return source.response({"code": "proof_unverified", "dispatch_allowed": False}, 409)
-    return source.response({"code": state, "dispatch_allowed": False})
+    return source.response(result)
 
 
 def core_slot_delivered(

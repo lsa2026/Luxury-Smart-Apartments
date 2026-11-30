@@ -157,7 +157,10 @@ def scoped_snapshot(result, stay):
     result["receipt_expectation"] = projected_expectation(result)
     if (
         result.get("financial_conditions_verified") is True
-        and result.get("core_delivery_verified") is True
+        and (
+            result.get("core_delivery_verified") is True
+            or result.get("source_independent_message_eligible") is True
+        )
         and isinstance(result.get("variables"), dict)
     ):
         # Private READ wire contract consumed by19, not a caller-supplied render.
@@ -188,6 +191,11 @@ def scoped_snapshot(result, stay):
             preflight_status="ready",
             values=dict(result["variables"]),
         )
+        if result.get("resource_binding"):
+            result["template_context"].update(
+                resource_binding=result["resource_binding"],
+                render_source_event_id=result["render_source_event_id"],
+            )
     from . import message_source_relay as relay
 
     at = relay.cutover()
@@ -200,7 +208,10 @@ def scoped_snapshot(result, stay):
         and relay.enabled()
         and at
         and not selected(stay)
-        and result.get("core_delivery_verified") is True
+        and (
+            result.get("core_delivery_verified") is True
+            or result.get("source_independent_message_eligible") is True
+        )
         and result["consent"].get("revoked") is not True
     ):
         resource = result["financial_identity"]
@@ -217,8 +228,15 @@ def scoped_snapshot(result, stay):
             revision=result["reservation_revision"],
             message_type=kind,
             job_sha256=result["job_sha256"],
+            **(
+                {"recipient_epoch_id": result["recipient_epoch"]["event_id"]}
+                if result.get("resource_binding")
+                else {}
+            ),
             source_occurred_at__gte=at,
-            state__in=["pending", "forwarding"],
+            state__in=["pending", "forwarding", "bound", "satisfied"]
+            if result.get("resource_binding")
+            else ["pending", "forwarding"],
         ).exists()
         if (
             admitted
@@ -260,7 +278,9 @@ def verified_confirmation_fields(event, scenario):
 
 
 @sensitive_variables()
-def payment_link_source(delivery_id, scenario):
+def payment_link_source(
+    delivery_id, scenario, *, render_source_event_id=None, prepared_at_epoch=None
+):
     """Read a single existing delivery under original Property/stay/delivery locks.
 
     The URL is derived only by the existing source Signer, with no financial IO,
@@ -286,6 +306,11 @@ def payment_link_source(delivery_id, scenario):
                 .get(pk=pointer["stay_id"])
             )
             row = model.objects.select_for_update().get(pk=delivery_id, stay=stay)
+            from . import morning07_resources_v2 as resources
+
+            marked = scenario == "07" and resources.owns(stay)
+            if marked and row.pk != resources.link_id(stay):
+                return hold("old_payment_resource_not_adopted")
             if stay.property_id != pointer["stay__property_id"]:
                 return hold("property_changed")
             event = events.objects.filter(stay=stay, revision=stay.communication_revision).first()
@@ -302,9 +327,12 @@ def payment_link_source(delivery_id, scenario):
                 or stay.status not in {"open", "expired"}
                 or stay.paid_at
                 or stay.ends_at <= timezone.now()
-                or row.state not in {"queued", "waiting_core"}
-                or row.provider_id
-                or row.completed_at
+                or not marked
+                and row.state not in {"queued", "waiting_core"}
+                or not marked
+                and row.provider_id
+                or not marked
+                and row.completed_at
                 or row.fingerprint != links.fingerprint(stay)
                 or stay.attempts.filter(
                     status__in=["created", "pending", "unknown", "review", "succeeded"]
@@ -315,7 +343,7 @@ def payment_link_source(delivery_id, scenario):
             ):
                 return hold("current_unpaid_delivery_unverified")
             # No accepted, failed or ambiguous older send is adopted as fresh.
-            if (
+            if not marked and (
                 stay.payment_link_deliveries.exclude(pk=row.pk)
                 .exclude(state__in=["queued", "waiting_core", "expired"])
                 .exists()
@@ -323,7 +351,7 @@ def payment_link_source(delivery_id, scenario):
                 return hold("prior_delivery_requires_reconciliation")
             from .message_receipt_models import WebsiteMessageExpectation
 
-            if (
+            if not marked and (
                 WebsiteMessageExpectation.objects.filter(
                     relay__scenario=scenario,
                     relay__stay_id=stay.pk,
@@ -336,7 +364,7 @@ def payment_link_source(delivery_id, scenario):
                 # A central ambiguous POST may have no provider ID and may not
                 # yet be projected onto its delivery. Never conceal it with a new UUID.
                 return hold("prior_delivery_requires_reconciliation")
-            if not core_delivered(stay, event, scenario):
+            if not marked and not core_delivered(stay, event, scenario):
                 # Keep a new source journal pending without forwarding or minting
                 # a URL. A missing predecessor is not a stale financial request.
                 key = ("morning-pay-" if scenario == "07" else "day-use-pay-") + str(row.pk)
@@ -408,9 +436,24 @@ def payment_link_source(delivery_id, scenario):
                 source_occurred_at=row.created_at.isoformat(),
                 not_before=row.created_at.isoformat(),
                 expires_at=stay.ends_at.isoformat(),
-                core_delivery_verified=True,
+                core_delivery_verified=False if marked else True,
                 legacy_state="not_attempted",
             )
+            if marked:
+                displayed = resources.bound(
+                    result,
+                    stay,
+                    resource_id=row.pk,
+                    resource_revision=1,
+                    base_key="morning-pay-" + str(row.pk),
+                    kind="payment_link",
+                    fingerprint=row.fingerprint,
+                    render_source_event_id=render_source_event_id,
+                    prepared_at_epoch=prepared_at_epoch,
+                )
+                result["variables"] = variables(displayed, "07")
+                result["variables"]["payment_url"] = links.public_url(stay)
+                result["financial_identity"]["fingerprint_version"] = "morning07-financial-2"
             return scoped_snapshot(result, stay)
     except (ValueError, InvalidPhoneNumber, ZoneInfoNotFoundError):
         return hold("source_values_unverified")
@@ -422,7 +465,9 @@ def payment_link_source(delivery_id, scenario):
 
 
 @sensitive_variables()
-def payment_confirmation_source(event_id, scenario):
+def payment_confirmation_source(
+    event_id, scenario, *, render_source_event_id=None, prepared_at_epoch=None
+):
     if scenario not in source.SOURCES:
         return hold("source_owner_mismatch")
     stays, _, events, _, comms, payments = source.SOURCES[scenario]
@@ -440,6 +485,9 @@ def payment_confirmation_source(event_id, scenario):
             )
             event = events.objects.select_for_update().get(pk=event_id, stay=stay)
             event.stay = stay
+            from . import morning07_resources_v2 as resources
+
+            marked = scenario == "07" and resources.owns(stay)
             if (
                 stay.property_id != pointer["stay__property_id"]
                 or not payments.current(event)
@@ -474,12 +522,28 @@ def payment_confirmation_source(event_id, scenario):
                 source_occurred_at=stay.paid_at.isoformat(),
                 not_before=event.created_at.isoformat(),
                 expires_at=stay.ends_at.isoformat(),
-                legacy_state=source.payment_facts(
-                    stay, event, scenario, result["job_sha256"], payments
-                )["legacy_state"],
+                legacy_state="not_attempted"
+                if marked
+                else source.payment_facts(stay, event, scenario, result["job_sha256"], payments)[
+                    "legacy_state"
+                ],
                 core_delivery_verified=core_verified,
             )
-            if not core_verified:
+            if marked:
+                displayed = resources.bound(
+                    result,
+                    stay,
+                    resource_id=event.pk,
+                    resource_revision=event.payment_revision,
+                    base_key=payments.reference(event.pk, "payment_success")[0],
+                    kind="payment_success",
+                    fingerprint=event.payload["financial_fingerprint"],
+                    render_source_event_id=render_source_event_id,
+                    prepared_at_epoch=prepared_at_epoch,
+                )
+                result["variables"] = variables(displayed, "07")
+                result["financial_identity"]["fingerprint_version"] = "morning07-financial-2"
+            if not core_verified and not marked:
                 # Projection remains useful for review; never a grant without core receipts.
                 result["blockers"].append("core_delivery_unverified")
                 return source.scoped_facts(result)
@@ -515,6 +579,17 @@ def payment_link_authorization(request, *, scenario):
             raise ValueError
     except (ValueError, TypeError):
         return source.response({"code": "invalid_request"}, 400)
+    if scenario == "07":
+        from .morning07_attempt_http import read_source
+
+        try:
+            refreshed = read_source(
+                capability, family="lsa07_payment_link", locator=body["job_sha256"]
+            )
+            if refreshed is not None:
+                return source.response(refreshed)
+        except Exception:
+            return source.response({"code": "unavailable", "dispatch_allowed": False}, 404)
     stays, events, _, _, comms, _ = source.SOURCES[scenario]
     try:
         event_id = UUID(
@@ -532,6 +607,8 @@ def payment_link_authorization(request, *, scenario):
         event.stay.payment_link_deliveries.order_by("created_at")[: source.HISTORY_LIMIT + 1]
     )
     prefix = "morning-pay-" if scenario == "07" else "day-use-pay-"
+    from . import morning07_resources_v2 as resources
+
     if len(rows) > source.HISTORY_LIMIT:
         return source.response({"code": "history_incomplete", "dispatch_allowed": False}, 409)
     row = next(
@@ -539,14 +616,27 @@ def payment_link_authorization(request, *, scenario):
             r
             for r in rows
             if source.constant_time_compare(source.sha(prefix + str(r.pk)), body["job_sha256"])
+            or scenario == "07"
+            and resources.owns(event.stay)
+            and source.constant_time_compare(
+                source.sha(
+                    resources.presentation_key(
+                        prefix + str(r.pk),
+                        resources.basis(event.stay)[1]["recipient_epoch"]["event_id"],
+                    )
+                ),
+                body["job_sha256"],
+            )
         ),
         None,
     )
     if not row:
         return source.response({"code": "job_not_in_scope"}, 404)
     facts = payment_link_source(row.pk, scenario)
+    if facts.get("available") and facts.get("job_sha256") != body["job_sha256"]:
+        return source.response({"code": "job_not_in_scope", "dispatch_allowed": False}, 404)
     if not facts["available"]:
         return source.response({"code": facts["reason"], "dispatch_allowed": False}, 409)
-    if facts["booking_event_id"] != str(event.pk):
+    if facts["booking_event_id"] != str(event.pk) and not facts.get("resource_binding"):
         return source.response({"code": "stale", "dispatch_allowed": False}, 409)
     return source.response(facts)

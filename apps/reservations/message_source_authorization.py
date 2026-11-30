@@ -304,7 +304,12 @@ def core_facts(stay, event, scenario, locator):
         from .morning07_core_v2 import facts, owns
 
         if owns(stay):
-            return facts(stay, locator)
+            result = facts(stay, locator)
+            if result is not None:
+                return result
+            from .morning07_resources_v2 import checkout_facts
+
+            return checkout_facts(stay.pk, locator)
     keys = core_keys(stay.pk, event.payload, scenario)
     purpose = next(
         (kind for kind, key in keys.items() if constant_time_compare(sha(key), locator)), None
@@ -391,6 +396,21 @@ def payment_link_facts(stay, event, scenario, locator):
 
 
 def payment_facts(stay, event, scenario, locator, payments):
+    if scenario == "07":
+        from .morning07_resources_v2 import basis, owns, presentation_key
+
+        if owns(stay):
+            epoch = basis(stay)[1]["recipient_epoch"]
+            expected = sha(
+                presentation_key(
+                    payments.reference(event.pk, "payment_success")[0], epoch["event_id"]
+                )
+            )
+            if locator != expected:
+                return None
+            from .website_financial_source_v2 import payment_confirmation_source
+
+            return payment_confirmation_source(event.pk, scenario)
     from .message_receipt_models import WebsiteMessageExpectation
 
     purpose = next(
@@ -499,6 +519,17 @@ def source_authorization(request, *, scenario, financial=False):
         locator = body["job_sha256"]
     except (ValueError, TypeError):
         return response({"code": "invalid_request"}, 400)
+    if scenario == "07":
+        from .morning07_attempt_http import read_source
+
+        try:
+            refreshed = read_source(
+                capability, family="lsa07_payment" if financial else "lsa07", locator=locator
+            )
+            if refreshed is not None:
+                return response(refreshed)
+        except Exception:
+            return response({"code": "unavailable", "dispatch_allowed": False}, 404)
     salt = payments.READ_SALT if financial else comms.SALT
     try:
         event_id = UUID(signing.TimestampSigner(salt=salt).unsign(capability, max_age=15 * 86400))

@@ -1,7 +1,7 @@
-"""Unconnected candidate for fresh S07 READ capabilities; never SEND authority.
+"""Scoped fresh S07 READ capabilities; never SEND authority.
 
-No endpoint imports this module. A future caller must first authenticate/import
-Root physical history and current Site facts. Tokens are request-local only.
+The existing HTTP consumer authenticates/imports Root physical history and
+current Site facts before issuance. Tokens remain request-local only.
 """
 
 import re
@@ -83,7 +83,7 @@ def issue(expectation, facts, *, family, now_epoch, message_expires_at_epoch):
     """Issue only from an existing source-owned expectation and imported history.
 
     This helper does not fetch/trust a caller proof or adopt a previous attempt.
-    The history gate is intentionally closed until the matching importer exists.
+    Physical history is imported by the existing receipt HTTP consumer first.
     """
     identity = _scope(expectation, facts, family)
     total = expectation.attempts_claimed

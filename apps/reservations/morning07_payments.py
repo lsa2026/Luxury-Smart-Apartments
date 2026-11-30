@@ -172,12 +172,24 @@ def capture_payment(stay_id):
         proof_kind=facts["proof_kind"],
     )
     event.payload = {**facts, "payment_event_id": str(event.pk), "payment_revision": revision}
+    from .morning07_resources_v2 import collection_fingerprint, owns
+
+    if owns(stay):
+        event.payload.update(
+            morning_source_version="unified-morning-2",
+            financial_fingerprint_version="morning07-financial-2",
+            financial_fingerprint=collection_fingerprint(facts),
+        )
     event.save()
     from .message_source_relay import register_event
     from .telegram_stay_transport import register as register_telegram
 
     register_telegram(event, "07", financial=True)
     register_event(event, "07", financial=True)
+    if owns(stay):
+        from .morning07_resources_v2 import register_financial
+
+        register_financial(stay)
     from .website_review_source_v2 import capture_new_payment
 
     capture_new_payment(event, "07")
@@ -219,6 +231,15 @@ def authorize(request, *, event_id=None, delivery=False):
 
 def current(event):
     facts = verified_facts(event.stay)
+    if event.payload.get("morning_source_version") == "unified-morning-2":
+        from .morning07_resources_v2 import collection_fingerprint, owns
+
+        return bool(
+            facts
+            and owns(event.stay)
+            and event.payload.get("financial_fingerprint_version") == "morning07-financial-2"
+            and event.payload.get("financial_fingerprint") == collection_fingerprint(facts)
+        )
     return bool(facts and all(event.payload.get(k) == v for k, v in facts.items()))
 
 
