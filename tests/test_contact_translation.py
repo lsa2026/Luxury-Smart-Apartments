@@ -4,12 +4,14 @@ import hashlib
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from pathlib import Path
 from threading import Barrier
 
 import pytest
 from django.db import close_old_connections, connection
 from django.urls import reverse
+from django.utils import timezone
 
 from apps.core.contact_translation import source_hash, translations_for
 from apps.core.models import ContactAIDraft, ContactReply
@@ -194,6 +196,28 @@ def test_legacy_explicit_language_draft_keeps_old_six_and_four_key_wire(client, 
         ).status_code
         == 200
     )
+
+
+def test_view_does_not_expire_translation_waiting_behind_other_visible_messages(client):
+    contact = make_contact()
+    client.get(workspace.url(contact))
+    job = ContactAIDraft.objects.get()
+    ContactAIDraft.objects.filter(pk=job.pk).update(
+        created_at=timezone.now() - timedelta(minutes=4)
+    )
+    client.get(workspace.url(contact))
+    job.refresh_from_db()
+    assert job.status == "pending"
+    assert api(client, "claim", {}).json()["draft"]["id"] == str(job.pk)
+
+
+def test_unknown_primary_language_cannot_become_ready_reply(client, owner):
+    contact = make_contact()
+    ContactAIDraft.objects.create(
+        contact=contact, requested_by=owner, language="auto", source_hash=source_hash(contact)
+    )
+    item = api(client, "claim", {}).json()["draft"]
+    assert complete(client, item, detected_language="und-Latn").status_code == 400
 
 
 def test_changed_question_gets_new_translation_and_old_callback_cannot_overwrite(client):

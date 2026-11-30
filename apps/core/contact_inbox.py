@@ -240,7 +240,7 @@ def detail(request, model_admin, object_id):
         if changed:
             contact.status = "read"
     contact.ai_drafts.filter(
-        status="pending", created_at__lt=timezone.now() - timedelta(minutes=3)
+        purpose="reply", status="pending", created_at__lt=timezone.now() - timedelta(minutes=3)
     ).update(status="failed")
     draft = contact.ai_drafts.filter(purpose="reply", source_hash=source_hash(contact)).first()
     params = _params(request)
