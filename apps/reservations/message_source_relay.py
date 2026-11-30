@@ -331,6 +331,7 @@ def forward_due(*, client=None, limit=1):
             if (
                 not row.financial
                 and row.scenario in {"07", "08"}
+                and row.message_type != "source_update"
                 and not row.message_type.startswith("review_followup_")
             ):
                 from .message_receipts import core_slot_delivered
@@ -339,7 +340,16 @@ def forward_due(*, client=None, limit=1):
                     row.state, row.reason = "satisfied", "verified_existing_delivery"
                     row.save(update_fields=["state", "reason", "updated_at"])
                     continue
-            if not facts["domain_authorized"]:
+            source_update_only = (
+                row.scenario == "07"
+                and not row.financial
+                and row.message_type == "source_update"
+                and facts.get("source_update_authorized") is True
+                and facts.get("morning_source_version") == "unified-morning-2"
+                and facts.get("dispatch_allowed") is False
+                and facts.get("domain_authorized") is False
+            )
+            if not facts["domain_authorized"] and not source_update_only:
                 row.reason = "predecessor_or_domain_pending"
                 row.save(update_fields=["reason", "updated_at"])
                 continue  # Wait for actual predecessor delivery, not an ACK.
@@ -401,7 +411,12 @@ def forward_due(*, client=None, limit=1):
             else:
                 reply = client.post(target_url, json=envelope, headers={READ_HEADER: capability})
             body = reply.json() if reply.status_code in {200, 202} else {}
-            if (
+            if row.message_type == "source_update":
+                from .morning07_source_update import valid_ack
+
+                if valid_ack(row, body):
+                    state, reason = "satisfied", "source_updated"
+            elif (
                 isinstance(body, dict)
                 and body.get("contract_version")
                 == (

@@ -295,6 +295,12 @@ def base_facts(stay, event, scenario, locator, purpose, *, financial=False):
 
 
 def core_facts(stay, event, scenario, locator):
+    if scenario == "07":
+        from .morning07_source_update import read_facts
+
+        updated = read_facts(stay, event, locator)
+        if updated is not None:
+            return updated
     keys = core_keys(stay.pk, event.payload, scenario)
     purpose = next(
         (kind for kind, key in keys.items() if constant_time_compare(sha(key), locator)), None
@@ -555,6 +561,8 @@ def source_authorization(request, *, scenario, financial=False):
             return response({"code": "unverified"}, 409)
         if facts is None:
             return response({"code": "job_not_in_scope"}, 404)
+        if facts.get("source_message_type") == "source_update":
+            return response(facts)  # Data synchronization, no guest permission or template.
         from .transaction_permission_candidate import project
 
         facts.update(project(stay, scenario, facts, events))

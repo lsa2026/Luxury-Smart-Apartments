@@ -1,0 +1,32 @@
+{
+  "status": "local_consumer_ready_no_producer_hook_no_publication",
+  "agreed_source20_data_ack": {
+    "marker": "morning_source_version=unified-morning-2",
+    "job_key": "lsa07:<stayUUID>:source_update:<actualDataRevision>",
+    "relay": "same12field envelope; source_kindcore/source_message_typesource_update",
+    "source_auth": "existing path/header/exact job_sha256 body; current Site event/recipient/data revision checked; source_update_authorizedtrue but domain_authorizedfalse/dispatch_allowedfalse",
+    "ack_exact9": [
+      "contract_version",
+      "relay_ref",
+      "job_sha256",
+      "accepted",
+      "status",
+      "request_id",
+      "source_updated",
+      "master_row_id",
+      "source_revision"
+    ],
+    "ack_values": {
+      "contract_version": "site01-source-relay-ack-2",
+      "accepted": false,
+      "status": "source_updated",
+      "request_id": null,
+      "source_updated": true
+    },
+    "state": "satisfied/reason source_updated; no Root expectation, guest acceptance or provider call",
+    "producer_hook": false,
+    "old_unmarked_lineage": "not adopted",
+    "local_regression": "203passed on SQLite; no PG/CI or runtime claim"
+  },
+  "wire_fixture": "synthetic source actual Django SourceAUTH and mock n8n ACK; capability omitted"
+}
