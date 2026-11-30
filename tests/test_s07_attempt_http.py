@@ -148,7 +148,22 @@ def test_known_failure_refresh_keeps_logical_binding_and_uses_actual_total(flow,
     assert saved.state == "failed" and saved.attempts_claimed == 1
     assert history["calls"] == [0, 0]
     assert read(client, original, row.job_sha256).status_code == 404
-    assert read(client, auth, row.job_sha256).status_code == 200
+    current = read(client, auth, row.job_sha256)
+    assert current.status_code == 200
+    assert current.json()["legacy_state"] == "failed"
+    core_tests.previous.export(
+        "failed-own-history-source",
+        {"facts": current.json(), "history": saved.source_binding["s07_attempt_history"]},
+    )
+
+
+def test_failed_flag_without_complete_authenticated_history_remains_unknown(flow, client):
+    row, proof, _ = flow
+    assert post(client, proof, first=True).status_code == 200
+    WebsiteMessageExpectation.objects.update(state="failed", attempts_claimed=1)
+    stay = core_tests.comms.MorningStay.objects.get(pk=row.stay_id)
+    facts = core_tests.core.facts(stay, row.job_sha256)
+    assert facts["legacy_state"] == "unknown"
 
 
 @pytest.mark.parametrize("state", ["accepted", "sent", "delivered", "read"])

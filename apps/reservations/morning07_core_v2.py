@@ -141,6 +141,20 @@ def facts(stay, locator, *, render_source_event_id=None, prepared_at_epoch=None)
             )
         },
     )
+    if prior and prior.state == "failed" and prior.attempts_claimed > 0:
+        history = prior.source_binding.get("s07_attempt_history", {})
+        if (
+            history.get("request_id") == prior.request_id
+            and history.get("prepare_ref") == prior.prepare_ref
+            and history.get("content_digest") == prior.identity["content_digest"]
+            and history.get("complete_through_ordinal") == prior.attempts_claimed
+            and history.get("current_state") == "known_failed"
+            and history.get("any_delivered_or_read") is False
+        ):
+            # A complete authenticated own-message history is a known failure,
+            # not an opaque legacy attempt. This is still no retry/SEND grant;
+            # fresh READscope14 and Root's current basis/claim remain required.
+            result["legacy_state"] = "failed"
     # A marked lineage cannot be used to adopt a parallel legacy attempt.
     if source.SOURCES["07"][3].objects.filter(stay=stay).exists():
         result.update(domain_authorized=False, legacy_state="unknown")
