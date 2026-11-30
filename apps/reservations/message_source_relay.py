@@ -354,7 +354,7 @@ def forward_due(*, client=None, limit=1):
 
     website_wakes = forward_website_wakes(client=client, limit=limit)
     if website_wakes:
-        return {"accepted": 0, "website_retry_wakes": website_wakes}
+        return {"accepted": 0, "website_followup_wakes": website_wakes}
 
     from apps.payments import payment_request_source
 

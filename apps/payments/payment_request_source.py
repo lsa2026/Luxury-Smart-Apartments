@@ -752,9 +752,7 @@ def project_receipt(expectation):
     delivery.provider_message_id = provider or ""
     delivery.sent_at = delivery.sent_at or (timezone.now() if provider else None)
     delivery.save(update_fields=["status", "provider_message_id", "sent_at"])
-    if state in {"failed", "uncertain"} and (
-        not _physical(expectation) or state == "uncertain" or expectation.attempts_claimed >= 3
-    ):
+    if state in {"failed", "uncertain"} and (not _physical(expectation) or state == "uncertain"):
         alert(delivery.pk, "rejected" if state == "failed" else "uncertain")
 
 

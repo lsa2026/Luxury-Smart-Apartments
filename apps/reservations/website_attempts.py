@@ -21,7 +21,14 @@ from .morning07_history_candidate import merge
 VERSION = "unified-website-2"
 MARKER = "shared_website_source_version"
 HISTORY = "website_attempt_history"
-PRIVATE_KEYS = {MARKER, HISTORY, "website_retry_wakes", "website_wake_pending"}
+PRIVATE_KEYS = {
+    MARKER,
+    HISTORY,
+    "website_retry_wakes",
+    "website_wake_pending",
+    "website_failure_followup",
+    "website_notice_pending",
+}
 SALT = "reservations.website.attempt-read.v1"
 PAYLOAD_CONTRACT = "site01-website-attempt-read-1"
 RESPONSE_CONTRACT = "site01-website-read-authorization-1"
