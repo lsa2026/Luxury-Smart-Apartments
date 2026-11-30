@@ -29,6 +29,25 @@ class Incomplete(ValueError):
     pass
 
 
+def complete_known_failure(expectation):
+    if (
+        expectation is None
+        or expectation.state != "failed"
+        or expectation.attempts_claimed < 1
+        or expectation.source_binding.get("morning_source_version") != "unified-morning-2"
+    ):
+        return False
+    history = expectation.source_binding.get("s07_attempt_history", {})
+    return bool(
+        history.get("request_id") == expectation.request_id
+        and history.get("prepare_ref") == expectation.prepare_ref
+        and history.get("content_digest") == expectation.identity["content_digest"]
+        and history.get("complete_through_ordinal") == expectation.attempts_claimed
+        and history.get("current_state") == "known_failed"
+        and history.get("any_delivered_or_read") is False
+    )
+
+
 def _physical(ref, rid):
     child = re.fullmatch(r"backend19:morning-physical:([1-9][0-9]*):([0-9a-f]{64})(?::(.+))?", ref)
     if child:

@@ -223,3 +223,79 @@ def test_review_http_scope_and_original_slot_ack(campaign, monkeypatch, client):
             "root_context": wrapper["context"],
         },
     )
+
+
+def test_same_bound_review_sent_then_failed_has_read_only_manager_path_without_auto_reopen(
+    campaign, monkeypatch, client
+):
+    import json
+
+    from django.urls import reverse
+
+    from apps.reservations import morning07_retry_wake as wakes
+    from apps.reservations import morning07_review_v2 as marked_reviews
+    from apps.reservations.message_receipt_models import WebsiteMessageExpectation
+    from tests import test_s07_attempt_http as http
+    from tests.test_website_review_source_v2 import packet
+
+    stay, item = campaign
+    slot = item.slots.get(step=1)
+    monkeypatch.setattr(timezone, "now", lambda: slot.not_before + timedelta(seconds=1))
+    row = relay.WebsiteMessageRelay.objects.get(event_id=slot.pk)
+    prepared = core_tests.prepare(
+        (stay, stay.latest_communication_event(), {row.message_type: row}),
+        row.message_type,
+        monkeypatch,
+    )
+    row, _, proof, wrapper = prepared
+    _, _, history = http.flow_for(prepared, monkeypatch)
+    assert http.post(client, proof, first=True).status_code == 200
+    first = http.physical(proof, 1, 1, "sent", original=True)
+    failed = http.physical(proof, 1, 1, "failed", original=True)
+    failed["observed_at_epoch"] += 1
+    proof.update(failed)
+    history.update(total=1, proofs=[first, failed])
+    reply = http.post(client, proof)
+    assert reply.status_code == 200 and "read_authorization" in reply.json()
+    auth = reply.json()["read_authorization"]
+    current = client.post(
+        reverse("integrations:morning07_review_source_authorization"),
+        data=json.dumps({"job_sha256": row.job_sha256}),
+        content_type="application/json",
+        HTTP_X_LSA_MORNING07_TOKEN=auth["capability"],
+    )
+    assert current.status_code == 200
+    assert current.json()["attempt_read_scope"]["next_attempt_ordinal"] == 2
+    assert current.json()["dispatch_allowed"] is False
+    saved = WebsiteMessageExpectation.objects.get()
+    assert saved.source_binding["s07_attempt_history"]["any_signed_sent"] is True
+    assert saved.source_binding["s07_wake_pending"] is False
+    assert wakes.forward_due() == 0
+    assert marked_reviews.closed_or_unknown(slot) is True
+    assert marked_reviews.register(slot, stay) is None
+    assert item.slots.count() == 3 and WebsiteMessageExpectation.objects.count() == 1
+    # The actual external policy remains a separate fresh veto, not a Site flag.
+    for control in ("paused", "owner_confirmed_completed"):
+        blocked = packet(current.json(), item)
+        blocked["history"][control] = True
+        with pytest.raises(ValueError):
+            reviews.compose_review_context(
+                current.json(), current.json()["template_context"], blocked
+            )
+    core_tests.previous.export(
+        "review-failed-sent-manager-read-only",
+        {
+            "facts": current.json(),
+            "history": saved.source_binding["s07_attempt_history"],
+            "google_policy_veto_preserved": True,
+            "auto_wake": False,
+            "slot_count": 3,
+        },
+    )
+    late = http.physical(proof, 1, 1, "read", original=True)
+    late["observed_at_epoch"] += 2
+    proof.update(late)
+    history["proofs"].append(late)
+    final = http.post(client, proof)
+    assert final.status_code == 200 and "read_authorization" not in final.json()
+    assert WebsiteMessageExpectation.objects.get().state == "read"

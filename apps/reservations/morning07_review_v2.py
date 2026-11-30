@@ -22,6 +22,31 @@ def closed_or_unknown(slot):
     )
 
 
+def own_failed_binding_readable(slot, row):
+    """READ only for the same proven failed binding; never reopen/register a slot.
+
+    Root must still require explicit manager17 after any signed Sent and fresh
+    Google/pause/confirmation policy before claim/POST. Other presentations,
+    unknown outcomes and D/R keep the original campaign fence.
+    """
+    from .morning07_history_candidate import complete_known_failure
+
+    rows = list(
+        WebsiteMessageExpectation.objects.filter(relay__scenario="07", relay__event_id=slot.pk)
+    )
+    own = next((item for item in rows if item.relay_id == row.pk), None)
+    return complete_known_failure(own) and not any(
+        item.relay_id != row.pk
+        and (
+            item.state in {"sent", "delivered", "read", "accepted", "uncertain"}
+            or item.source_binding.get("s07_attempt_history", {}).get("any_signed_sent")
+            or item.attempts_claimed > 0
+            and not complete_known_failure(item)
+        )
+        for item in rows
+    )
+
+
 def register(slot, stay):
     _, life = resources.basis(stay)
     epoch = life["recipient_epoch"]
@@ -113,7 +138,7 @@ def facts_for_row(row, *, render_source_event_id=None, prepared_at_epoch=None):
         review_scope=scope,
         domain_authorized=slot.not_before <= now
         and result["legacy_state"] == "not_attempted"
-        and not closed_or_unknown(slot)
+        and (not closed_or_unknown(slot) or own_failed_binding_readable(slot, row))
         and result["consent"].get("revoked") is not True,
     )
     values = {
