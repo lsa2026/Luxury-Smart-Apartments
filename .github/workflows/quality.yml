@@ -57,7 +57,7 @@ jobs:
           tests/test_s07_resources_v2.py
           tests/test_s07_review_cancellation.py
           tests/test_s07_capture_and_pg.py
-            tests/test_s07_retry_wake.py
+          tests/test_s07_retry_wake.py
           tests/test_website_cancellation_source_v2.py
           tests/test_website_financial_source_v2.py
           tests/test_website_core_snapshot_names.py
