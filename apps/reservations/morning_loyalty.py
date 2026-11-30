@@ -182,6 +182,10 @@ def invite_paid_booking(
 
 
 def queue_paid_invitation(stay):
+    from .morning07_core_v2 import owns
+
+    if owns(stay):
+        return
     from .telegram_stay_transport import selected
 
     if selected(stay):

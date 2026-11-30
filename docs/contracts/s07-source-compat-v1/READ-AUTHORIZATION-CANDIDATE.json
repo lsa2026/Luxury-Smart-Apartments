@@ -1,0 +1,96 @@
+{
+  "contract_version": "site01-morning07-read-authorization-contract-1",
+  "status": "candidate_for_root_validator_freeze_no_runtime_hook",
+  "reuse": {
+    "path": "/integrations/website-messages/receipt/",
+    "request_bodies": [
+      [
+        "request_id",
+        "binding_ref"
+      ],
+      [
+        "request_id",
+        "expectation_ref"
+      ]
+    ],
+    "header": "X-LSA-Receipt-Capability",
+    "response_addition": "read_authorization; only newly owned S07 expectations after independent initial ACK or fully imported known history; existing code/status/dispatch_allowed remain"
+  },
+  "read_authorization_exact": {
+    "contract_version": "site01-morning07-read-authorization-1",
+    "source_family": "one of four existing S07 families",
+    "job_sha256": "original64hex",
+    "request_id": "original logicalRID",
+    "expectation_ref": "original UUID",
+    "prepare_ref": "original64hex",
+    "content_digest": "original64hex",
+    "next_attempt_ordinal": "integer1..32767; actualtotal+1, no reset",
+    "expires_at_epoch": "integer UTC, min(now+120,original message expiry)",
+    "header": "fixed family header",
+    "capability": "opaque request-local Django signature; never persisted/logged",
+    "dispatch_allowed": false
+  },
+  "signer": {
+    "salt": "reservations.morning07.attempt-read.v1",
+    "method": "django.core.signing.dumps with TimestampSigner; max_age120 on loads; no new secret",
+    "payload_exact": [
+      "contract_version",
+      "scenario",
+      "source_family",
+      "job_sha256",
+      "request_id",
+      "expectation_ref",
+      "prepare_ref",
+      "content_digest",
+      "reservation_key",
+      "dispatch_revision",
+      "recipient_binding_sha256",
+      "next_attempt_ordinal",
+      "issued_at_epoch",
+      "expires_at_epoch"
+    ],
+    "contract_version": "site01-morning07-attempt-read-1",
+    "scenario": "07",
+    "time_rule": "issued_at<=now; expires_at<=issued_at+120 and <=original expires_at; now<expires_at",
+    "capability_not_send_authority": true
+  },
+  "headers": {
+    "lsa07": "X-LSA-Morning07-Token",
+    "lsa07_payment_link": "X-LSA-Morning07-Token",
+    "lsa07_payment": "X-LSA-Morning07-Payment-Token",
+    "lsa07_review": "X-LSA-Morning07-Token"
+  },
+  "read_facts_addition": {
+    "field": "attempt_read_scope",
+    "keys": "the14 signer payload fields above; no capability echo",
+    "root_required_match": [
+      "family",
+      "job",
+      "logicalRID",
+      "expectation",
+      "prepare",
+      "content",
+      "nextordinal"
+    ],
+    "current_source_domain_recheck": true
+  },
+  "source_conditions": [
+    "Initial ACK remains real zero physical claims and independently rebuilt content once.",
+    "Subsequent authorization first fetches/authenticates the existing Root proof+complete physical history and current Site domain/recipient/payment/review clocks.",
+    "No current unknown, posting, D/R or signed sent success; known signed failure/prePOST basis only.",
+    "Actualtotal monotonic; append immutable physical and signed observation metadata before logical projection; never overwrite historicalPID/WAMID.",
+    "Manager ordinal can exceed3 only through existing explicit Source20/Root manager admission; Site READ cap is not that permission.",
+    "No financial change or permission grants inferred from provider acceptance or another message's state.",
+    "New S07 adopted source profile only; no old attempted/unknown adoption, no S08 change."
+  ],
+  "root_history": {
+    "outer_contract": "yc19-morning-receipt-history-1",
+    "query": "view=physical&after_ordinal=N",
+    "namespace_child": "backend19:morning-physical:<ordinal>:<attempt_ref>[:<signed_event_key>]",
+    "namespace_original": "backend19:morning-original:1:<RID>[:<signed_event_key>]",
+    "complete_scan_required_before_authorization": true,
+    "late_receipt": "Must recheck known earlier ordinals for later signed D/R/failure; append cursor alone cannot detect a late observation on an old physical.",
+    "incomplete": "503 receipt_scan_incomplete/retry_only=true; no new cap or POST"
+  },
+  "no_endpoint_secret_schema_producer_or_flag_added": true
+}

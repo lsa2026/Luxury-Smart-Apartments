@@ -1,0 +1,19 @@
+{
+  "contract_version": "site01-morning07-manager-bootstrap-1",
+  "scope": "new marked unified-morning-2 S07 only; closed compatibility, not a producer or SEND grant",
+  "wire": "existing receipt POST exact{request_id,binding_ref} or exact{request_id,relay_ref}, authenticated Root Receiptcap; existing proof32 and READ response12/scope14 unchanged",
+  "view": "yc19-render-source-view-2 exact existing8keys plus optional manager_retry_admission only for this first manager ACK0; obtained by private authenticated Root GET, never accepted in POST body",
+  "view_provenance": "private_runtime_rpc_source20_manager_prepare_only exclusively for validated bootstrap; normal financial/core/review provenance unchanged. Captured context never replaces independent current Source financial/recipient/render authority",
+  "admission_version": "yc20-manager-message-retry-source-1",
+  "admission_exact17": ["contract_version", "admission_ref", "state", "scenario", "source_family", "job_sha256", "request_id", "binding_ref", "reservation_key", "dispatch_revision", "recipient_ref", "recipient_generation", "semantic_key", "authorized_at", "expires_at", "source_evidence_ref", "dispatch_allowed"],
+  "admission": "ready/scenario07/dispatchfalse, actual current UTC authorization window, integer recipient_generation>=1; resolved nonNULL RID/binding match Root proof. Family/job/reservation/dispatch revision/recipient/semantic independently match actual current Site source. Numeric generation remains Source20 authority, never guessed by Site",
+  "root_pristine": "intake_held with actualtotal0/provider_attemptedfalse/PIDnull/WAMIDnull; state held or prepared are the existing zero-claim projections. Exact same prepare/content/account proof still goes through ordinary independent ACK validation",
+  "original_site": "existing relay only, actual recipient_epoch nonNULL and durable marked first Site event; no existing Site expectation for that relay. Allowed prior pending|held; forwarding stays compatible. No accepted/uncertain/stale/satisfied or unmarked adoption",
+  "transaction": "After authenticated admission, temporarily align same original relay to forwarding under existing source/row locks. Recheck current booking/phone/window/STOP, financial proof and independently render source values. Any mismatch/held policy restores prior state or rolls transaction back. No row created from Source20 snapshot",
+  "loyalty": "Existing matching unconsumed Registry permit must still be valid; bootstrap creates or renews no permit, reward or membership. Expired/mismatched/unknown/consumed permit blocks",
+  "success": "Create one ordinary pre-attempt expectation and consume existing source permits atomically; append s07_manager_bootstrap audit with prior_state and authenticated17. Record relay accepted/request_id as proven Root binding/prepare0 only, never guest acceptance. Receipt history still owns provider success",
+  "lost_ACK": "Repeated same binding_ref after successful manager ACK0 resolves only its existing pristine expectation with same RID/binding/job/prepare/time and saved bootstrap evidence; returns same expectation and fresh READ. No duplicate expectation or reset. Later physical history uses existing expectation_ref API",
+  "financial": "Snapshot is prepare-only. Source independently verifies current amount/currency/payment/proof/environment/refund/current resource before ACK. Source20 captured facts never become financial or SEND authority",
+  "send": "Root must still read Source20 manager17/current route and obtain claim/owns plus fresh Source READ before provider POST; no automatic or manager attempt is created by this Source ACK",
+  "publication": "No live producer/flags/guest/provider/financial tests or old replay; peer actual HTTP/Root capability interop, PG and exact-head CI precede coordinated closed deployment"
+}

@@ -1,0 +1,44 @@
+{
+  "contract_version": "yc20-s07-core-identity-2",
+  "status": "frozen_core_identity_for_local_interop_only",
+  "site_stage2_manifest_sha256": "8d23b5c68e8eed6e96432b534018a8b82ac6d71ef65ce3c13d0564d99144501f",
+  "scope": "New explicitly marked 07/lsa07 core only; not legacy adoption or production activation",
+  "marker": "unified-morning-2",
+  "job_key": "lsa07:<stayUUID>:v2:<rawMessageType>:<actualSlotSiteEventUUID>",
+  "job_sha256": "SHA256 UTF8(job_key)",
+  "slot": {
+    "status_new": "recipient_epoch",
+    "house_rules": "recipient_epoch",
+    "checkin_guide": "recipient_epoch",
+    "status_modified": "dispatch_event",
+    "loyalty_invitation": "booking_created"
+  },
+  "semantic_key": "SHA256 UTF8 compact JSON [site01-morning07-message-slot-2,reservation_key,canonicalPurpose,actualSlotSiteEventUUID]",
+  "dispatch_revision": "slot actual event revision string; never latest personal data revision",
+  "source_event_key": "website:07:core:<actualSlotSiteEventUUID>",
+  "source_occurred_at": "actual slot event occurred_at; never retimed",
+  "latest_data": "separate latest_update real event; personal update exact9 ACK remains unchanged",
+  "recipient_generation": "Source20 allocated current integer; integer must map real recipient_epoch; never substitute for actual Site event identity",
+  "render": {
+    "field": "render_source_event_id",
+    "unbound": "latest independently verified Site data event compatible with slot/current recipient and actual time window",
+    "bound": "pin real Site event at first independent ACK, immutable thereafter alongside original preparation and content digest; current phone/times/STOP still checked",
+    "placement": "same named field in trusted facts/template-context provenance and Site expectation source_binding; not arbitrary caller body"
+  },
+  "loyalty": {
+    "once": "booking_created slot across phone/personal/date changes",
+    "source": "nonfinancial lsa07 loyalty_invitation",
+    "url": "https://luxurysmartapartments.com/my-bookings/rewards/",
+    "producer_rule": "For marked cohort, suppress old paid invitation production and authority atomically with selection of new source; preserve old cohorts and every sent/unknown record",
+    "registry": "Reuse existing one-booking Registry decision. Source does not fabricate entitlement, consent, payment or success.",
+    "not_yet_implemented": "Registry fence/READ/ACK production hookup; must demonstrate no overlap before activation"
+  },
+  "not_frozen": [
+    "checkout due-resource mapping",
+    "financial own-resource mapping and phone-only handling",
+    "review existing slot compatibility",
+    "production migration/uniqueness/Source19 RPCs"
+  ],
+  "tests": "10 pure local checks with frozen actual Site synthetic lineage; no HTTP or PostgreSQL writer integration",
+  "production_changed": false
+}

@@ -295,6 +295,21 @@ def base_facts(stay, event, scenario, locator, purpose, *, financial=False):
 
 
 def core_facts(stay, event, scenario, locator):
+    if scenario == "07":
+        from .morning07_source_update import read_facts
+
+        updated = read_facts(stay, event, locator)
+        if updated is not None:
+            return updated
+        from .morning07_core_v2 import facts, owns
+
+        if owns(stay):
+            result = facts(stay, locator)
+            if result is not None:
+                return result
+            from .morning07_resources_v2 import checkout_facts
+
+            return checkout_facts(stay.pk, locator)
     keys = core_keys(stay.pk, event.payload, scenario)
     purpose = next(
         (kind for kind, key in keys.items() if constant_time_compare(sha(key), locator)), None
@@ -381,6 +396,21 @@ def payment_link_facts(stay, event, scenario, locator):
 
 
 def payment_facts(stay, event, scenario, locator, payments):
+    if scenario == "07":
+        from .morning07_resources_v2 import basis, owns, presentation_key
+
+        if owns(stay):
+            epoch = basis(stay)[1]["recipient_epoch"]
+            expected = sha(
+                presentation_key(
+                    payments.reference(event.pk, "payment_success")[0], epoch["event_id"]
+                )
+            )
+            if locator != expected:
+                return None
+            from .website_financial_source_v2 import payment_confirmation_source
+
+            return payment_confirmation_source(event.pk, scenario)
     from .message_receipt_models import WebsiteMessageExpectation
 
     purpose = next(
@@ -489,6 +519,17 @@ def source_authorization(request, *, scenario, financial=False):
         locator = body["job_sha256"]
     except (ValueError, TypeError):
         return response({"code": "invalid_request"}, 400)
+    if scenario == "07":
+        from .morning07_attempt_http import read_source
+
+        try:
+            refreshed = read_source(
+                capability, family="lsa07_payment" if financial else "lsa07", locator=locator
+            )
+            if refreshed is not None:
+                return response(refreshed)
+        except Exception:
+            return response({"code": "unavailable", "dispatch_allowed": False}, 404)
     salt = payments.READ_SALT if financial else comms.SALT
     try:
         event_id = UUID(signing.TimestampSigner(salt=salt).unsign(capability, max_age=15 * 86400))
@@ -516,6 +557,14 @@ def source_authorization(request, *, scenario, financial=False):
             .get(pk=event.stay_id)
         )
         event.stay = stay
+        if scenario == "07" and not financial:
+            from .morning07_core_v2 import owns
+
+            if owns(stay):
+                # An old slot token reads its original logical job against current
+                # data. Personal updates do not replace the dispatch occurrence.
+                event = events.objects.get(stay=stay, revision=stay.communication_revision)
+                event.stay = stay
         from .telegram_stay_transport import selected as telegram_selected
 
         if telegram_selected(stay):
@@ -555,6 +604,8 @@ def source_authorization(request, *, scenario, financial=False):
             return response({"code": "unverified"}, 409)
         if facts is None:
             return response({"code": "job_not_in_scope"}, 404)
+        if facts.get("source_message_type") == "source_update":
+            return response(facts)  # Data synchronization, no guest permission or template.
         from .transaction_permission_candidate import project
 
         facts.update(project(stay, scenario, facts, events))

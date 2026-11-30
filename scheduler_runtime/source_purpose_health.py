@@ -67,3 +67,6 @@ def log_snapshot(role, settings=None):
         "LSA_SOURCE_PURPOSE_HEALTH %s",
         json.dumps({"role": role, "values": snapshot(settings=settings)}, sort_keys=True),
     )
+    from .morning07_source_health import log_snapshot as log_morning07
+
+    log_morning07(role, settings=settings)

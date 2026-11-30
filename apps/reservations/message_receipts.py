@@ -10,6 +10,7 @@ from uuid import UUID
 
 import httpx
 from django.conf import settings
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from django.views.decorators.csrf import csrf_exempt
@@ -109,21 +110,40 @@ def content_digest(language, message):
 
 
 @sensitive_variables()
-def fetch(request_id, capability, *, content=False, render_source=False):
+def fetch(request_id, capability, *, content=False, render_source=False, physical_after=None):
     view = "render-source" if render_source else "content"
     path = (
         f"/v1/automation/prepared-intents/{request_id}/{view}/"
         if content or render_source
         else f"/v1/automation/receipts/{request_id}/"
     )
+    if physical_after is not None:
+        if (
+            content
+            or render_source
+            or type(physical_after) is not int
+            or not 0 <= physical_after <= 32767
+        ):
+            raise ValueError
+        path += f"?view=physical&after_ordinal={physical_after}"
     with httpx.Client(timeout=httpx.Timeout(8, connect=3), follow_redirects=False) as client:
         with client.stream("GET", ORIGIN + path, headers={HEADER: capability}) as reply:
             if reply.status_code != 200:
+                if physical_after is not None and reply.status_code >= 500:
+                    from .morning07_history_candidate import Incomplete
+
+                    raise Incomplete("receipt_scan_incomplete")
                 raise ValueError
             raw = bytearray()
             for chunk in reply.iter_bytes():
                 raw.extend(chunk)
-                if len(raw) > (131072 if content or render_source else 32768):
+                if len(raw) > (
+                    524288
+                    if physical_after is not None
+                    else 131072
+                    if content or render_source
+                    else 32768
+                ):
                     raise ValueError
     value = json.loads(raw, object_pairs_hook=source.unique_object)
     if not isinstance(value, dict):
@@ -255,7 +275,7 @@ def historical_website_scope(row):
 
 
 @sensitive_variables()
-def reconcile(row_id, request_id, capability, *, expected_binding=None):
+def reconcile(row_id, request_id, capability, *, expected_binding=None, physical_frames=None):
     # This capability is independently authenticated by19. It never reuses or
     # promotes a source READ capability to write authority.
     proof = fetch(request_id, capability)
@@ -275,7 +295,10 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None):
         pk=row_id, message_type="loyalty_invitation"
     ).exists()
     with source_lock(is_loyalty=is_loyalty):
+        from . import morning07_manager_bootstrap as manager_bootstrap
+
         row = relay.WebsiteMessageRelay.objects.select_for_update().get(pk=row_id)
+        bootstrap = None
         prior = (
             WebsiteMessageExpectation.objects.select_for_update()
             .filter(request_id=request_id)
@@ -310,13 +333,44 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None):
                 else relay.enabled()
             ):
                 return "held"
+            if before:
+                bootstrap = manager_bootstrap.begin(row, proof, render_source)
             current = relay.current_event(row)
             if current is None:
                 raise ValueError
             event, facts = current
+            if facts.get("morning_source_version") == "unified-morning-2" and before:
+                from .morning07_core_v2 import facts as core_facts
+
+                context = (
+                    render_source.get("context", {}) if isinstance(render_source, dict) else {}
+                )
+                if not context.get("render_source_event_id"):
+                    raise ValueError
+                if facts.get("resource_binding"):
+                    from .morning07_resources_v2 import render_facts
+
+                    facts = render_facts(
+                        row,
+                        render_source_event_id=context["render_source_event_id"],
+                        prepared_at_epoch=proof.get("prepared_at_epoch"),
+                    )
+                else:
+                    facts = core_facts(
+                        event.stay,
+                        row.job_sha256,
+                        render_source_event_id=context["render_source_event_id"],
+                        prepared_at_epoch=proof.get("prepared_at_epoch"),
+                    )
+                if not facts:
+                    raise ValueError
+            manager_bootstrap.validate(bootstrap, facts)
             identity = verified_identity(proof, facts, request_id)
             language = (
-                facts["language"] if row.scenario in {"01", "02"} else event.stay.guest_language
+                facts["language"]
+                if row.scenario in {"01", "02"}
+                or facts.get("morning_source_version") == "unified-morning-2"
+                else event.stay.guest_language
             )
             if proof["language"] != language:
                 raise ValueError
@@ -327,6 +381,7 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None):
                 and render_source.get("contract_version") == "yc19-render-source-view-2"
             )
             if version2 and not getattr(settings, "MESSAGE_SOURCE_V2_ENABLED", False):
+                manager_bootstrap.restore(row, bootstrap)
                 return "held"
             if version2 and identity["waba_id"] != "2075336595945655":
                 raise ValueError
@@ -334,12 +389,18 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None):
                 "yc19-render-source-view-2" if version2 else "yc19-render-source-view-1"
             )
             provenance = (
-                "authenticated_source01_review+private_runtime_rpc_review_policy20"
+                "private_runtime_rpc_source20_manager_prepare_only"
+                if bootstrap is not None
+                else "authenticated_source01_review+private_runtime_rpc_review_policy20"
                 if version2
                 and facts["source_message_type"]
                 in {"review_followup_1", "review_followup_2", "review_followup_3"}
                 else "authenticated_source01_financial"
                 if version2
+                and (
+                    facts.get("morning_source_version") != "unified-morning-2"
+                    or facts.get("resource_binding")
+                )
                 and facts["source_message_type"]
                 in {"payment_link", "payment_success", "loyalty_invitation"}
                 else "private_runtime_rpc_source20"
@@ -349,16 +410,19 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None):
             if before and (
                 not isinstance(render_source, dict)
                 or set(render_source)
-                != {
-                    "contract_version",
-                    "request_id",
-                    "prepare_ref",
-                    "prepared_at_epoch",
-                    "context",
-                    "source_provenance",
-                    "domain_recheck_required",
-                    "dispatch_allowed",
-                }
+                != (
+                    {
+                        "contract_version",
+                        "request_id",
+                        "prepare_ref",
+                        "prepared_at_epoch",
+                        "context",
+                        "source_provenance",
+                        "domain_recheck_required",
+                        "dispatch_allowed",
+                    }
+                    | ({"manager_retry_admission"} if bootstrap is not None else set())
+                )
                 or render_source.get("contract_version") != render_contract
                 or render_source.get("request_id") != request_id
                 or render_source.get("prepare_ref") != proof.get("prepare_ref")
@@ -369,6 +433,7 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None):
             ):
                 raise ValueError
             if not before or row.state != "forwarding" or facts["domain_authorized"] is not True:
+                manager_bootstrap.restore(row, bootstrap)
                 return "held"
             if version2:
                 from .website_template_policy_v2 import policy_from_source
@@ -392,6 +457,7 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None):
                     event, facts, render_source.get("context") if before else None
                 )
             if not policy:
+                manager_bootstrap.restore(row, bootstrap)
                 return "held"
             now = int(timezone.now().timestamp())
             prepared_at = proof.get("prepared_at_epoch")
@@ -462,6 +528,17 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None):
                 prepare_ref=prepare_ref,
                 prepared_at_epoch=prepared_at,
                 render_policy_ref=policy["render_policy_ref"],
+                source_binding={
+                    "morning_source_version": "unified-morning-2",
+                    "render_source_event_id": facts["render_source_event_id"],
+                    **(
+                        {"resource_binding": facts["resource_binding"]}
+                        if facts.get("resource_binding")
+                        else {}
+                    ),
+                }
+                if facts.get("morning_source_version") == "unified-morning-2"
+                else {},
             )
             from .website_loyalty_source_v2 import consume_ack
 
@@ -472,6 +549,7 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None):
             from apps.payments.payment_request_source import consume_ack as consume_payment_ack
 
             consume_payment_ack(expectation)
+            manager_bootstrap.finish(row, expectation, bootstrap)
             return "prepared"
         if (
             prior.relay_id != row.pk
@@ -480,6 +558,17 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None):
             or prior.prepared_at_epoch != proof.get("prepared_at_epoch")
         ):
             raise ValueError
+        from . import morning07_attempt_http as morning_attempts
+
+        if morning_attempts.active(prior):
+            frames = (
+                physical_frames
+                if physical_frames is not None
+                else morning_attempts.scan(request_id, capability)
+            )
+            if frames[0]["packet"]["attempts_claimed"] != proof.get("attempts_claimed"):
+                raise morning_attempts.Incomplete("receipt_scan_incomplete")
+            return morning_attempts.import_frames(prior, frames)
         claims = proof.get("attempts_claimed")
         if type(claims) is not int or claims not in {0, 1} or claims < prior.attempts_claimed:
             raise ValueError
@@ -628,6 +717,26 @@ def initial_binding_relay(request_id, binding_ref, capability):
         or not re.fullmatch(r"[a-f0-9]{64}", proof["job_sha256"])
     ):
         raise ValueError
+    if scenario == "07":
+        # Recover a lost manager ACK0 response without reopening any relay or
+        # replacing its expectation. The same proof capability must still
+        # authenticate the exact pristine binding/prepare and original job.
+        existing = WebsiteMessageExpectation.objects.filter(
+            request_id=request_id,
+            identity__binding_ref=binding_ref,
+            identity__job_sha256=proof["job_sha256"],
+            prepare_ref=proof.get("prepare_ref"),
+            prepared_at_epoch=proof.get("prepared_at_epoch"),
+            attempts_claimed=0,
+            state="prepared",
+            relay__scenario="07",
+            relay__stay_id=stay_id,
+            relay__event_id=event_id,
+            relay__state="accepted",
+            source_binding__s07_manager_bootstrap__contract_version="site01-morning07-manager-bootstrap-1",
+        ).first()
+        if existing is not None:
+            return existing.relay_id
     rows = list(
         relay.WebsiteMessageRelay.objects.filter(
             scenario=scenario,
@@ -637,8 +746,12 @@ def initial_binding_relay(request_id, binding_ref, capability):
             message_type=proof.get("source_message_type"),
             revision=proof["reservation_revision"],
             job_sha256=proof["job_sha256"],
-            state="forwarding",
-        ).values_list("pk", flat=True)[:2]
+        )
+        .filter(
+            Q(state="forwarding")
+            | Q(scenario="07", recipient_epoch_id__isnull=False, state__in=["pending", "held"])
+        )
+        .values_list("pk", flat=True)[:2]
     )
     if len(rows) != 1:
         raise ValueError
@@ -648,6 +761,8 @@ def initial_binding_relay(request_id, binding_ref, capability):
 @csrf_exempt  # No cookie/session authority. Only one-request backend proof capability.
 @sensitive_variables()
 def receipt(request):
+    from . import morning07_attempt_http as morning_attempts
+
     request._disable_google_integrations = True
     capability = request.META.pop("HTTP_X_LSA_RECEIPT_CAPABILITY", "")
     request.__dict__.pop("headers", None)
@@ -694,10 +809,36 @@ def receipt(request):
             row_id = UUID(body["relay_ref"])
         if not relay.WebsiteMessageRelay.objects.filter(pk=row_id).exists():
             raise ValueError
-        state = reconcile(row_id, body["request_id"], capability, expected_binding=expected_binding)
+        prior = WebsiteMessageExpectation.objects.filter(
+            request_id=body["request_id"], relay_id=row_id
+        ).first()
+        frames = (
+            morning_attempts.scan(body["request_id"], capability)
+            if prior and morning_attempts.active(prior)
+            else None
+        )
+        state = reconcile(
+            row_id,
+            body["request_id"],
+            capability,
+            expected_binding=expected_binding,
+            physical_frames=frames,
+        )
+        result = {"code": state, "dispatch_allowed": False}
+        prior = WebsiteMessageExpectation.objects.filter(
+            request_id=body["request_id"], relay_id=row_id
+        ).first()
+        if prior and morning_attempts.active(prior):
+            extra = morning_attempts.refresh(prior.pk, capability, frames=frames)
+            if extra:
+                result["read_authorization"] = extra
+    except morning_attempts.Incomplete:
+        return source.response(
+            {"error": "receipt_scan_incomplete", "retry_only": True, "dispatch_allowed": False}, 503
+        )
     except Exception:
         return source.response({"code": "proof_unverified", "dispatch_allowed": False}, 409)
-    return source.response({"code": state, "dispatch_allowed": False})
+    return source.response(result)
 
 
 def core_slot_delivered(

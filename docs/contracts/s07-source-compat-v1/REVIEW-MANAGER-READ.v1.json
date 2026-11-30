@@ -1,0 +1,13 @@
+{
+  "contract_version": "site01-morning07-bound-review-failure-read-1",
+  "scope": "current exact bound S07 review relay only; no new presentation, campaign, slot, producer or SEND permission",
+  "problem": "A historical signed Sent correctly closes automatic/new-phone review production, but also blocked READ for the same binding after a later authenticated known failure, preventing an explicit Root manager action",
+  "same_binding_READ": "Existing source expectation.failed with complete physical history for its exact RID/prepare/content/actualclaims, current_stateknown_failed, noD/R. Other presentation Sent/unknown/ambiguous history still blocks. Current recipient epoch/job/window/payment/STOP/source controls remain mandatory",
+  "unchanged_auto_fence": "closed_or_unknown still blocks register/new phone presentation after any signedSent. Automatic wake still rejects any_signed_sent. Three original slots/campaign and initial expectation remain unchanged",
+  "explicit_manager": "READ120 alone never authorizes sending. Root must require actual manager17 when any signedSent exists, current source/claims/owns and fresh policy before provider POST. Root automatic signedSent veto remains unchanged",
+  "Google_authority": "Site campaign/slot models do not invent a local Google closed/reviewed state. The existing authenticated Source20 getter and Root fresh Google/pause/owner-confirmation checks remain authoritative before claim/POST; independent Source review policy reconstruction still rejects blocked wrappers",
+  "late_DR": "Late delivered/read wins over failure, prevents further READ issuance and keeps history; no slot is reopened",
+  "other_families": "No financial/checkout legacy mapping change. Core known-failure projection is refactored into the same pure predicate without weakening it",
+  "wire": "No change to initial ACK0/proof32/READ response12/payload14 or the manager endpoint",
+  "publication": "Local compatibility only until actual peer/CI and coordinated closed deployment; no production/provider/guest test or old replay"
+}

@@ -212,6 +212,12 @@ def record_in_hostaway(*, request, stay_id, client=None):
             "amount_sar": str(stay.amount_sar),
             "availability": evidence,
         }
+        if (
+            getattr(settings, "MORNING07_UNIFIED_SOURCE_ENABLED", False)
+            and stay.communication_revision == 0
+        ):
+            # Latch only a new creation claim before its first provider POST.
+            operation["communications_source_version"] = "unified-morning-2"
         _write_state(stay, operation)
     # The durable claim commits before POST. Never retry an uncertain creation.
     try:

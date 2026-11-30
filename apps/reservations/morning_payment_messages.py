@@ -53,6 +53,10 @@ def configured():
 
 
 def fingerprint(stay):
+    from .morning07_resources_v2 import financial_fingerprint, owns
+
+    if owns(stay):
+        return financial_fingerprint(stay)
     values = {
         key: getattr(stay, key)
         for key in ("property_id", "guest_name", "guest_phone", "guest_language", "environment")

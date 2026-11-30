@@ -79,8 +79,19 @@ def access_source_values(event, facts, context):
             "not_before": event.created_at.isoformat(),
             "expires_at": stay.ends_at.isoformat(),
         }
+        marked = scenario == "07" and facts.get("morning_source_version") == "unified-morning-2"
+        if marked:
+            from .morning07_core_v2 import facts as core_facts
+
+            current = core_facts(
+                stay, facts["job_sha256"], render_source_event_id=facts["render_source_event_id"]
+            )
+            if not current or current.get("domain_authorized") is not True:
+                return hold("access_source_identity_unverified")
+            expected = {k: current[k] for k in expected}
         if (
-            not source.current_core(stay, event, source.SOURCES[scenario][4])
+            not marked
+            and not source.current_core(stay, event, source.SOURCES[scenario][4])
             or not source.SOURCES[scenario][4].admitted(stay)
             or stay.status == "cancelled"
             or stay.ends_at <= timezone.now()
@@ -95,7 +106,8 @@ def access_source_values(event, facts, context):
             or context.get("source_family") != f"lsa{scenario}"
             or not isinstance(context.get("source_context_ref"), str)
             or not context["source_context_ref"]
-            or facts["reservation_revision"] != str(stay.communication_revision)
+            or not marked
+            and facts["reservation_revision"] != str(stay.communication_revision)
             or facts["recipient_e164"] != source.normalize_phone_number(stay.guest_phone)
             or context.get("recipient_binding_sha256")
             != source.sha(f"{facts['reservation_key']}:{facts['recipient_e164']}")
@@ -105,7 +117,7 @@ def access_source_values(event, facts, context):
             actual, expected = parse_datetime(context[key]), parse_datetime(facts[key])
             if actual is None or not timezone.is_aware(actual) or actual != expected:
                 return hold("access_source_window_unverified")
-        local = core_variables(event, scenario)
+        local = core_variables(event, scenario, facts=facts)
         values = context.get("values")
         if not isinstance(values, dict) or any(
             not isinstance(values.get(k), str) or not values[k].strip() or len(values[k]) > 4096

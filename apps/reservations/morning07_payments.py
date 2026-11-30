@@ -56,6 +56,12 @@ def reference(event_id, kind):
     return key, "lsa07pay-" + hashlib.md5(key.encode(), usedforsecurity=False).hexdigest()
 
 
+def kinds_for(stay):
+    from .morning07_core_v2 import owns
+
+    return ("payment_success",) if owns(stay) else KINDS
+
+
 def verified_facts(stay, *, allow_ended=False):
     """One full collection, no competing or unresolved money, confirmed Hostaway."""
     operation = booking_state(stay)
@@ -166,12 +172,24 @@ def capture_payment(stay_id):
         proof_kind=facts["proof_kind"],
     )
     event.payload = {**facts, "payment_event_id": str(event.pk), "payment_revision": revision}
+    from .morning07_resources_v2 import collection_fingerprint, owns
+
+    if owns(stay):
+        event.payload.update(
+            morning_source_version="unified-morning-2",
+            financial_fingerprint_version="morning07-financial-2",
+            financial_fingerprint=collection_fingerprint(facts),
+        )
     event.save()
     from .message_source_relay import register_event
     from .telegram_stay_transport import register as register_telegram
 
     register_telegram(event, "07", financial=True)
     register_event(event, "07", financial=True)
+    if owns(stay):
+        from .morning07_resources_v2 import register_financial
+
+        register_financial(stay)
     from .website_review_source_v2 import capture_new_payment
 
     capture_new_payment(event, "07")
@@ -213,6 +231,15 @@ def authorize(request, *, event_id=None, delivery=False):
 
 def current(event):
     facts = verified_facts(event.stay)
+    if event.payload.get("morning_source_version") == "unified-morning-2":
+        from .morning07_resources_v2 import collection_fingerprint, owns
+
+        return bool(
+            facts
+            and owns(event.stay)
+            and event.payload.get("financial_fingerprint_version") == "morning07-financial-2"
+            and event.payload.get("financial_fingerprint") == collection_fingerprint(facts)
+        )
     return bool(facts and all(event.payload.get(k) == v for k, v in facts.items()))
 
 
@@ -231,7 +258,7 @@ def read_event(request, event_id):
                     "job_key": reference(event.pk, kind)[0],
                     "reference_id": reference(event.pk, kind)[1],
                 }
-                for kind in KINDS
+                for kind in kinds_for(event.stay)
             },
         }
     )
@@ -330,6 +357,10 @@ def receipts(attempt):
 
 
 def invitation_allowed(event_id, stay):
+    from .morning07_core_v2 import owns
+
+    if owns(stay):
+        return False
     event = (
         Morning07PaymentEvent.objects.select_related("stay__property")
         .filter(pk=event_id, stay=stay)
@@ -362,7 +393,7 @@ def send(request):
         kind = body["message_type"]
         key, ref = reference(event.pk, kind)
         if (
-            kind not in KINDS
+            kind not in kinds_for(event.stay)
             or set(body) != {"message_type", "job_key", "reference_id"}
             or body["job_key"] != key
             or body["reference_id"] != ref

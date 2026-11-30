@@ -59,7 +59,7 @@ def schedule(ends_at, zone_name):
 
 def scope(stay, event, scenario):
     phone = normalize_phone_number(stay.guest_phone)
-    return {
+    result = {
         "scenario": scenario,
         "stay_id": str(stay.pk),
         "reservation_key": ("morning07:" if scenario == "07" else "dayuse08:") + str(stay.pk),
@@ -71,6 +71,18 @@ def scope(stay, event, scenario):
         "language": stay.guest_language,
         "core_source_event_id": str(event.pk),
     }
+    if scenario == "07":
+        from .morning07_resources_v2 import basis, owns
+
+        if owns(stay):
+            current_stay = (
+                source.SOURCES["07"][0].objects.select_related("property").get(pk=stay.pk)
+            )
+            epoch = basis(current_stay)[1]["recipient_epoch"]
+            result.update(
+                reservation_revision=epoch["revision"], core_source_event_id=epoch["event_id"]
+            )
+    return result
 
 
 def locked_stay(scenario, stay_id):
@@ -210,7 +222,15 @@ def create_technical_slots(event, scenario):
             job_sha256=source.sha(f"website-review-slot-v1:{scenario}:{campaign.pk}:{step}"),
             not_before=due,
             expires_at=until,
-            basis={"scope": basis, "policy_ref": POLICY_REF},
+            basis={
+                "scope": basis,
+                "policy_ref": POLICY_REF,
+                **(
+                    {"morning_source_version": "unified-morning-2"}
+                    if event.payload.get("morning_source_version") == "unified-morning-2"
+                    else {}
+                ),
+            },
         )
     return campaign
 
@@ -222,6 +242,10 @@ def register_slot(slot_id):
     stay = technical_stay(slot.campaign.scenario, slot.campaign.stay_id)
     slot = WebsiteReviewSlot.objects.select_for_update().select_related("campaign").get(pk=slot_id)
     event = stay.latest_communication_event()
+    from . import morning07_review_v2 as morning_reviews
+
+    if morning_reviews.marked(slot):
+        return morning_reviews.register(slot, stay) if enabled() else None
     if (
         not enabled()
         or event is None
@@ -282,6 +306,10 @@ def predecessor_delivered(slot):
 
 @sensitive_variables()
 def facts_for_row(row):
+    if row.scenario == "07" and row.recipient_epoch_id:
+        from .morning07_review_v2 import facts_for_row as morning_facts
+
+        return morning_facts(row)
     scenario = row.scenario
     if scenario not in source.SOURCES or row.financial or row.message_type not in KINDS:
         raise ValueError("review_row_scope_mismatch")
@@ -428,6 +456,15 @@ def authorization(request, *, scenario):
             raise ValueError
     except (ValueError, TypeError):
         return source.response({"code": "invalid_request"}, 400)
+    if scenario == "07":
+        from .morning07_attempt_http import read_source
+
+        try:
+            refreshed = read_source(capability, family="lsa07_review", locator=body["job_sha256"])
+            if refreshed is not None:
+                return source.response(refreshed)
+        except Exception:
+            return source.response({"code": "unavailable", "dispatch_allowed": False}, 404)
     try:
         claims = signing.loads(capability, salt=SALT, max_age=120)
         if (
@@ -465,7 +502,12 @@ def policy_from_source(event, facts, context):
             message_type=facts["source_message_type"],
             financial=False,
         )
-        _, current = facts_for_row(row)
+        if row.scenario == "07" and row.recipient_epoch_id:
+            from .morning07_review_v2 import facts_for_row as morning_facts
+
+            _, current = morning_facts(row, render_source_event_id=facts["render_source_event_id"])
+        else:
+            _, current = facts_for_row(row)
         if not current["domain_authorized"] or any(
             current.get(k) != facts.get(k)
             for k in (
@@ -517,6 +559,10 @@ def consume_ack(expectation):
         .select_related("campaign")
         .get(pk=row.event_id)
     )
+    if row.scenario == "07" and row.recipient_epoch_id:
+        from .morning07_review_v2 import consume
+
+        return consume(expectation, slot)
     if (
         slot.expectation_id is not None
         or expectation.attempts_claimed != 0

@@ -62,6 +62,11 @@ def enabled():
 
 def register_event(event, scenario, *, financial=False):
     """Called in the source capture transaction, not from a caller's locator."""
+    if scenario == "07" and not financial:
+        from .morning07_core_v2 import owns
+
+        if owns(event.stay):
+            return  # Unified source producer is deliberately not connected yet.
     if not enabled():
         return
     from .telegram_stay_transport import selected as telegram_selected
@@ -77,10 +82,16 @@ def register_event(event, scenario, *, financial=False):
     ):
         return
     if financial:
+        if scenario == "07":
+            from .morning07_core_v2 import owns
+
+            if owns(stay):
+                return  # Explicit resource/epoch producer retains original financial UUID.
         if not stay.paid_at or stay.paid_at < start:
             return
         payments = source.SOURCES[scenario][5]
-        keys = {kind: payments.reference(event.pk, kind)[0] for kind in payments.KINDS}
+        kinds = payments.kinds_for(stay) if scenario == "07" else payments.KINDS
+        keys = {kind: payments.reference(event.pk, kind)[0] for kind in kinds}
         occurred_at = stay.paid_at
     else:
         keys = source.core_keys(stay.pk, event.payload, scenario)
@@ -163,6 +174,65 @@ def register_payment_link(event, scenario):
 
 
 def current_event(row):
+    if row.scenario == "07" and row.recipient_epoch_id and row.message_type == "reminder_checkout":
+        from .morning07_resources_v2 import checkout_facts
+
+        result = checkout_facts(row.stay_id, row.job_sha256)
+        if not result or any(
+            (
+                result["source_event_key"] != f"website:07:core:{row.event_id}",
+                result["reservation_revision"] != row.revision,
+                parse_datetime(result["not_before"]) != row.not_before,
+                parse_datetime(result["expires_at"]) != row.expires_at,
+            )
+        ):
+            return None
+        return source.SOURCES["07"][1].objects.select_related("stay__property").get(
+            pk=row.event_id
+        ), result
+    if (
+        row.scenario == "07"
+        and row.recipient_epoch_id
+        and row.message_type in {"payment_link", "payment_success"}
+    ):
+        if row.financial and not source.SOURCES["07"][5].enabled():
+            return None
+        from . import website_financial_source_v2 as financial
+
+        result = (
+            financial.payment_link_source(row.event_id, "07")
+            if row.message_type == "payment_link"
+            else financial.payment_confirmation_source(row.event_id, "07")
+        )
+        if result.get("available") is not True or any(
+            (
+                result.get("job_sha256") != row.job_sha256,
+                result.get("reservation_revision") != row.revision,
+                result.get("recipient_epoch", {}).get("event_id") != str(row.recipient_epoch_id),
+            )
+        ):
+            return None
+        model = source.SOURCES["07"][2] if row.financial else source.SOURCES["07"][1]
+        event_id = row.event_id if row.financial else result["booking_event_id"]
+        return model.objects.select_related("stay__property").get(pk=event_id), result
+    if (
+        row.scenario == "07"
+        and not row.financial
+        and row.message_type
+        in {
+            "status_new",
+            "status_modified",
+            "status_cancelled",
+            "house_rules",
+            "checkin_guide",
+            "loyalty_invitation",
+        }
+    ):
+        from .morning07_core_v2 import facts_for_row, owns
+
+        stay = source.SOURCES["07"][0].objects.get(pk=row.stay_id)
+        if owns(stay):
+            return facts_for_row(row)
     if row.scenario == "01":
         from apps.payments.payment_request_source import facts_for_row
 
@@ -275,6 +345,12 @@ def current_event(row):
 
 @sensitive_variables()
 def forward_due(*, client=None, limit=1):
+    from .morning07_retry_wake import forward_due as forward_morning_wakes
+
+    wakes = forward_morning_wakes(client=client, limit=limit)
+    if wakes:
+        return {"accepted": 0, "s07_retry_wakes": wakes}
+
     from apps.payments import payment_request_source
 
     from . import extension_checkout_source_v2 as extension
@@ -331,6 +407,7 @@ def forward_due(*, client=None, limit=1):
             if (
                 not row.financial
                 and row.scenario in {"07", "08"}
+                and row.message_type != "source_update"
                 and not row.message_type.startswith("review_followup_")
             ):
                 from .message_receipts import core_slot_delivered
@@ -339,7 +416,16 @@ def forward_due(*, client=None, limit=1):
                     row.state, row.reason = "satisfied", "verified_existing_delivery"
                     row.save(update_fields=["state", "reason", "updated_at"])
                     continue
-            if not facts["domain_authorized"]:
+            source_update_only = (
+                row.scenario == "07"
+                and not row.financial
+                and row.message_type == "source_update"
+                and facts.get("source_update_authorized") is True
+                and facts.get("morning_source_version") == "unified-morning-2"
+                and facts.get("dispatch_allowed") is False
+                and facts.get("domain_authorized") is False
+            )
+            if not facts["domain_authorized"] and not source_update_only:
                 row.reason = "predecessor_or_domain_pending"
                 row.save(update_fields=["reason", "updated_at"])
                 continue  # Wait for actual predecessor delivery, not an ACK.
@@ -401,7 +487,12 @@ def forward_due(*, client=None, limit=1):
             else:
                 reply = client.post(target_url, json=envelope, headers={READ_HEADER: capability})
             body = reply.json() if reply.status_code in {200, 202} else {}
-            if (
+            if row.message_type == "source_update":
+                from .morning07_source_update import valid_ack
+
+                if valid_ack(row, body):
+                    state, reason = "satisfied", "source_updated"
+            elif (
                 isinstance(body, dict)
                 and body.get("contract_version")
                 == (

@@ -19,6 +19,12 @@ def live(request: object) -> JsonResponse:
     )
     response["Cache-Control"] = "no-store"
     response["Referrer-Policy"] = "no-referrer"
+    from scheduler_runtime.morning07_source_health import enabled
+
+    selected = enabled(settings=settings)
+    response["X-LSA-Morning07-Unified-Source"] = (
+        "true" if selected is True else "false" if selected is False else "unknown"
+    )
     return response
 
 

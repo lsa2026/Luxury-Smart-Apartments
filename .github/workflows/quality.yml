@@ -48,6 +48,17 @@ jobs:
           tests/test_future_telegram_channel_audit.py
           tests/test_ongoing_telegram_channel_audit.py
           tests/test_message_source_authorization.py
+          tests/test_s07_source_compat.py
+          tests/test_s07_source_update.py
+          tests/test_s07_attempt_read_candidate.py
+          tests/test_s07_physical_history_candidate.py
+          tests/test_s07_core_v2.py
+          tests/test_s07_attempt_http.py
+          tests/test_s07_resources_v2.py
+          tests/test_s07_review_cancellation.py
+          tests/test_s07_capture_and_pg.py
+          tests/test_s07_retry_wake.py
+          tests/test_s07_manager_bootstrap.py
           tests/test_website_cancellation_source_v2.py
           tests/test_website_financial_source_v2.py
           tests/test_website_core_snapshot_names.py
@@ -186,7 +197,7 @@ jobs:
           tests/test_loyalty_unified_welcome.py
   quality:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       DJANGO_SETTINGS_MODULE: config.settings.test
       DJANGO_ALLOWED_HOSTS: testserver,localhost,luxurysmartapartments.com
