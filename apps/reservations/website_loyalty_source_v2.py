@@ -129,6 +129,11 @@ def source(event_id, scenario):
             )
             event = events.objects.select_for_update().get(pk=event_id, stay=stay)
             event.stay = stay
+            if scenario == "07":
+                from .morning07_core_v2 import owns
+
+                if owns(stay):
+                    return financial.hold("morning_booking_invitation_owned")
             if stay.property_id != pointer["stay__property_id"] or not comms.admitted(stay):
                 return financial.hold("current_collection_unverified")
             verified = financial.verified_confirmation_fields(event, scenario)
@@ -246,6 +251,13 @@ def source(event_id, scenario):
 
 @sensitive_variables()
 def prepare_for_relay(row):
+    if row.scenario == "07" and not row.financial and row.message_type == KIND:
+        from .morning07_booking_invitation import prepare
+        from .morning07_core_v2 import owns
+
+        stay = authority.SOURCES["07"][0].objects.get(pk=row.stay_id)
+        if owns(stay):
+            return prepare(row)
     if row.message_type != KIND or not row.financial or row.scenario not in authority.SOURCES:
         return
     if WebsiteMessageExpectation.objects.filter(relay=row).exists():
@@ -284,6 +296,10 @@ def prepare_for_relay(row):
 
 @sensitive_variables()
 def validate_permit(invitation, expectation, phone):
+    if expectation.identity.get("source_family") == "lsa07":
+        from .morning07_booking_invitation import validate
+
+        return validate(invitation, expectation, phone)
     current = WebsiteMessageExpectation.objects.select_for_update().get(pk=expectation.pk)
     row = current.relay
     facts = source(row.event_id, row.scenario)
@@ -331,6 +347,10 @@ def consume_ack(expectation):
     row = expectation.relay
     if row.message_type != KIND:
         return
+    if expectation.identity.get("source_family") == "lsa07":
+        from .morning07_booking_invitation import consume
+
+        return consume(expectation)
     stay = authority.SOURCES[row.scenario][0].objects.get(pk=row.stay_id)
     invitation = JoinInvitation.objects.select_for_update().get(
         reservation_key=booking_key(stay, row.scenario)
@@ -352,6 +372,10 @@ def project_receipt(expectation):
     row = expectation.relay
     if row.message_type != KIND:
         return False
+    if expectation.identity.get("source_family") == "lsa07":
+        from .morning07_booking_invitation import project_receipt as project_booking
+
+        return project_booking(expectation)
     stored = expectation.source_binding
     invitation = (
         JoinInvitation.objects.select_for_update().filter(pk=stored.get("invitation_id")).first()

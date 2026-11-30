@@ -1,5 +1,6 @@
 """Rebuild prepared v2 content from independent private source, never its body."""
 
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.views.decorators.debug import sensitive_variables
 
 from . import message_source_authorization as source
@@ -13,6 +14,21 @@ def policy_from_source(
     event, facts, context, *, text_access=False, retained_message=None, retained_at=None, now=None
 ):
     scenario = facts.get("scenario")
+    if scenario == "07" and facts.get("morning_source_version") == "unified-morning-2":
+        from .morning07_core_v2 import policy
+
+        try:
+            return policy(
+                event,
+                facts,
+                context,
+                text_access=text_access,
+                retained_message=retained_message,
+                retained_at=retained_at,
+                now=now,
+            )
+        except (ValueError, KeyError, TypeError, ObjectDoesNotExist, ValidationError):
+            return None
     if scenario == "01":
         from apps.payments.payment_request_source import policy_from_source as payment_policy
 

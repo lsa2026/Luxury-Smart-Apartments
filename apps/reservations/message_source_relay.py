@@ -62,6 +62,11 @@ def enabled():
 
 def register_event(event, scenario, *, financial=False):
     """Called in the source capture transaction, not from a caller's locator."""
+    if scenario == "07" and not financial:
+        from .morning07_core_v2 import owns
+
+        if owns(event.stay):
+            return  # Unified source producer is deliberately not connected yet.
     if not enabled():
         return
     from .telegram_stay_transport import selected as telegram_selected
@@ -80,7 +85,8 @@ def register_event(event, scenario, *, financial=False):
         if not stay.paid_at or stay.paid_at < start:
             return
         payments = source.SOURCES[scenario][5]
-        keys = {kind: payments.reference(event.pk, kind)[0] for kind in payments.KINDS}
+        kinds = payments.kinds_for(stay) if scenario == "07" else payments.KINDS
+        keys = {kind: payments.reference(event.pk, kind)[0] for kind in kinds}
         occurred_at = stay.paid_at
     else:
         keys = source.core_keys(stay.pk, event.payload, scenario)
@@ -163,6 +169,17 @@ def register_payment_link(event, scenario):
 
 
 def current_event(row):
+    if (
+        row.scenario == "07"
+        and not row.financial
+        and row.message_type
+        in {"status_new", "status_modified", "house_rules", "checkin_guide", "loyalty_invitation"}
+    ):
+        from .morning07_core_v2 import facts_for_row, owns
+
+        stay = source.SOURCES["07"][0].objects.get(pk=row.stay_id)
+        if owns(stay):
+            return facts_for_row(row)
     if row.scenario == "01":
         from apps.payments.payment_request_source import facts_for_row
 

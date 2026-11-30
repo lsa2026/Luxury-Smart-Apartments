@@ -56,6 +56,12 @@ def reference(event_id, kind):
     return key, "lsa07pay-" + hashlib.md5(key.encode(), usedforsecurity=False).hexdigest()
 
 
+def kinds_for(stay):
+    from .morning07_core_v2 import owns
+
+    return ("payment_success",) if owns(stay) else KINDS
+
+
 def verified_facts(stay, *, allow_ended=False):
     """One full collection, no competing or unresolved money, confirmed Hostaway."""
     operation = booking_state(stay)
@@ -231,7 +237,7 @@ def read_event(request, event_id):
                     "job_key": reference(event.pk, kind)[0],
                     "reference_id": reference(event.pk, kind)[1],
                 }
-                for kind in KINDS
+                for kind in kinds_for(event.stay)
             },
         }
     )
@@ -330,6 +336,10 @@ def receipts(attempt):
 
 
 def invitation_allowed(event_id, stay):
+    from .morning07_core_v2 import owns
+
+    if owns(stay):
+        return False
     event = (
         Morning07PaymentEvent.objects.select_related("stay__property")
         .filter(pk=event_id, stay=stay)
@@ -362,7 +372,7 @@ def send(request):
         kind = body["message_type"]
         key, ref = reference(event.pk, kind)
         if (
-            kind not in KINDS
+            kind not in kinds_for(event.stay)
             or set(body) != {"message_type", "job_key", "reference_id"}
             or body["job_key"] != key
             or body["reference_id"] != ref

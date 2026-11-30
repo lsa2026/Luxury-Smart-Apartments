@@ -301,6 +301,10 @@ def core_facts(stay, event, scenario, locator):
         updated = read_facts(stay, event, locator)
         if updated is not None:
             return updated
+        from .morning07_core_v2 import facts, owns
+
+        if owns(stay):
+            return facts(stay, locator)
     keys = core_keys(stay.pk, event.payload, scenario)
     purpose = next(
         (kind for kind, key in keys.items() if constant_time_compare(sha(key), locator)), None
@@ -522,6 +526,14 @@ def source_authorization(request, *, scenario, financial=False):
             .get(pk=event.stay_id)
         )
         event.stay = stay
+        if scenario == "07" and not financial:
+            from .morning07_core_v2 import owns
+
+            if owns(stay):
+                # An old slot token reads its original logical job against current
+                # data. Personal updates do not replace the dispatch occurrence.
+                event = events.objects.get(stay=stay, revision=stay.communication_revision)
+                event.stay = stay
         from .telegram_stay_transport import selected as telegram_selected
 
         if telegram_selected(stay):

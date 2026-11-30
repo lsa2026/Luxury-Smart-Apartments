@@ -314,9 +314,28 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None):
             if current is None:
                 raise ValueError
             event, facts = current
+            if facts.get("morning_source_version") == "unified-morning-2" and before:
+                from .morning07_core_v2 import facts as core_facts
+
+                context = (
+                    render_source.get("context", {}) if isinstance(render_source, dict) else {}
+                )
+                if not context.get("render_source_event_id"):
+                    raise ValueError
+                facts = core_facts(
+                    event.stay,
+                    row.job_sha256,
+                    render_source_event_id=context["render_source_event_id"],
+                    prepared_at_epoch=proof.get("prepared_at_epoch"),
+                )
+                if not facts:
+                    raise ValueError
             identity = verified_identity(proof, facts, request_id)
             language = (
-                facts["language"] if row.scenario in {"01", "02"} else event.stay.guest_language
+                facts["language"]
+                if row.scenario in {"01", "02"}
+                or facts.get("morning_source_version") == "unified-morning-2"
+                else event.stay.guest_language
             )
             if proof["language"] != language:
                 raise ValueError
@@ -336,10 +355,12 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None):
             provenance = (
                 "authenticated_source01_review+private_runtime_rpc_review_policy20"
                 if version2
+                and facts.get("morning_source_version") != "unified-morning-2"
                 and facts["source_message_type"]
                 in {"review_followup_1", "review_followup_2", "review_followup_3"}
                 else "authenticated_source01_financial"
                 if version2
+                and facts.get("morning_source_version") != "unified-morning-2"
                 and facts["source_message_type"]
                 in {"payment_link", "payment_success", "loyalty_invitation"}
                 else "private_runtime_rpc_source20"
@@ -462,6 +483,12 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None):
                 prepare_ref=prepare_ref,
                 prepared_at_epoch=prepared_at,
                 render_policy_ref=policy["render_policy_ref"],
+                source_binding={
+                    "morning_source_version": "unified-morning-2",
+                    "render_source_event_id": facts["render_source_event_id"],
+                }
+                if facts.get("morning_source_version") == "unified-morning-2"
+                else {},
             )
             from .website_loyalty_source_v2 import consume_ack
 

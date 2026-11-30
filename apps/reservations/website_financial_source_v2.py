@@ -80,10 +80,14 @@ def variables(stay, scenario):
     return _variables(stay, scenario, listing)
 
 
-def core_variables(event, scenario):
+def core_variables(event, scenario, *, facts=None):
     """Match source20's original core snapshot, without changing financial naming."""
     if scenario not in source.SOURCES or not isinstance(event, source.SOURCES[scenario][1]):
         raise ValueError
+    if scenario == "07" and facts and facts.get("morning_source_version") == "unified-morning-2":
+        from .morning07_core_v2 import variables
+
+        return variables(event, facts)
     event = type(event).objects.select_related("stay__property").get(pk=event.pk)
     if not source.current_core(event.stay, event, source.SOURCES[scenario][4]):
         raise ValueError
