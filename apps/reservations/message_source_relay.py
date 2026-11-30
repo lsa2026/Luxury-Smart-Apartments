@@ -350,6 +350,11 @@ def forward_due(*, client=None, limit=1):
     wakes = forward_morning_wakes(client=client, limit=limit)
     if wakes:
         return {"accepted": 0, "s07_retry_wakes": wakes}
+    from .website_retry_wake import forward_due as forward_website_wakes
+
+    website_wakes = forward_website_wakes(client=client, limit=limit)
+    if website_wakes:
+        return {"accepted": 0, "website_retry_wakes": website_wakes}
 
     from apps.payments import payment_request_source
 

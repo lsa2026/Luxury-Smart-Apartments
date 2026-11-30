@@ -264,6 +264,7 @@ def register_event(event):
 
 @sensitive_variables()
 def facts_for_row(row):
+    from . import website_attempts
     from .message_receipt_models import WebsiteMessageExpectation
     from .message_receipts import projected_expectation
 
@@ -325,7 +326,7 @@ def facts_for_row(row):
         "domain_authorized": bool(
             enabled()
             and due <= timezone.now() < end
-            and row.state in {"pending", "forwarding"}
+            and (row.state in {"pending", "forwarding"} or website_attempts.bound_current(row))
             and not prior_attempt
         ),
         "legacy_state": "unknown",
@@ -351,6 +352,7 @@ def facts_for_row(row):
         "blockers": ["legacy_history_requires_source20", "human_control_requires_owner_ledger"],
     }
     facts["receipt_expectation"] = projected_expectation(facts)
+    website_attempts.mark_facts(row, facts)
     return event, source.scoped_facts(facts)
 
 
@@ -427,6 +429,11 @@ def authorization(request):
         body = json.loads(request.body, object_pairs_hook=source.unique_object)
         if not isinstance(body, dict) or set(body) != {"job_sha256"}:
             raise ValueError
+        from . import website_attempts
+
+        bound = website_attempts.read_source(capability, family=FAMILY, locator=body["job_sha256"])
+        if bound is not None:
+            return source.response(bound)
         claims = read_claims(capability, body["job_sha256"])
         with transaction.atomic():
             row = WebsiteMessageRelay.objects.select_for_update().get(
@@ -440,6 +447,8 @@ def authorization(request):
                 message_type="reminder_checkout",
             )
             event, facts = facts_for_row(row)
+            if website_attempts.bound_profile(row):
+                raise ValueError("website_fresh_bound_read_required")
             if (
                 str(event.extension_id) != claims["extension_id"]
                 or facts["chain_fingerprint"] != claims["chain_fingerprint"]

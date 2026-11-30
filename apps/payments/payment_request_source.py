@@ -405,6 +405,8 @@ def register(delivery_id):
 
 
 def facts_for_row(row):
+    from apps.reservations import website_attempts
+
     delivery, request, reservation = _locked(row.payment_request_delivery_id)
     binding, phone, values = _basis(delivery, request, reservation)
     kind, purpose = KINDS[delivery.kind]
@@ -426,9 +428,12 @@ def facts_for_row(row):
     current = (
         enabled()
         and cutover() <= delivery.created_at <= timezone.now() < row.expires_at
-        and row.state in {"pending", "forwarding"}
-        and delivery.status == "ycloud"
-        and not delivery.provider_message_id
+        and (
+            row.state in {"pending", "forwarding"}
+            and delivery.status == "ycloud"
+            and not delivery.provider_message_id
+            or website_attempts.bound_current(row)
+        )
     )
     facts = {
         "contract_version": "yc19-source-facts-1",
@@ -495,6 +500,7 @@ def facts_for_row(row):
     from apps.reservations.message_receipts import projected_expectation
 
     facts["receipt_expectation"] = projected_expectation(facts)
+    website_attempts.mark_facts(row, facts)
     return delivery, source.scoped_facts(facts)
 
 
@@ -560,6 +566,11 @@ def authorization(request):
             or len(capability) > 2048
         ):
             raise ValueError
+        from apps.reservations import website_attempts
+
+        bound = website_attempts.read_source(capability, family=FAMILY, locator=body["job_sha256"])
+        if bound is not None:
+            return source.response(bound)
         claims = signing.loads(capability, salt=SALT, max_age=120)
         if (
             not isinstance(claims, dict)
@@ -577,6 +588,8 @@ def authorization(request):
                 source_binding_sha256=claims["binding"],
             )
             _, facts = facts_for_row(row)
+            if website_attempts.bound_profile(row):
+                raise ValueError("website_fresh_bound_read_required")
     except Exception:
         return source.response({"code": "unavailable", "dispatch_allowed": False}, 404)
     return source.response(facts)
@@ -588,7 +601,7 @@ def historical_scope(row):
     expectation = WebsiteMessageExpectation.objects.filter(relay=row).first()
     if expectation:
         if (
-            digest2(expectation.source_binding) != row.source_binding_sha256
+            digest2(_immutable_binding(expectation)) != row.source_binding_sha256
             or expectation.source_binding.get("delivery_uuid") != str(row.event_id)
             or expectation.source_binding.get("delivery_id") != str(row.payment_request_delivery_id)
         ):
@@ -685,23 +698,73 @@ def project_receipt(expectation):
     row = expectation.relay
     if (
         expectation.source_binding.get("delivery_uuid") != str(row.event_id)
-        or digest2(expectation.source_binding) != row.source_binding_sha256
-        or expectation.attempts_claimed != 1
+        or digest2(_immutable_binding(expectation)) != row.source_binding_sha256
+        or (not _physical(expectation) and expectation.attempts_claimed != 1)
+        or (_physical(expectation) and not 1 <= expectation.attempts_claimed <= 3)
     ):
         raise ValueError("payment_receipt_binding_mismatch")
     delivery = PaymentRequestDelivery.objects.select_for_update().get(
         pk=row.payment_request_delivery_id
     )
     provider = expectation.provider_message_id
-    if provider and (len(provider) > 255 or delivery.provider_message_id not in {"", provider}):
+    if provider and (
+        len(provider) > 255
+        or not _physical(expectation)
+        and delivery.provider_message_id not in {"", provider}
+    ):
         raise ValueError("payment_receipt_provider_mismatch")
-    rank = {"ycloud": 0, "uncertain": 0, "accepted": 1, "failed": 1, "delivered": 2, "read": 3}
+    rank = {
+        "ycloud": 0,
+        "uncertain": 0,
+        "accepted": 1,
+        "failed": 1,
+        "sent": 2,
+        "delivered": 3,
+        "read": 4,
+    }
     state = expectation.state
-    if state not in rank or delivery.status not in rank or rank[state] < rank[delivery.status]:
+    if _physical(expectation):
+        history = expectation.source_binding["website_attempt_history"]
+        if history.get("any_signed_sent") and state not in {"delivered", "read"}:
+            state = "sent"
+            sent = [
+                o
+                for p in history["physical"].values()
+                for o in p["observations"]
+                if o["state"] == "sent"
+            ]
+            selected = max(
+                enumerate(sent), key=lambda pair: (pair[1]["observed_at_epoch"] or -1, pair[0])
+            )[1]
+            provider = selected["provider_message_id"]
+    current_unknown = (
+        _physical(expectation)
+        and state == "uncertain"
+        and delivery.status not in {"sent", "delivered", "read"}
+    )
+    if (
+        state not in rank
+        or delivery.status not in rank
+        or (rank[state] < rank[delivery.status] and not current_unknown)
+    ):
         return
     delivery.status = state
     delivery.provider_message_id = provider or ""
     delivery.sent_at = delivery.sent_at or (timezone.now() if provider else None)
     delivery.save(update_fields=["status", "provider_message_id", "sent_at"])
-    if state in {"failed", "uncertain"}:
+    if state in {"failed", "uncertain"} and (
+        not _physical(expectation) or state == "uncertain" or expectation.attempts_claimed >= 3
+    ):
         alert(delivery.pk, "rejected" if state == "failed" else "uncertain")
+
+
+def _physical(expectation):
+    from apps.reservations.website_attempts import active
+
+    return active(expectation)
+
+
+def _immutable_binding(expectation):
+    from apps.reservations.website_attempts import immutable_binding
+
+    return immutable_binding(expectation)
