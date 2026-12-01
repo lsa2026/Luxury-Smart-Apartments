@@ -18,7 +18,7 @@ from .models import OperationsManager
 class ManagerGrantForm(forms.Form):
     display_name = forms.CharField(label="اسم المدير (اختياري)", max_length=150, required=False)
     email = forms.EmailField(
-        label="بريد Gmail",
+        label="بريد المدير المرتبط بحساب Google",
         max_length=254,
         widget=forms.EmailInput(attrs={"dir": "ltr", "autocomplete": "off", "inputmode": "email"}),
     )
@@ -30,10 +30,6 @@ class ManagerGrantForm(forms.Form):
         email = normalize_email(self.cleaned_data["email"])
         if email == settings.OPERATIONS_OWNER_EMAIL:
             raise forms.ValidationError("حساب المالك محفوظ ولا يمكن إضافته أو إلغاء وصوله من هنا.")
-        if email.rsplit("@", 1)[-1] != "gmail.com":
-            raise forms.ValidationError(
-                "أدخل عنوان Gmail ينتهي بـ @gmail.com، كما يظهر في حساب Google."
-            )
         return email
 
 
@@ -75,7 +71,8 @@ def manager_list(request):
                 _audit(request, manager, "granted")
                 messages.success(
                     request,
-                    "أُضيف المدير. يمكنه اختيار حساب Gmail المحدد عند تسجيل الدخول. "
+                    "أُضيف المدير. يمكنه اختيار حساب Google المرتبط بالبريد المحدد "
+                    "عند تسجيل الدخول. "
                     "لم يُرسل بريد دعوة.",
                 )
             else:
