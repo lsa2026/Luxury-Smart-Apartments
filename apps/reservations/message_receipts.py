@@ -5,11 +5,15 @@ installed. A receipt cannot establish a missing pre-attempt expectation.
 """
 
 import json
+import logging
 import re
+from contextlib import nullcontext
+from time import monotonic
 from uuid import UUID
 
 import httpx
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
@@ -22,6 +26,7 @@ from .message_receipt_models import WebsiteMessageExpectation
 
 ORIGIN = "https://sma-ycloud-test.onrender.com"
 HEADER = "X-LSA-Receipt-Capability"
+logger = logging.getLogger(__name__)
 REQUEST_PATTERN = r"n8n20-[0-9a-f]{64}"
 IDENTITY_FIELDS = (
     "request_id",
@@ -110,13 +115,25 @@ def content_digest(language, message):
 
 
 @sensitive_variables()
-def fetch(request_id, capability, *, content=False, render_source=False, physical_after=None):
+def fetch(
+    request_id,
+    capability,
+    *,
+    content=False,
+    render_source=False,
+    physical_after=None,
+    initial_validation=False,
+):
     view = "render-source" if render_source else "content"
     path = (
         f"/v1/automation/prepared-intents/{request_id}/{view}/"
         if content or render_source
         else f"/v1/automation/receipts/{request_id}/"
     )
+    if initial_validation:
+        if content or render_source or physical_after is not None:
+            raise ValueError
+        path += "?view=initial-validation"
     if physical_after is not None:
         if (
             content
@@ -139,7 +156,7 @@ def fetch(request_id, capability, *, content=False, render_source=False, physica
                 raw.extend(chunk)
                 if len(raw) > (
                     524288
-                    if physical_after is not None
+                    if physical_after is not None or initial_validation
                     else 131072
                     if content or render_source
                     else 32768
@@ -275,10 +292,22 @@ def historical_website_scope(row):
 
 
 @sensitive_variables()
-def reconcile(row_id, request_id, capability, *, expected_binding=None, physical_frames=None):
+def reconcile(
+    row_id,
+    request_id,
+    capability,
+    *,
+    expected_binding=None,
+    physical_frames=None,
+    initial_validation=None,
+):
     # This capability is independently authenticated by19. It never reuses or
     # promotes a source READ capability to write authority.
-    proof = fetch(request_id, capability)
+    proof = (
+        initial_validation["proof"]
+        if initial_validation is not None
+        else fetch(request_id, capability)
+    )
     if expected_binding is not None and proof.get("binding_ref") != expected_binding:
         raise ValueError
     before = (
@@ -299,8 +328,20 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None, physical
         ).first()
     )
     need_view = before and not persisted_website
-    planned = fetch(request_id, capability, content=True) if need_view else None
-    render_source = fetch(request_id, capability, render_source=True) if need_view else None
+    planned = (
+        initial_validation["prepared_content"]
+        if initial_validation is not None
+        else fetch(request_id, capability, content=True)
+        if need_view
+        else None
+    )
+    render_source = (
+        initial_validation["render_source"]
+        if initial_validation is not None
+        else fetch(request_id, capability, render_source=True)
+        if need_view
+        else None
+    )
     from .website_loyalty_source_v2 import source_lock
 
     is_loyalty = relay.WebsiteMessageRelay.objects.filter(
@@ -697,9 +738,9 @@ def reconcile(row_id, request_id, capability, *, expected_binding=None, physical
 
 
 @sensitive_variables()
-def initial_binding_relay(request_id, binding_ref, capability):
+def initial_binding_relay(request_id, binding_ref, capability, *, proof=None):
     """Resolve only an existing forwarding journal from authenticated zero-claim proof."""
-    proof = fetch(request_id, capability)
+    proof = fetch(request_id, capability) if proof is None else proof
     if (
         set(proof) != PROOF_FIELDS
         or proof.get("contract_version") != "yc19-receipt-proof-1"
@@ -822,8 +863,12 @@ def initial_binding_relay(request_id, binding_ref, capability):
 @sensitive_variables()
 def receipt(request):
     from . import morning07_attempt_http as morning_attempts
+    from . import payment_initial_validation as initial
     from . import website_attempts
 
+    started = monotonic()
+    stage = "ack0_request"
+    validation = None
     request._disable_google_integrations = True
     capability = request.META.pop("HTTP_X_LSA_RECEIPT_CAPABILITY", "")
     request.__dict__.pop("headers", None)
@@ -858,7 +903,16 @@ def receipt(request):
                 r"[A-Za-z0-9_.:-]{1,128}", expected_binding
             ):
                 raise ValueError
-            row_id = initial_binding_relay(body["request_id"], expected_binding, capability)
+            if initial.candidate(body["request_id"], expected_binding):
+                stage = "ack0_bundle_read"
+                validation = initial.load(body["request_id"], expected_binding, capability)
+            stage = "ack0_locator"
+            row_id = initial_binding_relay(
+                body["request_id"],
+                expected_binding,
+                capability,
+                proof=validation["proof"] if validation is not None else None,
+            )
         elif "expectation_ref" in body:
             prior = WebsiteMessageExpectation.objects.filter(
                 expectation_ref=UUID(body["expectation_ref"]), request_id=body["request_id"]
@@ -870,39 +924,64 @@ def receipt(request):
             row_id = UUID(body["relay_ref"])
         if not relay.WebsiteMessageRelay.objects.filter(pk=row_id).exists():
             raise ValueError
-        prior = WebsiteMessageExpectation.objects.filter(
-            request_id=body["request_id"], relay_id=row_id
-        ).first()
-        frames = (
-            morning_attempts.scan(body["request_id"], capability)
-            if prior and (morning_attempts.active(prior) or website_attempts.active(prior))
-            else None
-        )
-        state = reconcile(
-            row_id,
-            body["request_id"],
-            capability,
-            expected_binding=expected_binding,
-            physical_frames=frames,
-        )
-        result = {"code": state, "dispatch_allowed": False}
-        prior = WebsiteMessageExpectation.objects.filter(
-            request_id=body["request_id"], relay_id=row_id
-        ).first()
-        if prior and morning_attempts.active(prior):
-            extra = morning_attempts.refresh(prior.pk, capability, frames=frames)
-            if extra:
-                result["read_authorization"] = extra
-        elif prior and website_attempts.active(prior):
-            extra = website_attempts.refresh(prior.pk, capability, frames=frames)
-            if extra:
-                result["read_authorization"] = extra
+        with transaction.atomic() if validation is not None else nullcontext():
+            prior = WebsiteMessageExpectation.objects.filter(
+                request_id=body["request_id"], relay_id=row_id
+            ).first()
+            frames = None
+            if validation is not None:
+                frames = [{"after_ordinal": 0, "packet": validation["physical_history"]}]
+            elif prior and (morning_attempts.active(prior) or website_attempts.active(prior)):
+                frames = morning_attempts.scan(body["request_id"], capability)
+            stage = "ack0_source_validation"
+            state = reconcile(
+                row_id,
+                body["request_id"],
+                capability,
+                expected_binding=expected_binding,
+                physical_frames=frames,
+                initial_validation=validation,
+            )
+            result = {"code": state, "dispatch_allowed": False}
+            prior = WebsiteMessageExpectation.objects.filter(
+                request_id=body["request_id"], relay_id=row_id
+            ).first()
+            stage = "ack0_read_authorization"
+            if prior and morning_attempts.active(prior):
+                extra = morning_attempts.refresh(prior.pk, capability, frames=frames)
+                if extra:
+                    result["read_authorization"] = extra
+            elif prior and website_attempts.active(prior):
+                extra = website_attempts.refresh(prior.pk, capability, frames=frames)
+                if extra:
+                    result["read_authorization"] = extra
+            if validation is not None:
+                if int(timezone.now().timestamp()) >= validation["expires_at_epoch"]:
+                    raise initial.Invalid("ack0_bundle_expired")
+                if "read_authorization" not in result:
+                    raise initial.Invalid("ack0_read_denied")
     except morning_attempts.Incomplete:
+        if validation is not None:
+            logger.warning(
+                "payment_ack0 rejected stage=ack0_history elapsed_ms=%d",
+                int((monotonic() - started) * 1000),
+            )
         return source.response(
             {"error": "receipt_scan_incomplete", "retry_only": True, "dispatch_allowed": False}, 503
         )
-    except Exception:
+    except Exception as exc:
+        if validation is not None or stage == "ack0_bundle_read":
+            code = str(exc) if isinstance(exc, initial.Invalid) else stage
+            logger.warning(
+                "payment_ack0 rejected stage=%s elapsed_ms=%d",
+                code,
+                int((monotonic() - started) * 1000),
+            )
         return source.response({"code": "proof_unverified", "dispatch_allowed": False}, 409)
+    if validation is not None:
+        logger.info(
+            "payment_ack0 verified reads=1 elapsed_ms=%d", int((monotonic() - started) * 1000)
+        )
     return source.response(result)
 
 
