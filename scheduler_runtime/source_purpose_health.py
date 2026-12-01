@@ -70,3 +70,14 @@ def log_snapshot(role, settings=None):
     from .morning07_source_health import log_snapshot as log_morning07
 
     log_morning07(role, settings=settings)
+
+    admin_invoice = (
+        getattr(settings, "ADMIN_INVOICE_YCLOUD_ENABLED", False)
+        if settings is not None
+        else environ.get("ADMIN_INVOICE_YCLOUD_ENABLED", "false").strip().casefold()
+        in {"1", "true", "yes", "on"}
+    )
+    logging.getLogger(__name__).info(
+        "LSA_ADMIN_INVOICE_HEALTH %s",
+        json.dumps({"role": role, "enabled": admin_invoice is True}, sort_keys=True),
+    )

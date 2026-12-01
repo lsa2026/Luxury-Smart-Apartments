@@ -129,6 +129,10 @@ def bound(phone, request_id, delivery_id=None, *, lock=False):
         query = query.select_for_update(of=("self",))
     row = query.get(request_id=uuid.UUID(request_id))
     delivery = row.delivery
+    if row.admin_action:
+        from apps.notifications.invoice_admin_source import validate_binding
+
+        return validate_binding(row, phone, delivery_id)
     if (
         (delivery_id is not None and str(delivery.pk) != delivery_id)
         or delivery.channel != "whatsapp"
@@ -292,9 +296,17 @@ def import_receipt(row, value):
         or not 1 <= len(value["receipt_evidence_ref"]) <= 255
     ):
         raise ValidationError("Receipt scope mismatch")
+    from apps.notifications.invoice_receipt_history import merge as merge_history
+
+    signed_history = merge_history(row, value)
     if failure and (
         attempts != 1
-        or state not in {"rejected", "delivered", "read"}
+        or state
+        not in (
+            {"rejected", "delivered", "read", "sent"}
+            if signed_history
+            else {"rejected", "delivered", "read"}
+        )
         or not value.get("provider_message_id")
         or not value.get("wamid")
     ):
@@ -311,7 +323,11 @@ def import_receipt(row, value):
     }
     if failure:
         row.failure_observed = True
-        row.failure_evidence_ref = row.failure_evidence_ref or value["receipt_evidence_ref"]
+        row.failure_evidence_ref = (
+            signed_history[0]["failure_evidence_ref"]
+            if signed_history
+            else row.failure_evidence_ref or value["receipt_evidence_ref"]
+        )
     preserve_state = bool(
         (row.observed_at and observed < row.observed_at)
         or (row.provider_state and rank[state] < rank[row.provider_state])
@@ -321,9 +337,12 @@ def import_receipt(row, value):
             and state not in {"delivered", "read"}
         )
     )
-    if failure and state == "rejected" and row.provider_state not in {"delivered", "read"}:
+    if signed_history:
+        row.receipt_history, canonical_state = signed_history
+        preserve_state = bool(canonical_state and canonical_state != state)
+    elif failure and state == "rejected" and row.provider_state not in {"delivered", "read"}:
         preserve_state = False  # Explicit signed delivery failure, not a weaker API receipt.
-    if preserve_state and not failure:
+    if preserve_state and not failure and not signed_history:
         return
     if not preserve_state:
         row.provider_state = state
