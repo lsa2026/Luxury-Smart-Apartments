@@ -878,6 +878,7 @@ def booking_detail(request: HttpRequest, reservation_id: str) -> HttpResponse:
         else None
     )
     from apps.payments import payment_request_source
+    from apps.payments.payment_delivery_presentation import deliveries as payment_deliveries
 
     payment_request_ycloud = (
         payment_request_source.routed(latest_link_delivery.pk)
@@ -891,6 +892,7 @@ def booking_detail(request: HttpRequest, reservation_id: str) -> HttpResponse:
             "reservation": reservation,
             "payment_links_enabled": settings.RESERVATION_PAYMENT_LINKS_ENABLED,
             "guest_payment_request": guest_payment_request,
+            "guest_payment_deliveries": payment_deliveries(guest_payment_request),
             "latest_link_delivery": latest_link_delivery,
             "payment_request_ycloud": payment_request_ycloud,
             "accounting_link_delivery": accounting_status(reservation),
