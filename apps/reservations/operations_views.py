@@ -903,6 +903,7 @@ def booking_detail(request: HttpRequest, reservation_id: str) -> HttpResponse:
             "invoice": invoice,
             "email_send_form": delivery_forms.get("email"),
             "whatsapp_send_form": delivery_forms.get("whatsapp"),
+            "invoice_whatsapp_enabled": settings.ADMIN_INVOICE_YCLOUD_ENABLED,
             "date_form": date_form,
             "pending_adjustments": pending_adjustments,
             "ready_adjustment": ready_adjustment,

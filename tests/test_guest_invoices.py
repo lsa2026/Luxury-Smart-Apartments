@@ -874,6 +874,7 @@ def test_invoice_send_phone_uses_tolerant_normalization(phone, country, expected
     assert form.cleaned_data["recipient"] == expected
 
 
+@override_settings(ADMIN_INVOICE_YCLOUD_ENABLED=True)
 def test_invoice_controls_show_two_disabled_delivery_buttons_before_issue(client, actor, draft):
     client.force_login(actor)
     response = client.get(url("detail", draft))
@@ -887,6 +888,7 @@ def test_invoice_controls_show_two_disabled_delivery_buttons_before_issue(client
     assert len(ids) == len(set(ids))
 
 
+@override_settings(ADMIN_INVOICE_YCLOUD_ENABLED=True)
 def test_invoice_issued_controls_prefill_recipients_and_are_enabled(client, actor, draft):
     invoice = issue_invoice(draft.pk, reviewed(draft))
     client.force_login(actor)

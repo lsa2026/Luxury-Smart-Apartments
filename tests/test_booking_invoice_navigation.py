@@ -69,9 +69,10 @@ def test_booking_shows_issued_invoice_send_buttons_without_sending(client, actor
     html = response.content.decode()
     assert response.status_code == 200
     assert reverse("notifications:invoice_detail", args=[invoice.pk]) in html
-    assert "إرسال الفاتورة عبر واتساب" in html
+    assert "إرسال الفاتورة عبر واتساب" not in html
+    assert "شارك ملف PDF يدويًا" in html
     assert "إرسال الفاتورة عبر البريد" in html
-    assert html.count('name="confirm_recipient"') == 2
+    assert html.count('name="confirm_recipient"') == 1
     assert not GuestInvoiceDelivery.objects.exists()
 
 

@@ -116,6 +116,7 @@
 .lsa-invoices .invoice-brand h2 { font-size: 24px; }
 .lsa-invoices .invoice-cards small { margin-top: 8px; }
 .lsa-invoices .invoice-delivery-error { color: #a23124; font-weight: 600; }
+.lsa-invoices [data-share-pdf][hidden] { display: none !important; }
 @media (max-width: 480px) {
     .lsa-invoices .invoice-brand h2 { font-size: 21px; }
 }

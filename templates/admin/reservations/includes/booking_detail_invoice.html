@@ -6,7 +6,7 @@
       {% if invoice.issued_at %}
         <a class="lsa-btn lsa-btn--ghost" href="{% url 'notifications:invoice_pdf' invoice.pk %}?download=1">تنزيل الفاتورة</a>
         <div class="lsa-invoices lsa-booking-invoice__send">
-          {% include "admin/notifications/invoice_send_card.html" with send_form=whatsapp_send_form channel="whatsapp" %}
+          {% if invoice_whatsapp_enabled %}{% include "admin/notifications/invoice_send_card.html" with send_form=whatsapp_send_form channel="whatsapp" %}{% else %}<p class="help">لمشاركة الفاتورة عبر واتساب، افتح صفحة الفاتورة وشارك ملف PDF يدويًا.</p>{% endif %}
           {% include "admin/notifications/invoice_send_card.html" with send_form=email_send_form channel="email" %}
         </div>
         <p class="help">يمكن تغيير مستلم الإرسال دون تغيير بيانات الحجز أو الفاتورة. الإرسال لا يتم إلا بعد تأكيد المستلم والضغط على زر الإرسال.</p>
