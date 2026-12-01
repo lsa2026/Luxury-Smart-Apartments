@@ -232,6 +232,19 @@ def test_manual_preview_has_no_claim_and_matches_real_template(row):
     assert "ضيف تجريبي" in value["body"]
 
 
+def test_preview_network_failure_remains_unconfirmed_and_has_a_clear_error(row):
+    import httpx
+
+    with (
+        patch.object(source, "verify_current"),
+        patch.object(transport, "call", side_effect=httpx.ReadTimeout("synthetic")),
+    ):
+        with pytest.raises(ValidationError):
+            transport.prepare(row.pk)
+    row.refresh_from_db()
+    assert row.status == "draft" and row.confirmed_at is None and row.preview == {}
+
+
 @pytest.mark.parametrize("part", ["body", "content_digest", "source_fingerprint", "preview_ref"])
 def test_preview_tamper_rejected(row, part):
     value = preview(row)
@@ -465,6 +478,34 @@ def test_http_confirm_needs_csrf_and_exact_confirmation(owner, confirmed):
     with patch.object(transport, "confirm") as send:
         assert client.post(url, {"action": "send", "confirm": "yes"}).status_code == 403
     send.assert_not_called()
+
+
+def test_manual_history_has_older_pages_and_preview_is_html_escaped(client, row, owner):
+    rows = [
+        ManualGuestMessage(
+            requested_by=owner,
+            hostaway_reservation_id=row.hostaway_reservation_id,
+            language="ar",
+            purpose="house_rules",
+            status="ready",
+            authority=row.authority,
+            source_snapshot=row.source_snapshot,
+            source_fingerprint=row.source_fingerprint,
+        )
+        for _ in range(51)
+    ]
+    ManualGuestMessage.objects.bulk_create(rows)
+    client.force_login(owner)
+    page = client.get(reverse("notifications:guest_messages"), {"page": 2})
+    assert page.status_code == 200 and page.context["recent"].number == 2
+    assert len(page.context["recent"]) == 1
+    row.preview = {**preview(row), "body": "<script>must-be-escaped</script>"}
+    row.status = "ready"
+    row.save(update_fields=["preview", "status"])
+    detail = client.get(reverse("notifications:guest_message_detail", args=[row.pk]))
+    html = detail.content.decode()
+    assert "&lt;script&gt;must-be-escaped&lt;/script&gt;" in html
+    assert "<script>must-be-escaped</script>" not in html
 
 
 def test_delegated_manager_has_service_access_and_current_revocation_is_immediate(row):

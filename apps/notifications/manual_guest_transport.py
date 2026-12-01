@@ -192,7 +192,12 @@ def prepare(request_id):
     if not source.enabled():
         raise ValidationError("القسم قيد تهيئة الربط؛ لم تُرسل رسالة.")
     source.verify_current(row)
-    value = checked_preview(row, call(row, "preview"))
+    try:
+        value = checked_preview(row, call(row, "preview"))
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        raise ValidationError(
+            "تعذّر التحقق من المعاينة حاليًا؛ لم تُرسل رسالة. أعد التجهيز لاحقًا."
+        ) from exc
     with transaction.atomic():
         row = ManualGuestMessage.objects.select_for_update().get(pk=request_id)
         if row.status != "draft" or row.preview:

@@ -3,6 +3,7 @@
 from django.contrib import messages
 from django.core import signing
 from django.core.exceptions import ValidationError
+from django.core.paginator import Paginator
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
@@ -70,9 +71,12 @@ def message_list(request):
                     continuation = cursor_token(request.user, query, phone, cursor)
         except (ValidationError, HostawayError, signing.BadSignature):
             messages.error(request, "تعذّر البحث أو انتهت صلاحيته؛ أعد البحث دون إرسال أي رسالة.")
-    recent = ManualGuestMessage.objects.select_related("requested_by").exclude(
-        status__in={"draft", "previewing"}
-    )[:50]
+    recent = Paginator(
+        ManualGuestMessage.objects.select_related("requested_by").exclude(
+            status__in={"draft", "previewing"}
+        ),
+        50,
+    ).get_page(request.GET.get("page"))
     for row in recent:
         row.status_label = source.STATES.get(row.status, "قيد المراجعة")
         row.purpose_label = source.PURPOSES.get(row.purpose, row.purpose)
@@ -189,7 +193,9 @@ def message_detail(request, request_id):
             row=row,
             purpose_label=source.PURPOSES.get(row.purpose),
             status_label=source.STATES.get(row.status, "قيد المراجعة"),
-            can_send=row.status == "ready" and row.requested_by_id == request.user.pk,
+            can_send=source.enabled()
+            and row.status == "ready"
+            and row.requested_by_id == request.user.pk,
         ),
     )
 

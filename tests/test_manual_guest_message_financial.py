@@ -88,3 +88,23 @@ def test_receipt_never_uses_paid_boolean_instead_of_verified_current_money(fresh
             "payment_confirmation",
             client=provider_for(reservation),
         )
+
+
+@pytest.mark.parametrize("kind", ["link", "receipt"])
+def test_manual_financial_copy_does_not_need_an_original_delivery(fresh, owner, kind):
+    from apps.payments.models import PaymentRequestDelivery
+
+    reservation, request = fresh
+    if kind == "receipt":
+        paid(reservation, request)
+    assert not PaymentRequestDelivery.objects.exists()
+    row = source.create(
+        SimpleNamespace(user=owner),
+        reservation.hostaway_reservation_id,
+        "ar",
+        "payment_link" if kind == "link" else "payment_confirmation",
+        client=provider_for(reservation),
+    )
+    assert row.source_snapshot["financial"]["binding"]["request_id"] == str(request.pk)
+    assert "delivery_id" not in row.source_snapshot["financial"]["binding"]
+    assert not PaymentRequestDelivery.objects.exists()

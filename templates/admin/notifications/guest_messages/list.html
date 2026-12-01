@@ -26,6 +26,11 @@
     {% for row in recent %}<tr><td>{{ row.hostaway_reservation_id }}</td><td><a href="{% url 'notifications:guest_message_detail' row.pk %}">{{ row.purpose_label }}</a> ({{ row.language }})</td><td>{{ row.requested_by }}</td><td>{{ row.created_at }}</td><td>{{ row.status_label }}</td></tr>
     {% empty %}<tr><td colspan="5">لم تُجهّز رسائل يدوية بعد.</td></tr>{% endfor %}
     </tbody></table>
+    {% if recent.has_other_pages %}<nav aria-label="صفحات سجل الرسائل">
+      {% if recent.has_previous %}<a href="?page={{ recent.previous_page_number }}">الأحدث</a>{% endif %}
+      <span>صفحة {{ recent.number }} من {{ recent.paginator.num_pages }}</span>
+      {% if recent.has_next %}<a href="?page={{ recent.next_page_number }}">الأقدم</a>{% endif %}
+    </nav>{% endif %}
   </section>
 </main>
 {% endblock %}

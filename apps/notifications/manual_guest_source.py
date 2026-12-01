@@ -192,7 +192,8 @@ def financial_snapshot(snapshot, purpose):
         return {}
     if snapshot["source"] in {"07", "08"}:
         return short_financial_snapshot(snapshot, purpose)
-    from apps.payments.models import PaymentRequestDelivery, ReservationPaymentRequest
+    from apps.payments.hyperpay.exceptions import HyperPayError
+    from apps.payments.models import ReservationPaymentRequest
     from apps.payments.payment_request_source import _basis
     from apps.reservations.models import Reservation
 
@@ -205,19 +206,25 @@ def financial_snapshot(snapshot, purpose):
         kind = "link" if purpose == "payment_link" else "receipt"
         with transaction.atomic():
             requests = list(
-                ReservationPaymentRequest.objects.select_for_update().filter(
+                ReservationPaymentRequest.objects.select_for_update()
+                .filter(
                     reservation=local,
                     status="open" if kind == "link" else "paid",
                     superseded_by__isnull=True,
-                )[:2]
+                )
+                .order_by("-created_at")[:21]
             )
-            if len(requests) != 1:
+            if not requests or len(requests) > 20:
                 raise ValidationError("لا يوجد طلب دفع حالي وحيد مثبت لهذا الحجز.")
-            resource = requests[0]
-            delivery = PaymentRequestDelivery.objects.filter(request=resource, kind=kind).first()
-            if not delivery:
-                raise ValidationError("مورد رسالة الدفع غير موجود؛ جهّزه من صفحة الدفع أولًا.")
-            binding, phone, values = _basis(delivery, resource, local)
+            eligible = []
+            for resource in requests:
+                try:
+                    eligible.append(_basis(None, resource, local, manual_kind=kind))
+                except (ValueError, HyperPayError):
+                    continue
+            if len(eligible) != 1:
+                raise ValidationError("تعذّر تحديد مورد دفع حالي وحيد؛ راجع صفحة الدفع.")
+            binding, phone, values = eligible[0]
             if (
                 phone != snapshot["recipient_e164"]
                 or binding["arrival_date"] != snapshot["values"]["arrival_date"]
@@ -410,7 +417,8 @@ def packet(row):
             k: v
             for k, v in row.source_snapshot["values"].items()
             if k not in {"timezone", "timezone_display"}
-        },
+        }
+        | {"booking_timezone": row.source_snapshot["values"]["timezone"]},
     }
     value["source_fingerprint"] = digest2(
         {
