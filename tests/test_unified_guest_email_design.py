@@ -172,9 +172,17 @@ def test_invoice_email_has_html_frozen_pdf_and_short_filename(language, django_u
     assert invoice.number == "LL-2026-INTERNAL-DO-NOT-SHOW"
 
 
-@override_settings(ULTRAMSG_ENABLED=True)
+@override_settings(ADMIN_INVOICE_YCLOUD_ENABLED=True, OPERATIONS_OWNER_ENFORCEMENT_ENABLED=False)
 def test_whatsapp_filename_uses_the_same_rule_without_resending(django_user_model):
-    actor = django_user_model.objects.create_user(username="owner@example.invalid")
+    from django.test import RequestFactory
+
+    from apps.notifications import invoice_admin_source as admin
+    from apps.notifications.models import SamaInvoiceDispatch
+    from apps.notifications.services.invoices import queue_invoice_delivery
+
+    actor = django_user_model.objects.create_user(
+        username="owner@example.invalid", is_staff=True, is_superuser=True
+    )
     invoice = GuestInvoice.objects.create(
         hostaway_reservation_id=123456,
         snapshot={"platform_reference": "HMTEST123"},
@@ -182,18 +190,29 @@ def test_whatsapp_filename_uses_the_same_rule_without_resending(django_user_mode
         issued_at=timezone.now(),
         pdf_content=b"%PDF-test-only",
     )
-    delivery = GuestInvoiceDelivery.objects.create(
-        invoice=invoice,
-        channel="whatsapp",
-        recipient="+12025550100",
-        requested_by=actor,
-    )
-    with patch("apps.notifications.services.invoice_delivery.UltraMsgClient") as factory:
-        document = factory.return_value.__enter__.return_value.send_document
-        assert deliver_invoice(delivery.pk) == "accepted"
-        assert deliver_invoice(delivery.pk) == "accepted"
-        document.assert_called_once()
-        assert document.call_args.kwargs["filename"] == "Invoice-HMTEST123.pdf"
+    request = RequestFactory().post("/synthetic-invoice-action/")
+    request.user, request.session = actor, {}
+    authority = admin.action_authority(request)
+    with patch("apps.notifications.services.invoices.dispatch_invoice_delivery"):
+        delivery = queue_invoice_delivery(
+            invoice=invoice,
+            channel="whatsapp",
+            recipient="+12025550100",
+            actor=actor,
+            authority=authority,
+        )
+        again = queue_invoice_delivery(
+            invoice=invoice,
+            channel="whatsapp",
+            recipient="+12025550100",
+            actor=actor,
+            authority=authority,
+        )
+    row = SamaInvoiceDispatch.objects.get(delivery=delivery)
+    assert again.pk == delivery.pk and SamaInvoiceDispatch.objects.count() == 1
+    assert row.pdf_filename == "Invoice-HMTEST123.pdf"
+    assert admin.document(row)["pdf_filename"] == row.pdf_filename
+    assert delivery.attempt_count == 0
 
 
 def test_static_email_logo_is_the_exact_approved_pdf_lockup():
