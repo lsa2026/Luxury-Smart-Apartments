@@ -2,6 +2,7 @@
 
 import logging
 
+from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.http import HttpResponse
@@ -176,6 +177,8 @@ def _detail(request, invoice, form=None, send_forms=None):
             "deliveries": invoice.deliveries.select_related("sma_dispatch").all()[:20],
             "email_send_form": delivery_forms["email"],
             "whatsapp_send_form": delivery_forms["whatsapp"],
+            "invoice_share_filename": invoice_filename(invoice),
+            "invoice_whatsapp_enabled": settings.ADMIN_INVOICE_YCLOUD_ENABLED,
         },
     )
 

@@ -28,6 +28,9 @@ def live(request: object) -> JsonResponse:
     response["X-LSA-Admin-Invoice-YCloud"] = (
         "true" if getattr(settings, "ADMIN_INVOICE_YCLOUD_ENABLED", False) is True else "false"
     )
+    response["X-LSA-Sama-Invoice-YCloud"] = (
+        "true" if settings.SAMA_INVOICE_YCLOUD_ENABLED is True else "false"
+    )
     return response
 
 

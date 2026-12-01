@@ -116,6 +116,7 @@ jobs:
           tests/test_sama_invoice_source.py
           tests/test_admin_invoice_source.py
           tests/test_invoice_service_fixes.py
+          tests/test_invoice_manual_sharing.py
           tests/test_invoice_receipt_history.py
           tests/test_manual_booking_operations_phase61.py
           tests/test_manual_booking_address.py
@@ -351,7 +352,7 @@ jobs:
         run: node --test tests/price-calendar.test.cjs
 
       - name: Test progressive admin booking tabs and form safety
-        run: node --test tests/admin-booking-detail.test.cjs tests/admin-morning-availability.test.cjs tests/admin-guest-classification.test.cjs tests/admin-guest-check.test.cjs tests/admin-guest-prefill.test.cjs tests/admin-booking-status.test.cjs
+        run: node --test tests/invoice-file-share.test.cjs tests/admin-booking-detail.test.cjs tests/admin-morning-availability.test.cjs tests/admin-guest-classification.test.cjs tests/admin-guest-check.test.cjs tests/admin-guest-prefill.test.cjs tests/admin-booking-status.test.cjs
 
       - name: Test noon morning communication contract
         run: node --test tests/morning-noon-contract.test.cjs tests/morning-hostaway-first.test.cjs
