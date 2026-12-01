@@ -1,6 +1,7 @@
 """Guest-requested invoices through the existing private issuance/delivery services."""
 
 import hashlib
+import json
 import uuid
 
 from django.conf import settings
@@ -304,23 +305,55 @@ def private_result(code, http_status=200, **fields):
 
 
 @private_endpoint
-@authenticated("POST")
+@authenticated(
+    "POST",
+    availability=lambda: settings.SAMA_BOOKING_ENABLED
+    or getattr(settings, "ADMIN_INVOICE_YCLOUD_ENABLED", False),
+)
 def document(request):
     request._disable_google_integrations = True
-    if not enabled() or not settings.SAMA_INVOICE_YCLOUD_ENABLED:
-        return private_result("disabled", 503)
-    data = payload(request, ("phone", "request_id", "delivery_id"))
-    if not data or not valid_phone(data["phone"]):
-        return private_result("invalid_request", 400)
     try:
+        from apps.notifications import invoice_admin_source as admin
+
+        data = json.loads(request.body, object_pairs_hook=source19.unique)
+        if not isinstance(data, dict):
+            return private_result("invalid_request", 400)
+        if set(data) == {"request_id", "source_capability"}:
+            row = admin.bootstrap(data["request_id"], data["source_capability"])
+            return private_result("invoice_document", **admin.document(row))
+        if set(data) not in (
+            {"phone", "request_id", "delivery_id"},
+            {"phone", "request_id", "delivery_id", "read_mode"},
+        ) or not valid_phone(data["phone"]):
+            return private_result("invalid_request", 400)
         row = source19.bound(data["phone"], data["request_id"], data["delivery_id"])
+        if row.admin_action:
+            authorize = "read_mode" in data
+            if authorize and data["read_mode"] != "authorize":
+                return private_result("invalid_request", 400)
+            return private_result(
+                "invoice_authorization" if authorize else "invoice_document",
+                **admin.document(row, authorize_only=authorize),
+            )
+        if (
+            "read_mode" in data
+            or not settings.SAMA_BOOKING_ENABLED
+            or not enabled()
+            or not settings.SAMA_INVOICE_YCLOUD_ENABLED
+        ):
+            return private_result("disabled", 503)
         return private_result("invoice_document", **source19.document(row))
-    except (ValidationError, ValueError, source19.SamaInvoiceDispatch.DoesNotExist):
+    except (
+        ValidationError,
+        ValueError,
+        signing.BadSignature,
+        source19.SamaInvoiceDispatch.DoesNotExist,
+    ):
         return private_result("document_unavailable", 409)
 
 
 @private_endpoint
-@authenticated("POST")
+@authenticated("POST", availability=lambda: True)
 def record(request):
     request._disable_google_integrations = True
     data = payload(request, ("phone", "request_id", "delivery_id", "receipt_capability"))

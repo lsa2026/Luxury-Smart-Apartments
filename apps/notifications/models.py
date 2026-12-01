@@ -308,9 +308,44 @@ class GuestInvoiceDelivery(models.Model):
         return f"{self.channel} — {self.status}"
 
     @property
+    def delivery_state(self):
+        """Show verified provider evidence without changing the historical API field."""
+        try:
+            binding = self.sma_dispatch
+        except SamaInvoiceDispatch.DoesNotExist:
+            return self.status
+        return binding.provider_state or self.status
+
+    @property
+    def signed_send_observed(self):
+        try:
+            return self.sma_dispatch.receipt_history.get("send_success") is True
+        except SamaInvoiceDispatch.DoesNotExist:
+            return False
+
+    @property
+    def receipt_observed_at(self):
+        try:
+            return self.sma_dispatch.observed_at
+        except SamaInvoiceDispatch.DoesNotExist:
+            return None
+
+    @property
     def error_message(self):
         # Only controlled explanations, never raw provider errors or credentials.
         return {
+            "sma19_signed_delivery_failed": (
+                "ورد إيصال فشل موثق؛ راجع نتيجة الناقل قبل إعادة المحاولة."
+            ),
+            "sma19_rejected": "رفض الناقل إرسال الفاتورة؛ لم تثبت نتيجة تسليم ناجحة.",
+            "sma19_unknown": "نتيجة إرسال الفاتورة غير محسومة؛ لن يُعاد الطلب تلقائيًا.",
+            "sma19_cancelled": "أُوقف طلب إرسال الفاتورة قبل الإرسال.",
+            "sma19_expired": "انتهت صلاحية طلب الإرسال قبل تنفيذه؛ يلزم طلب جديد مؤهل من الإدارة.",
+            "invoice_transport_review_required": (
+                "طلب الفاتورة مرتبط بناقله الأصلي؛ راجع إيصالاته قبل إعادة المحاولة."
+            ),
+            "invoice_admission_unknown": "لم يُحسم قبول الناقل للطلب؛ لا يُعاد الإرسال تلقائيًا.",
+            "invoice_authorization_unavailable": "انتهت صلاحية الإرسال أو تغيّرت صلاحية صاحبه.",
             "whatsapp_disabled": (
                 "إعدادات اتصال UltraMsg غير مكتملة أو معطلة في عامل الإرسال (lsa-worker)."
             ),
@@ -362,9 +397,42 @@ class SamaInvoiceDispatch(models.Model):
     proof_sha256 = models.CharField(max_length=64, blank=True)
     failure_observed = models.BooleanField(default=False)
     failure_evidence_ref = models.CharField(max_length=255, blank=True)
+    admin_action = models.JSONField(default=dict, blank=True, editable=False)
+    receipt_history = models.JSONField(default=dict, blank=True, editable=False)
 
     def __str__(self):
         return str(self.request_id)
+
+    def save(self, *args, **kwargs):
+        frozen = (
+            "delivery_id",
+            "request_id",
+            "pdf_sha256",
+            "pdf_bytes",
+            "pdf_filename",
+            "recipient_sha256",
+            "language",
+            "caption",
+            "caption_sha256",
+            "source_fingerprint",
+            "not_before",
+            "expires_at",
+        )
+        if self.pk and not self._state.adding:
+            previous = type(self).objects.filter(pk=self.pk).values("admin_action", *frozen).first()
+            if previous and (previous["admin_action"] or self.admin_action):
+
+                def stable(value):
+                    return {k: v for k, v in value.items() if k != "admission_state"}
+
+                if (
+                    not previous["admin_action"]
+                    or not self.admin_action
+                    or stable(previous["admin_action"]) != stable(self.admin_action)
+                    or any(previous[key] != getattr(self, key) for key in frozen)
+                ):
+                    raise ValidationError("Administrative invoice bindings cannot be replaced.")
+        super().save(*args, **kwargs)
 
 
 class AuditLog(models.Model):

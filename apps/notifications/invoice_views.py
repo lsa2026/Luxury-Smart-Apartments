@@ -29,7 +29,8 @@ from apps.notifications.services.invoice_search import (
     search_token,
 )
 from apps.notifications.services.invoices import (
-    issue_invoice,
+    InvoiceSourceChanged,
+    issue_current_invoice,
     prepare_invoice,
     queue_invoice_delivery,
     refresh_invoice_presentation,
@@ -172,7 +173,7 @@ def _detail(request, invoice, form=None, send_forms=None):
             "property_name": data["property_names"][invoice.language],
             "platform_name": platform_name(data["platform"]),
             "presentation": invoice.presentations.defer("pdf_content").first(),
-            "deliveries": invoice.deliveries.all()[:20],
+            "deliveries": invoice.deliveries.select_related("sma_dispatch").all()[:20],
             "email_send_form": delivery_forms["email"],
             "whatsapp_send_form": delivery_forms["whatsapp"],
         },
@@ -242,7 +243,23 @@ def invoice_issue(request, invoice_id):
             )
             return _detail(request, invoice, form)
         try:
-            invoice = issue_invoice(invoice.pk, form.cleaned_data)
+            with HostawayClient(max_get_attempts=1, timeout=20) as client:
+                invoice = issue_current_invoice(invoice.pk, form.cleaned_data, client=client)
+        except InvoiceSourceChanged as exc:
+            invoice.refresh_from_db()
+            data = request.POST.copy()
+            data["snapshot_token"] = snapshot_token(invoice)
+            form = InvoiceReviewForm(data)
+            form.is_valid()
+            form.add_error(None, exc)
+            _audit(request, invoice, "invoice_source_refreshed", "review_required")
+            return _detail(request, invoice, form)
+        except HostawayError as exc:
+            logger.warning("Invoice issue source failure: %s", type(exc).__name__)
+            form.add_error(
+                None, "تعذر التحقق من بيانات الحجز الحالية؛ لم تُصدر فاتورة. أعد المحاولة لاحقًا."
+            )
+            return _detail(request, invoice, form)
         except ValidationError as exc:
             invoice.refresh_from_db()
             messages.error(request, " ".join(exc.messages))
@@ -308,11 +325,14 @@ def invoice_send(request, invoice_id):
     form = InvoiceSendForm(request.POST, auto_id=f"invoice-{channel}-%s")
     if form.is_valid():
         try:
+            from apps.notifications.invoice_admin_source import action_authority
+
             delivery = queue_invoice_delivery(
                 invoice=invoice,
                 channel=form.cleaned_data["channel"],
                 recipient=form.cleaned_data["recipient"],
                 actor=request.user,
+                authority=action_authority(request) if channel == "whatsapp" else None,
             )
             _audit(request, invoice, "invoice_send_requested", delivery.status)
             messages.info(

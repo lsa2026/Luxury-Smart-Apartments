@@ -17,6 +17,10 @@ from apps.notifications.models import GuestInvoice, GuestInvoiceDelivery, GuestI
 from apps.properties.models import Property
 
 
+class InvoiceSourceChanged(ValidationError):
+    """The refreshed draft must be reviewed before it can become immutable."""
+
+
 def snapshot_token(invoice):
     """Detect a refresh from another tab before issuing a newly changed amount."""
     data = json.dumps(invoice.snapshot, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
@@ -145,6 +149,40 @@ def prepare_invoice(*, client, hostaway_id, actor, expected_phone=None):
         return invoice
 
 
+def issue_current_invoice(invoice_id, reviewed, *, client):
+    """Read Hostaway before taking locks; never silently issue changed source data."""
+    invoice = GuestInvoice.objects.get(pk=invoice_id)
+    if invoice.issued_at:
+        return invoice
+    current = invoice_snapshot(
+        client.get_reservation_invoice_data(invoice.hostaway_reservation_id),
+        invoice.hostaway_reservation_id,
+    )
+    with transaction.atomic():
+        invoice = GuestInvoice.objects.select_for_update().get(pk=invoice_id)
+        if invoice.issued_at:
+            return invoice
+        if reviewed.get("snapshot_token") != snapshot_token(invoice):
+            raise ValidationError("تغيّرت المسودة؛ راجع بياناتها الجديدة قبل الإصدار.")
+        changed = {k: v for k, v in invoice.snapshot.items() if k != "retrieved_at"} != {
+            k: v for k, v in current.items() if k != "retrieved_at"
+        }
+        invoice.snapshot = current
+        invoice.save(update_fields=["snapshot"])
+        if not changed:
+            # Only the read timestamp changed after the old review token was
+            # verified. The reviewed fields still pass through issue_invoice.
+            return issue_invoice(
+                invoice.pk, {**reviewed, "snapshot_token": snapshot_token(invoice)}
+            )
+    # Commit the refreshed draft, but no issued number, PDF or send. Raising
+    # outside the transaction keeps the corrected preview available for review.
+    raise InvoiceSourceChanged(
+        "تغيّرت بيانات الحجز في Hostaway. حُدّثت المعاينة؛ راجعها واعتمدها مجددًا. "
+        "لم تُصدر فاتورة أو تُرسل رسالة."
+    )
+
+
 def issue_invoice(invoice_id, reviewed):
     from apps.notifications.invoice_pdf import render_invoice_pdf
 
@@ -187,14 +225,16 @@ def refresh_invoice_presentation(invoice_id, actor):
 
 
 def queue_invoice_delivery(
-    *, invoice, channel, recipient, actor, retry_failed=True, delay_seconds=0
+    *, invoice, channel, recipient, actor, retry_failed=True, delay_seconds=0, authority=None
 ):
     if not invoice.issued_at or not invoice.pdf_content:
         raise ValidationError("أصدر الفاتورة أولًا قبل إرسالها.")
     if channel == "email" and not settings.EMAIL_DELIVERY_ENABLED:
         raise ValidationError("إرسال البريد غير مفعّل حاليًا؛ يمكنك تنزيل الفاتورة.")
-    if channel == "whatsapp" and not settings.ULTRAMSG_ENABLED:
-        raise ValidationError("اتصال واتساب غير مفعّل حاليًا؛ يمكنك تنزيل الفاتورة.")
+    if channel == "whatsapp":
+        from apps.notifications.invoice_admin_source import queue
+
+        return queue(invoice=invoice, recipient=recipient, actor=actor, authority=authority)
     with transaction.atomic():
         invoice = GuestInvoice.objects.select_for_update().get(pk=invoice.pk)
         presentation = invoice.presentations.first()

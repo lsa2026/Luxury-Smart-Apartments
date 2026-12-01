@@ -7,12 +7,6 @@ from django.utils import timezone
 from apps.notifications.models import GuestInvoiceDelivery
 from apps.notifications.services.email import EmailMessageRequest, build_guest_email
 from apps.notifications.services.invoice_email import invoice_email_context, invoice_filename
-from apps.notifications.services.ultramsg import (
-    UltraMsgClient,
-    UltraMsgConfigurationError,
-    UltraMsgConnectionError,
-    UltraMsgResponseError,
-)
 
 MESSAGES = {
     "ar": (
@@ -31,15 +25,25 @@ MESSAGES = {
 
 
 def deliver_invoice(delivery_id):
+    selected = GuestInvoiceDelivery.objects.select_related("sma_dispatch").get(pk=delivery_id)
+    if selected.channel == "whatsapp":
+        from apps.notifications.models import SamaInvoiceDispatch
+
+        try:
+            binding = selected.sma_dispatch
+        except SamaInvoiceDispatch.DoesNotExist:
+            # No adoption or legacy sender, including historical queued rows.
+            GuestInvoiceDelivery.objects.filter(pk=delivery_id, status="queued").update(
+                status="review", error_code="invoice_transport_review_required"
+            )
+            return GuestInvoiceDelivery.objects.get(pk=delivery_id).status
+        if binding.admin_action:
+            from apps.notifications.invoice_admin_source import deliver
+
+            return deliver(delivery_id)
+        return selected.status  # Existing SMA transport alone owns these rows.
     with transaction.atomic():
         delivery = GuestInvoiceDelivery.objects.select_for_update().get(pk=delivery_id)
-        if (
-            delivery.channel == "whatsapp"
-            and delivery.requested_by.username == "sama-booking-agent"
-        ):
-            # Also veto old SMA queue rows: never fall back to UltraMsg, even
-            # before the additive source table is available during rollout.
-            return delivery.status
         if delivery.status != "queued":
             return delivery.status
         delivery.status = "sending"
@@ -74,23 +78,8 @@ def deliver_invoice(delivery_id):
                     message.attach(filename, pdf_content, "application/pdf")
                     if message.send(fail_silently=False) == 1:
                         status, code = "accepted", ""
-            elif delivery.channel == "whatsapp":
-                with UltraMsgClient() as client:
-                    client.send_document(
-                        recipient=delivery.recipient,
-                        content=pdf_content,
-                        filename=filename,
-                        caption=body,
-                    )
-                status, code = "accepted", ""
             else:
                 status, code = "failed", "unsupported_channel"
-    except UltraMsgConfigurationError:
-        status, code = "failed", "whatsapp_disabled"
-    except UltraMsgResponseError:
-        status, code = "failed", "whatsapp_rejected"
-    except UltraMsgConnectionError:
-        status, code = "review", "whatsapp_outcome_unknown"
     except Exception:
         # SMTP/network exceptions may follow acceptance. No retries or raw exception logs.
         status, code = "review", "delivery_outcome_unknown"

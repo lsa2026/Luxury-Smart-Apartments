@@ -114,6 +114,9 @@ jobs:
           tests/test_sama_day_use_availability.py
           tests/test_sama_invoices.py
           tests/test_sama_invoice_source.py
+          tests/test_admin_invoice_source.py
+          tests/test_invoice_service_fixes.py
+          tests/test_invoice_receipt_history.py
           tests/test_manual_booking_operations_phase61.py
           tests/test_manual_booking_address.py
           tests/test_unified_address_paths.py

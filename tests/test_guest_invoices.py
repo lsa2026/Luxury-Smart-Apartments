@@ -37,8 +37,6 @@ from apps.notifications.services.invoices import (
 )
 from apps.notifications.services.ultramsg import (
     UltraMsgClient,
-    UltraMsgConnectionError,
-    UltraMsgResponseError,
 )
 from apps.properties.models import Property
 from apps.reservations.models import Reservation
@@ -679,7 +677,11 @@ def test_private_lookup_review_issue_download_and_missing_reference(client, acto
     )
     draft.refresh_from_db()
     assert draft.issued_at is None
-    assert client.post(url("issue", draft), reviewed(draft)).status_code == 302
+    with patch("apps.notifications.invoice_views.HostawayClient") as provider:
+        provider.return_value.__enter__.return_value.get_reservation_invoice_data.return_value = (
+            payload
+        )
+        assert client.post(url("issue", draft), reviewed(draft)).status_code == 302
     with patch("apps.notifications.invoice_views.HostawayClient") as provider:
         response = client.get(url("pdf", draft) + "?download=1")
         provider.assert_not_called()
@@ -780,19 +782,18 @@ def test_wrong_owner_identity_is_denied_even_for_superuser(client, actor):
         assert client.get(url("list")).status_code == 403
 
 
-@pytest.mark.parametrize(
-    "error,expected", [(UltraMsgConnectionError, "review"), (UltraMsgResponseError, "failed")]
-)
-def test_whatsapp_rejection_vs_uncertain_outcome_no_automatic_retry(draft, actor, error, expected):
+def test_historical_whatsapp_without_ycloud_binding_is_review_only(draft, actor):
     invoice = issue_invoice(draft.pk, reviewed(draft))
     delivery = GuestInvoiceDelivery.objects.create(
         invoice=invoice, channel="whatsapp", recipient="+16462817246", requested_by=actor
     )
-    with patch("apps.notifications.services.invoice_delivery.UltraMsgClient") as provider:
-        provider.return_value.__enter__.return_value.send_document.side_effect = error()
-        assert deliver_invoice(delivery.pk) == expected
-        assert deliver_invoice(delivery.pk) == expected
-        provider.return_value.__enter__.return_value.send_document.assert_called_once()
+    with patch("apps.notifications.invoice_admin_source.deliver") as sender:
+        assert deliver_invoice(delivery.pk) == "review"
+        assert deliver_invoice(delivery.pk) == "review"
+        sender.assert_not_called()
+    delivery.refresh_from_db()
+    assert delivery.attempt_count == 0
+    assert delivery.error_code == "invoice_transport_review_required"
 
 
 @override_settings(EMAIL_DELIVERY_ENABLED=True)
@@ -910,8 +911,9 @@ def test_invoice_issued_controls_prefill_recipients_and_are_enabled(client, acto
     ],
 )
 def test_owner_can_send_to_alternate_contact_without_mutating_invoice(
-    client, actor, draft, channel, recipient, expected, django_capture_on_commit_callbacks
+    client, actor, draft, channel, recipient, expected, django_capture_on_commit_callbacks, settings
 ):
+    settings.ADMIN_INVOICE_YCLOUD_ENABLED = True
     invoice = issue_invoice(draft.pk, reviewed(draft))
     original_snapshot, original_pdf = dict(invoice.snapshot), bytes(invoice.pdf_content)
     client.force_login(actor)

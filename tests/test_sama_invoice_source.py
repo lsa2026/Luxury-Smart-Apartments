@@ -99,7 +99,7 @@ def test_source_is_actual_frozen_pdf_private_and_same_guest_only(dispatch):
 
 
 def test_sender19_binding_never_constructs_ultramsg_or_claims_legacy_worker(dispatch):
-    with patch("apps.notifications.services.invoice_delivery.UltraMsgClient") as legacy:
+    with patch("apps.notifications.invoice_admin_source.deliver") as legacy:
         assert deliver_invoice(dispatch.delivery_id) == "queued"
     legacy.assert_not_called()
     dispatch.delivery.refresh_from_db()

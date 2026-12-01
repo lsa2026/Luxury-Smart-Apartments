@@ -39,12 +39,13 @@ def response(code, http_status=200, **fields):
     return result
 
 
-def authenticated(method, *, max_body_bytes=8192):
+def authenticated(method, *, max_body_bytes=8192, availability=None):
     def decorate(view):
         @csrf_exempt
         @wraps(view)
         def secured(request, *args, **kwargs):
-            if not settings.SAMA_BOOKING_ENABLED:
+            available = settings.SAMA_BOOKING_ENABLED if availability is None else availability()
+            if not available:
                 return response("disabled", 503)
             if not request.is_secure():
                 return response("https_required", 403)
