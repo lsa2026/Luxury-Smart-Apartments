@@ -119,7 +119,7 @@ def test_admin_login_only_exposes_google_and_rejects_legacy_password_posts(db):
     page = client.get(reverse("admin:login"))
 
     assert page.status_code == 200
-    assert "المتابعة ببريد الأعمال عبر Google" in page.content.decode()
+    assert "الدخول بحساب Google" in page.content.decode()
     assert 'name="username"' not in page.content.decode()
     assert (
         client.post(reverse("admin:login"), {"username": "owner", "password": "pw"}).status_code

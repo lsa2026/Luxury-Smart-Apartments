@@ -104,7 +104,7 @@ def test_owner_adds_and_revokes_without_deleting_guest_account(owner):
 
 
 @pytest.mark.parametrize(
-    "email,confirmed", [("wrong@example.invalid", True), (OWNER, True), (MANAGER, False)]
+    "email,confirmed", [("not-an-email", True), (OWNER, True), (MANAGER, False)]
 )
 def test_invalid_or_unconfirmed_grants_cannot_be_created(owner, email, confirmed):
     client = Client()
@@ -284,3 +284,76 @@ def test_admin_google_button_forces_account_choice_without_changing_guest_flow()
     assert "state" in params and "code_challenge" in params
     guest = client.get("/accounts/google/login/?process=login&next=/my-bookings/")
     assert "prompt" not in parse_qs(urlsplit(guest.url).query)
+
+
+NEW_BOOKING_ROUTES = [
+    ("notifications:stay_extension_sources", {}, 200),
+    (
+        "notifications:stay_extension_detail",
+        {"extension_id": "00000000-0000-4000-8000-000000000001"},
+        404,
+    ),
+    ("notifications:morning_edit", {"stay_id": "00000000-0000-4000-8000-000000000001"}, 404),
+    ("notifications:day_use_list", {}, 200),
+    ("notifications:day_use_create", {}, 200),
+    ("notifications:day_use_available_properties", {}, 400),
+    ("notifications:day_use_detail", {"stay_id": "00000000-0000-4000-8000-000000000001"}, 404),
+]
+
+
+@pytest.mark.parametrize("name,kwargs,status", NEW_BOOKING_ROUTES)
+@override_settings(DAY_USE08_ENABLED=True)
+def test_verified_manager_can_reach_current_booking_routes_without_provider_writes(
+    name, kwargs, status
+):
+    OperationsManager.objects.create(email=MANAGER)
+    user, client = login_manager()
+    with patch("apps.reservations.stay_extension_views.HostawayClient") as provider:
+        api = provider.return_value.__enter__.return_value
+        api.guest_stay_page.return_value = []
+        result = client.get(reverse(name, kwargs=kwargs))
+        assert result.status_code == status, (name, result.status_code)
+        api.update_reservation.assert_not_called()
+        api.create_reservation.assert_not_called()
+    user.refresh_from_db()
+    assert not user.is_staff and not user.is_superuser
+
+
+@pytest.mark.parametrize("name,kwargs,status", NEW_BOOKING_ROUTES)
+def test_revocation_blocks_new_booking_get_and_post_before_any_provider_action(
+    name, kwargs, status
+):
+    grant = OperationsManager.objects.create(email=MANAGER)
+    _, client = login_manager()
+    grant.is_enabled = False
+    grant.access_version += 1
+    grant.save()
+    with patch("apps.reservations.stay_extension_views.HostawayClient") as provider:
+        assert client.get(reverse(name, kwargs=kwargs)).status_code == 403
+        assert client.post(reverse(name, kwargs=kwargs), {"action": "confirm"}).status_code == 403
+        provider.assert_not_called()
+
+
+def test_owner_can_add_multiple_managers_and_verified_google_workspace_email(owner):
+    client = Client()
+    client.force_login(owner)
+    path = reverse("accounts:operations_users")
+    corporate = "approved.manager@company.example"
+    for email in (MANAGER, corporate):
+        assert client.post(path, {"email": email, "confirm_access": "on"}).status_code == 302
+    grant = OperationsManager.objects.get(email=corporate)
+    assert (
+        client.post(path, {"email": corporate.upper(), "confirm_access": "on"}).status_code == 302
+    )
+    assert OperationsManager.objects.count() == 2
+    grant.refresh_from_db()
+    assert grant.access_version == 1
+    user, manager = login_manager(email=corporate)
+    assert manager.get(reverse("notifications:hub")).status_code == 200
+    assert manager.get(path).status_code == 403
+    assert (
+        manager.post(path, {"email": "unauthorized@gmail.com", "confirm_access": "on"}).status_code
+        == 403
+    )
+    assert OperationsManager.objects.count() == 2
+    assert not user.is_staff and not user.is_superuser
