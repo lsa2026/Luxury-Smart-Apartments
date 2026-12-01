@@ -168,10 +168,13 @@ def _receipt_attempt(request, reservation):
     return attempt
 
 
-def _basis(delivery, request, reservation):
+def _basis(delivery, request, reservation, *, manual_kind=None):
+    # An explicit administrative copy reads the real payment request without
+    # creating, adopting, or requiring an automated delivery resource.
+    kind = delivery.kind if delivery is not None else manual_kind
     intent = reservation.booking_intent
     if (
-        delivery.kind not in KINDS
+        kind not in KINDS
         or request.environment != "production"
         or settings.HYPERPAY_ENVIRONMENT != "production"
         or reservation.is_test
@@ -201,7 +204,7 @@ def _basis(delivery, request, reservation):
     ):
         raise ValueError("payment_source_changed")
     attempt = None
-    if delivery.kind == "link":
+    if kind == "link":
         payment_links.require_enabled()
         payment_links.validate_open(request)
         if request.attempts.filter(
@@ -286,10 +289,7 @@ def _basis(delivery, request, reservation):
             "state": extension.state,
         }
     binding = {
-        "delivery_id": str(delivery.pk),
-        "delivery_uuid": str(delivery_uuid(delivery)),
-        "kind": delivery.kind,
-        "sequence": delivery.sequence,
+        "kind": kind,
         "request_id": str(request.pk),
         "environment": request.environment,
         "financial_fingerprint": request.fingerprint,
@@ -315,6 +315,12 @@ def _basis(delivery, request, reservation):
         "verified_at": attempt.verified_at.isoformat() if attempt else None,
         "paid_at": request.paid_at.isoformat() if request.paid_at else None,
     }
+    if delivery is not None:
+        binding.update(
+            delivery_id=str(delivery.pk),
+            delivery_uuid=str(delivery_uuid(delivery)),
+            sequence=delivery.sequence,
+        )
     name = f"{intent.guest_first_name} {intent.guest_last_name}".strip()
     listing = (
         getattr(reservation.property, "name_" + request.language, "")
@@ -329,15 +335,13 @@ def _basis(delivery, request, reservation):
         "amount": f"{request.amount_sar:.2f}",
         "currency": "SAR",
     }
-    if delivery.kind == "link":
+    if kind == "link":
         values.update(
             arrival_date=reservation.check_in.isoformat(),
             departure_date=reservation.check_out.isoformat(),
             payment_url=payment_links.public_url(request),
         )
-    binding["payment_url_sha256"] = (
-        source.sha(values["payment_url"]) if delivery.kind == "link" else None
-    )
+    binding["payment_url_sha256"] = source.sha(values["payment_url"]) if kind == "link" else None
     return binding, phone, values
 
 

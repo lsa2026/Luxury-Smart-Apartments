@@ -435,6 +435,53 @@ class SamaInvoiceDispatch(models.Model):
         super().save(*args, **kwargs)
 
 
+class ManualGuestMessage(models.Model):
+    """An explicit administrative copy, never an automated delivery retry."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    hostaway_reservation_id = models.PositiveBigIntegerField(db_index=True)
+    purpose = models.CharField(max_length=48)
+    language = models.CharField(max_length=2)
+    authority = models.JSONField(default=dict, editable=False)
+    source_snapshot = models.JSONField(default=dict, editable=False)
+    source_fingerprint = models.CharField(max_length=64, editable=False)
+    preview = models.JSONField(default=dict, editable=False)
+    receipt = models.JSONField(default=dict, editable=False)
+    status = models.CharField(max_length=24, default="draft", editable=False)
+    error_code = models.CharField(max_length=80, blank=True, editable=False)
+    internal_note = models.CharField(max_length=300, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    confirmed_at = models.DateTimeField(null=True, editable=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Manual guest message {self.pk}"
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            old = type(self).objects.filter(pk=self.pk).first()
+            fields = (
+                "requested_by_id",
+                "hostaway_reservation_id",
+                "purpose",
+                "language",
+                "authority",
+                "source_snapshot",
+                "source_fingerprint",
+            )
+            if old and any(getattr(old, key) != getattr(self, key) for key in fields):
+                raise ValidationError("Manual message source is immutable.")
+            if old and old.confirmed_at and old.confirmed_at != self.confirmed_at:
+                raise ValidationError("Manual confirmation is immutable.")
+            if old and old.status not in {"draft", "previewing"} and old.preview != self.preview:
+                raise ValidationError("Manual message preview is immutable.")
+        super().save(*args, **kwargs)
+
+
 class AuditLog(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     actor_user = models.ForeignKey(

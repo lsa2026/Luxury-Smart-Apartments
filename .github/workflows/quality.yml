@@ -80,6 +80,8 @@ jobs:
           tests/test_legacy_message_receipts.py
           tests/test_website_message_policy.py
           tests/test_guest_message_transport.py
+          tests/test_manual_guest_messages.py
+          tests/test_manual_guest_message_financial.py
           tests/test_telegram_activation.py
           tests/test_telegram_loyalty.py
           tests/test_telegram_authority.py

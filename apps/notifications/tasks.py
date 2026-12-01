@@ -12,6 +12,17 @@ from apps.notifications.services.email import queue_email, send_queued_email
 
 
 @shared_task(
+    name="apps.notifications.tasks.send_manual_guest_message_task",
+    soft_time_limit=50,
+    time_limit=60,
+)
+def send_manual_guest_message_task(request_id: str) -> dict[str, str]:
+    from .manual_guest_transport import deliver
+
+    return {"status": deliver(request_id)}
+
+
+@shared_task(
     name="apps.notifications.tasks.send_guest_invoice_task", soft_time_limit=45, time_limit=60
 )
 def send_guest_invoice_task(delivery_id: str) -> dict[str, str]:

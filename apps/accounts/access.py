@@ -48,6 +48,10 @@ MANAGER_VIEW_NAMES = frozenset(
     f"notifications:{name}"
     for name in (
         "hub",
+        "guest_messages",
+        "guest_message_compose",
+        "guest_message_detail",
+        "guest_message_media",
         "booking_list",
         "channel_collection_list",
         "channel_collection_detail",

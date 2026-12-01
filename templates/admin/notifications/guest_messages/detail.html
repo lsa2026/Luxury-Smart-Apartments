@@ -1,0 +1,31 @@
+{% extends "admin/base_site.html" %}
+{% block content_title %}{% endblock %}
+{% block content %}
+<main dir="rtl" class="lsa-dashboard">
+  <h1>٣. معاينة الرسالة وسجل الإرسال</h1>
+  <p><a href="{% url 'notifications:guest_messages' %}">← رسائل الضيوف</a> · <a href="{% url 'notifications:guest_message_compose' row.hostaway_reservation_id %}">تجهيز رسالة جديدة لهذا الحجز</a></p>
+  <section class="module"><h2>{{ purpose_label }}</h2>
+    <p>الحجز: {{ row.source_snapshot.values.booking_reference }} · {{ row.source_snapshot.values.guest_name }} · {{ row.source_snapshot.values.listing_name }}</p>
+    <p>المستلم: <bdi>{{ row.source_snapshot.recipient_e164 }}</bdi> · اللغة: {{ row.language }} · الإرسال: YCloud</p>
+    <p>المدير: {{ row.requested_by }} · وقت التجهيز: {{ row.created_at }}</p>
+    {% if row.internal_note %}<p>ملاحظة داخلية: {{ row.internal_note }}</p>{% endif %}
+    <p>الحالة: <strong role="status">{{ status_label }}</strong></p>
+    {% if row.error_code %}<p>مرجع المتابعة: {{ row.error_code }}</p>{% endif %}
+  </section>
+  {% if row.preview %}<section class="module"><h2>النص الذي سيُرسل</h2>
+    <p>القالب: <bdi>{{ row.preview.message.template_ref }}</bdi></p>
+    <div dir="{% if row.language == 'ar' %}rtl{% else %}ltr{% endif %}" style="white-space:pre-wrap;overflow-wrap:anywhere;padding:1.2rem;border:1px solid #ddd;border-radius:8px">{{ row.preview.body }}</div>
+    {% if row.preview.message.attachment %}<p>مرفق معتمد: {{ row.preview.message.attachment.filename }}</p>
+    {% if row.preview.media.kind == 'image' %}<img src="{% url 'notifications:guest_message_media' row.pk %}" alt="مرفق الرسالة المعتمد" style="max-width:100%;max-height:500px">{% endif %}
+    <p><a href="{% url 'notifications:guest_message_media' row.pk %}" target="_blank" rel="noopener">عرض المرفق</a></p>{% endif %}
+  </section>{% endif %}
+  {% if can_send %}<section class="module"><h2>تأكيد إرسال هذه النسخة</h2>
+    <p>هذا طلب إرسال يدوي جديد، حتى لو وصلت نسخة سابقة إلى الضيف. لا يغيّر موعد رسالة الأتمتة أو إيصالها.</p>
+    <form method="post">{% csrf_token %}<input type="hidden" name="action" value="send">
+      <label><input type="checkbox" name="confirm" value="yes" required> راجعت النص واللغة ورقم الضيف وأريد إرسال هذه النسخة الآن.</label>
+      <p><button type="submit">إرسال الرسالة عبر YCloud</button></p>
+    </form>
+  </section>{% else %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="refresh"><button type="submit">تحديث حالة الإرسال</button></form>{% endif %}
+  <p>قبول الطلب يختلف عن إرسال الرسالة وتسليمها وقراءتها. تظهر النتيجة بحسب إيصال المنصة؛ لا تُعاد هذه النسخة تلقائيًا عند غموض النتيجة.</p>
+</main>
+{% endblock %}
