@@ -5,6 +5,11 @@
 <main class="lsa-dashboard lsa-admin-home" dir="rtl">
   <h1>مركز الإدارة</h1>
   <section class="lsa-admin-home__grid" aria-label="أقسام الإدارة الرئيسية">
+    <a class="lsa-admin-home__card" href="{% url 'notifications:guest_messages' %}">
+      <span aria-hidden="true">✉</span><h2>رسائل الضيوف</h2>
+      <p>اختر الحجز ونوع الرسالة، راجع القالب بلغة الضيف، ثم أرسل نسخة يدوية عبر YCloud.</p>
+      <strong>تجهيز رسالة للضيف ←</strong>
+    </a>
     <a class="lsa-admin-home__card" href="{% url 'notifications:channel_collection_list' %}">
       <span aria-hidden="true">▣</span><h2>تحصيل بطاقات بوكينج</h2>
       <p>جهز أمرًا ورابطًا داخليًا للمدير لحجز قناة قائم، وتابع نتيجة البوابة دون مطالبة الضيف.</p>

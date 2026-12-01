@@ -81,3 +81,13 @@ def log_snapshot(role, settings=None):
         "LSA_ADMIN_INVOICE_HEALTH %s",
         json.dumps({"role": role, "enabled": admin_invoice is True}, sort_keys=True),
     )
+    manual = (
+        getattr(settings, "ADMIN_GUEST_MESSAGES_YCLOUD_ENABLED", False)
+        if settings is not None
+        else environ.get("ADMIN_GUEST_MESSAGES_YCLOUD_ENABLED", "false").strip().casefold()
+        in {"1", "true", "yes", "on"}
+    )
+    logging.getLogger(__name__).info(
+        "LSA_ADMIN_GUEST_MESSAGES_HEALTH %s",
+        json.dumps({"role": role, "enabled": manual is True}, sort_keys=True),
+    )

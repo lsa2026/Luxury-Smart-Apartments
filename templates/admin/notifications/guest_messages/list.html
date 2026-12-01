@@ -1,0 +1,31 @@
+{% extends "admin/base_site.html" %}
+{% block content_title %}{% endblock %}
+{% block content %}
+<main dir="rtl" class="lsa-dashboard">
+  <h1>رسائل الضيوف — إرسال يدوي</h1>
+  <p>اختر أي حجز من الموقع أو منصات الحجز، وجهّز رسالة بالقالب المعتمد ولغة الضيف. يمكنك إرسال نسخة جديدة حتى لو أُرسلت الرسالة سابقًا أو لم يحن موعدها الآلي.</p>
+  <p><a href="{% url 'notifications:hub' %}">← مركز الإدارة</a> · <a href="{% url 'notifications:invoice_list' %}">فواتير الضيوف: PDF والبريد الإلكتروني</a></p>
+  <section class="module">
+    <h2>١. اختيار الحجز</h2>
+    <form method="post">{% csrf_token %}{{ form.as_p }}<button type="submit">بحث عن الحجز</button></form>
+    {% if candidates != None %}
+    <h3>نتائج هذه الصفحة</h3>
+    <table><thead><tr><th>الضيف</th><th>المرجع والمنصة</th><th>الإقامة</th><th></th></tr></thead><tbody>
+    {% for booking in candidates %}<tr>
+      <td>{{ booking.guest_name }}</td><td>{{ booking.reference }} · {{ booking.platform }}<br>Hostaway: {{ booking.id }}</td>
+      <td>{{ booking.check_in }} ← {{ booking.check_out }}</td>
+      <td><a href="{% url 'notifications:guest_message_compose' booking.id %}">اختيار هذا الحجز</a></td>
+    </tr>{% empty %}<tr><td colspan="4">لا توجد نتائج مطابقة في هذه الصفحة.</td></tr>{% endfor %}
+    </tbody></table>
+    {% if continuation %}<p>البحث يعرض صفحة محدودة من المنبع؛ قد توجد حجوزات أخرى في الصفحات التالية.</p>
+    <form method="post">{% csrf_token %}<input type="hidden" name="continuation" value="{{ continuation }}"><button type="submit">متابعة البحث في الصفحة التالية</button></form>{% endif %}
+    {% endif %}
+  </section>
+  <section class="module"><h2>سجل الرسائل اليدوية</h2>
+    <table><thead><tr><th>الحجز</th><th>الرسالة</th><th>المدير</th><th>الوقت</th><th>الحالة</th></tr></thead><tbody>
+    {% for row in recent %}<tr><td>{{ row.hostaway_reservation_id }}</td><td><a href="{% url 'notifications:guest_message_detail' row.pk %}">{{ row.purpose_label }}</a> ({{ row.language }})</td><td>{{ row.requested_by }}</td><td>{{ row.created_at }}</td><td>{{ row.status_label }}</td></tr>
+    {% empty %}<tr><td colspan="5">لم تُجهّز رسائل يدوية بعد.</td></tr>{% endfor %}
+    </tbody></table>
+  </section>
+</main>
+{% endblock %}

@@ -22,6 +22,7 @@ SAMA_BOOKING_ENABLED = env.bool("SAMA_BOOKING_ENABLED", default=False)
 SAMA_INVOICES_ENABLED = env.bool("SAMA_INVOICES_ENABLED", default=False)
 SAMA_INVOICE_YCLOUD_ENABLED = env.bool("SAMA_INVOICE_YCLOUD_ENABLED", default=False)
 ADMIN_INVOICE_YCLOUD_ENABLED = env.bool("ADMIN_INVOICE_YCLOUD_ENABLED", default=False)
+ADMIN_GUEST_MESSAGES_YCLOUD_ENABLED = env.bool("ADMIN_GUEST_MESSAGES_YCLOUD_ENABLED", default=False)
 LOYALTY_ENABLED = env.bool("LOYALTY_ENABLED", default=False)
 LOYALTY_LAUNCH_AT = env("LOYALTY_LAUNCH_AT", default="")
 # Stage-nine interfaces remain closed until a separately approved launch.

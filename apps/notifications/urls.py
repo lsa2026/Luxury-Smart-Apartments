@@ -13,11 +13,29 @@ from apps.reservations.guest_check_views import guest_classification_check
 from apps.reservations.guest_file_views import guest_file, guest_file_for_booking
 from apps.reservations.telegram_stay_activation import activate as telegram_stay_activate
 
-from . import health, invoice_views, views
+from . import health, invoice_views, manual_guest_views, views
 
 app_name = "notifications"
 
 urlpatterns = [
+    path(
+        "admin/operations/guest-messages/<uuid:request_id>/media/",
+        manual_guest_views.message_media,
+        name="guest_message_media",
+    ),
+    path(
+        "admin/operations/guest-messages/", manual_guest_views.message_list, name="guest_messages"
+    ),
+    path(
+        "admin/operations/guest-messages/booking/<int:hostaway_id>/",
+        manual_guest_views.message_compose,
+        name="guest_message_compose",
+    ),
+    path(
+        "admin/operations/guest-messages/<uuid:request_id>/",
+        manual_guest_views.message_detail,
+        name="guest_message_detail",
+    ),
     path(
         "admin/operations/telegram-stays/<str:scenario>/<uuid:stay_id>/",
         telegram_stay_activate,

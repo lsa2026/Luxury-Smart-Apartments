@@ -2,6 +2,7 @@ from django.urls import path
 
 from apps.loyalty.booking_ui import booking_points
 from apps.loyalty.checkout_account import booking_account
+from apps.notifications import manual_guest_api
 
 from . import sama_booking_api, sama_invoice_api, stay_extension_communications
 from .address_places import CheckoutAddressDetailsView, CheckoutAddressView
@@ -25,6 +26,16 @@ from .views import (
 app_name = "reservations"
 
 urlpatterns = [
+    path(
+        "sama/admin-guest-message/",
+        manual_guest_api.document,
+        name="sama_admin_guest_message_source",
+    ),
+    path(
+        "sama/admin-guest-message-record/",
+        manual_guest_api.record,
+        name="sama_admin_guest_message_record",
+    ),
     path(
         "stay-extensions/health/",
         stay_extension_communications.health,
