@@ -11,7 +11,7 @@
     <div>
       <span class="lsa-kicker"><i></i> حجز جديد · {% if draft.status == "booked_awaiting_payment" %}حجز في Hostaway بانتظار الدفع{% else %}قيد الإعداد · {{ draft.get_status_display }}{% endif %}</span>
       <h1>{% if draft.guest_first_name or draft.guest_last_name %}{{ draft.guest_first_name }} {{ draft.guest_last_name }}{% else %}إتمام حجز جديد{% endif %}</h1>
-      <p>{% if draft.guest_first_name or draft.guest_last_name %}<b>الضيف:</b> {{ draft.guest_first_name }} {{ draft.guest_last_name }} · {% endif %}<span dir="ltr">{{ draft.public_reference }} · {{ draft.check_in }} → {{ draft.check_out }}</span> · {{ draft.guests }} ضيوف</p>
+      <p>{% if draft.guest_first_name or draft.guest_last_name %}<b>الضيف:</b> {{ draft.guest_first_name }} {{ draft.guest_last_name }} · {% endif %}<span dir="ltr">{{ draft|booking_number|default:"—" }} · {{ draft.check_in }} → {{ draft.check_out }}</span> · {{ draft.guests }} ضيوف</p>
     </div>
     <a class="lsa-btn lsa-btn--ghost" href="{% url 'notifications:booking_list' %}">كل الحجوزات</a>
   </section>

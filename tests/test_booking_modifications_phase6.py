@@ -683,14 +683,14 @@ def test_the_manage_page_shows_the_hosts_cancellation_policy() -> None:
     assert "إلغاء مرن" in content
 
 
-def test_manage_page_is_rtl_session_owned_and_hides_hostaway_ids() -> None:
+def test_manage_page_is_rtl_session_owned_and_shows_hostaway_booking_number() -> None:
     client, reservation = owned_web_reservation()
     response = client.get(f"/reservations/manage/{reservation.public_reference}/")
     assert response.status_code == 200
     content = response.content.decode()
     assert 'dir="rtl"' in content
     assert "يبقى حجزك المؤكد دون تغيير حتى تتم الموافقة على الطلب." in content
-    assert str(reservation.hostaway_reservation_id) not in content
+    assert str(reservation.hostaway_reservation_id) in content
     assert Client().get(f"/reservations/manage/{reservation.public_reference}/").status_code == 404
 
 

@@ -24,6 +24,7 @@ from apps.reservations.models import (
     RefundObligation,
     Reservation,
 )
+from apps.reservations.references import booking_number
 from apps.reservations.services.refunds import outstanding_total
 
 
@@ -109,7 +110,7 @@ def dashboard_payload(request: object) -> dict[str, Any]:
         reservation = getattr(intent, "reservation", None)
         recent_rows.append(
             {
-                "reference": intent.public_reference,
+                "reference": booking_number(intent) or "—",
                 "guest": (
                     f"{intent.guest_first_name} {intent.guest_last_name}".strip()
                     if can_view_pii
@@ -158,7 +159,7 @@ def dashboard_payload(request: object) -> dict[str, Any]:
                     "date": reservation.check_in,
                     "guest": guest,
                     "property": property_name,
-                    "reference": reservation.public_reference,
+                    "reference": booking_number(reservation) or "—",
                     "guests": reservation.guests,
                     "url": _url("admin:reservations_reservation_change", reservation.pk),
                 }
@@ -171,7 +172,7 @@ def dashboard_payload(request: object) -> dict[str, Any]:
                     "date": reservation.check_out,
                     "guest": guest,
                     "property": property_name,
-                    "reference": reservation.public_reference,
+                    "reference": booking_number(reservation) or "—",
                     "guests": reservation.guests,
                     "url": _url("admin:reservations_reservation_change", reservation.pk),
                 }

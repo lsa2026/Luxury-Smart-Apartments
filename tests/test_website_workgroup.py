@@ -121,6 +121,7 @@ def test_source_rechecks_financial_fingerprint_before_authority(delivery, monkey
     assert result["status"] == "held" and not called.called
     assert not TelegramWebsiteHandoff.objects.exists()
     assert source["purpose"] == "payment_link"
+    assert source["hostaway_reservation_id"] == str(reservation.hostaway_reservation_id)
 
 
 def test_unknown_then_status_only_import_after_revocation_no_provider_repost(delivery, monkeypatch):

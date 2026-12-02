@@ -19,7 +19,7 @@ COPY = {
         "phone": "رقم الجوال",
         "platform": "اسم المنصة",
         "booking": "بيانات الحجز",
-        "reference": "مرجع حجز المنصة",
+        "reference": "رقم الحجز في Hostaway",
         "stay": "تفاصيل الإقامة",
         "arrival": "الدخول",
         "departure": "الخروج",
@@ -38,7 +38,7 @@ COPY = {
         "phone": "Mobile number",
         "platform": "Platform",
         "booking": "Booking details",
-        "reference": "Platform booking reference",
+        "reference": "Hostaway booking number",
         "stay": "Stay details",
         "arrival": "Check-in",
         "departure": "Check-out",
@@ -57,7 +57,7 @@ COPY = {
         "phone": "Téléphone",
         "platform": "Plateforme",
         "booking": "Informations de réservation",
-        "reference": "Référence de réservation de la plateforme",
+        "reference": "Numéro de réservation Hostaway",
         "stay": "Détails du séjour",
         "arrival": "Arrivée",
         "departure": "Départ",
@@ -189,9 +189,11 @@ def render_invoice_pdf(invoice):
     text(words["booking"], booking_x, y - 22, bold=True, size=13, max_width=card_width - 20)
     text(words["platform"], booking_x, y - 43, size=9, color=muted, max_width=card_width - 20)
     text(platform_name(data["platform"]), booking_x, y - 64, size=13, max_width=card_width - 20)
+    from apps.reservations.references import hostaway_number
+
     text(words["reference"], booking_x, y - 106, size=9, color=muted, max_width=card_width - 20)
     text(
-        data["platform_reference"] or "—",
+        hostaway_number(getattr(invoice, "hostaway_reservation_id", None)) or "—",
         booking_x,
         y - 130,
         size=15,

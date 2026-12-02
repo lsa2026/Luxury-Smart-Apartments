@@ -58,7 +58,10 @@ class MorningStay(models.Model):
         ]
 
     def __str__(self):
-        return f"AM-{str(self.pk)[:8]} — {self.get_status_display()}"
+        from .references import short_booking_number
+
+        number = short_booking_number(self, "07")
+        return f"{number} — {self.get_status_display()}" if number else self.get_status_display()
 
     def save(self, *args, **kwargs):
         # The outbox is committed with the business change, including payment verification.

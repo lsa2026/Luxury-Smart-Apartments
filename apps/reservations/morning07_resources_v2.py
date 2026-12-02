@@ -138,6 +138,7 @@ def bound(
         source_independent_message_eligible=True,
     )
     displayed = copy(stay)
+    displayed._display_payload = snapshot.payload
     displayed.guest_name = snapshot.payload["guest_name"]
     displayed.guest_language = snapshot.payload["guest_language"]
     return displayed

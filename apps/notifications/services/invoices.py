@@ -63,24 +63,9 @@ def invoice_snapshot(payload, expected_id):
     if currency in {"KWD", "BHD"}:
         raise ValidationError("هذه العملة تتطلب ثلاث خانات عشرية؛ يلزم دعمها قبل الإصدار.")
     platform = plain(raw.get("channelName") or raw.get("source"))[:80]
-    # Hostaway documents confirmationCode as the guest's Airbnb confirmation code.
-    # reservationId can be a composite INTERNAL identifier, not the guest's reference.
-    reference = plain(
-        (raw.get("confirmationCode") if "airbnb" in platform.casefold() else "")
-        or raw.get("channelReservationId")
-    )[:100]
-    if reference == str(expected_id) or re_internal_reference(reference):
-        reference = ""
+    reference = str(booking.reservation_id)
     if booking.channel_id == 2000:
         platform = "Direct"
-        # The locally assigned guest-facing reference is preferable for website bookings.
-        from apps.reservations.models import Reservation
-
-        local = Reservation.objects.filter(hostaway_reservation_id=expected_id).first()
-        if local:
-            reference = local.public_reference
-        elif reference and re_internal_reference(reference):
-            reference = ""
     locale = plain(raw.get("guestLocale")).lower().replace("_", "-").split("-")[0]
     names = {
         lang: plain(getattr(property_obj, f"name_{lang}", "") or property_obj.name_en)[:255]
@@ -194,6 +179,8 @@ def issue_invoice(invoice_id, reviewed):
             raise ValidationError(
                 "تغيّرت بيانات المسودة بعد فتحها؛ راجع المعاينة الجديدة قبل الإصدار."
             )
+        if reviewed.get("platform_reference") != str(invoice.hostaway_reservation_id):
+            raise ValidationError("رقم الحجز يجب أن يطابق رقم Hostaway الموثق.")
         invoice.snapshot = dict(invoice.snapshot)
         for key in ("platform_reference", "guest_name", "guest_email", "guest_phone"):
             invoice.snapshot[key] = reviewed[key]

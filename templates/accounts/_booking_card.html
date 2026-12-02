@@ -1,7 +1,7 @@
 {% load i18n presentation %}
 <article class="booking-list-card">
     <div class="booking-list-card__heading">
-        <div><p class="eyebrow">{% trans "Booking" %} · {{ reservation.public_reference }}</p><h3>{{ reservation.property|localized_property_name }}</h3></div>
+        <div><p class="eyebrow">{% trans "Booking" %} · {{ reservation|booking_number|default:"—" }}</p><h3>{{ reservation.property|localized_property_name }}</h3></div>
         <span class="status-pill status-pill--{{ reservation.normalized_status|reservation_status_tone }}">{{ reservation.normalized_status|localized_reservation_status }}</span>
     </div>
     {% if reservation.is_test %}<p class="sandbox-chip">{% trans "Test booking — no live booking" %}</p>{% endif %}

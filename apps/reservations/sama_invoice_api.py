@@ -186,7 +186,8 @@ def send(request):
                 "language": data["language"],
                 "confirm_details": True,
                 "snapshot_token": "0" * 64,
-            }
+            },
+            initial={"platform_reference": str(booking_id)},
         )
         if not review.is_valid():
             return response("invoice_details_incomplete")

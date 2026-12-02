@@ -30,7 +30,7 @@
                 <li>{% trans "No live reservation or modification" %}</li>
                 <li>{% trans "Clearly marked local test records" %}</li>
             </ul>
-            <p class="sandbox-reference">{% trans "Reference" %}<br><code>{{ subject.public_reference }}</code></p>
+            <p class="sandbox-reference">{% trans "Reference" %}<br><code>{{ subject|booking_number|default:"—" }}</code></p>
         </aside>
     </div>
 </section>

@@ -12,6 +12,7 @@ from django.utils.translation import gettext_lazy as _
 
 from apps.core.templatetags.presentation import localized_money
 from apps.notifications.services.audit import record_audit
+from apps.reservations.references import booking_number
 
 from .models import (
     BookingIntent,
@@ -194,8 +195,9 @@ class BookingQuoteAdmin(ModelAdmin):
 
 @admin.register(BookingIntent)
 class BookingIntentAdmin(ModelAdmin):
+    list_select_related = ("property", "reservation")
     list_display = (
-        "public_reference",
+        "reference_display",
         "property",
         "stay_dates_list",
         "guests",
@@ -210,6 +212,7 @@ class BookingIntentAdmin(ModelAdmin):
         "guest_first_name",
         "guest_last_name",
         "public_reference",
+        "reservation__hostaway_reservation_id",
         "property__name_ar",
         "property__name_en",
     )
@@ -375,7 +378,7 @@ class BookingIntentAdmin(ModelAdmin):
 
     @admin.display(description=_("Booking reference"))
     def reference_display(self, obj: BookingIntent) -> str:
-        return format_html('<strong dir="ltr">{}</strong>', obj.public_reference)
+        return format_html('<strong dir="ltr">{}</strong>', booking_number(obj) or "—")
 
     @admin.display(description=_("Property"))
     def property_display(self, obj: BookingIntent) -> object:
@@ -645,7 +648,7 @@ class ReservationAdmin(ModelAdmin):
 
     @admin.display(description=_("Booking reference"))
     def reference_display(self, obj: Reservation) -> str:
-        return format_html('<strong dir="ltr">{}</strong>', obj.public_reference)
+        return format_html('<strong dir="ltr">{}</strong>', booking_number(obj) or "—")
 
     @admin.display(description=_("Property"))
     def property_display(self, obj: Reservation) -> object:

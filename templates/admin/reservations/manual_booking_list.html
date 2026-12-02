@@ -33,7 +33,7 @@
         <td dir="ltr">{{ draft.check_in }} → {{ draft.check_out }}</td>
         <td>{{ draft.final_total_price|format_money:draft.currency }}</td>
         <td>{{ draft.get_status_display }}</td>
-        <td dir="ltr">{{ draft.public_reference }}</td>
+        <td dir="ltr">{{ draft|booking_number|default:"—" }}</td>
       </tr>
       {% endfor %}
       </tbody>

@@ -27,7 +27,7 @@
       {% if row.original_id %}<div><dt>{{ loyalty_copy.original }}</dt><dd><bdi>{{ row.original.operation_number }}</bdi></dd></div>{% endif %}
       {% if row.ui_rate != None %}<div><dt>{{ loyalty_copy.rate }}</dt><dd>{{ row.ui_rate|floatformat:"-6"|localized_number }} ٪</dd></div>{% endif %}
       {% if loyalty_admin or row.booking_customer_id == request.user.pk %}
-      {% if row.reservation_reference %}<div><dt>{{ loyalty_copy.booking }}</dt><dd><bdi>{{ row.reservation_reference }}</bdi></dd></div>{% endif %}
+      {% if row.ui_booking_number %}<div><dt>{{ loyalty_copy.booking }}</dt><dd><bdi>{{ row.ui_booking_number }}</bdi></dd></div>{% endif %}
       {% if row.property_name %}<div><dt>{{ loyalty_copy.property }}</dt><dd>{{ row.property_name }}</dd></div>{% endif %}
       {% if row.booking_total != None %}<div><dt>{{ loyalty_copy.gross }}</dt><dd>{{ row.booking_total|floatformat:2|localized_number }}</dd></div>{% endif %}
       {% if row.eligible_lodging_sar != None %}<div><dt>{{ loyalty_copy.base }}</dt><dd>{{ row.eligible_lodging_sar|floatformat:2|localized_number }}</dd></div>{% endif %}

@@ -21,6 +21,7 @@ from apps.core.public_contacts import public_contact_email
 from apps.core.templatetags.presentation import localized_money_text
 from apps.notifications.email_design import COPY as DESIGN_COPY
 from apps.notifications.models import EmailDelivery
+from apps.reservations.references import booking_number
 from apps.reservations.security import mask_email
 
 logger = logging.getLogger(__name__)
@@ -798,7 +799,7 @@ def _resolve_recipient(delivery: EmailDelivery) -> tuple[str, dict[str, Any]]:
             public_reference=delivery.recipient_reference
         )
         return intent.guest_email, {
-            "reference": intent.public_reference,
+            "reference": booking_number(intent),
             "property_name": _localized_property_name(intent.property, delivery.language),
             "check_in": intent.check_in.strftime("%d/%m/%Y"),
             "check_out": intent.check_out.strftime("%d/%m/%Y"),
@@ -856,9 +857,9 @@ def _resolve_recipient(delivery: EmailDelivery) -> tuple[str, dict[str, Any]]:
         }
         language = delivery.language if delivery.language in request_type_labels else "ar"
         return intent.guest_email, {
-            "reference": modification.reservation.public_reference,
-            "request_reference": modification.public_reference,
-            "booking_reference": modification.reservation.public_reference,
+            "reference": booking_number(modification.reservation),
+            "request_reference": "",
+            "booking_reference": booking_number(modification.reservation),
             "property_name": (
                 _localized_property_name(
                     modification.reservation.property,
@@ -920,7 +921,7 @@ def _resolve_recipient(delivery: EmailDelivery) -> tuple[str, dict[str, Any]]:
         if intent is None:
             raise EmailProviderError("recipient_not_available", permanent=True)
         context = {
-            "reference": reservation.public_reference,
+            "reference": booking_number(reservation),
             "property_name": (
                 _localized_property_name(reservation.property, delivery.language)
                 if reservation.property
@@ -968,7 +969,7 @@ def _resolve_recipient(delivery: EmailDelivery) -> tuple[str, dict[str, Any]]:
         if intent is None:
             raise EmailProviderError("recipient_not_available", permanent=True)
         return intent.guest_email, {
-            "reference": reservation.public_reference,
+            "reference": booking_number(reservation),
             "property_name": (
                 _localized_property_name(reservation.property, delivery.language)
                 if reservation.property
@@ -1055,7 +1056,7 @@ def _resolve_recipient(delivery: EmailDelivery) -> tuple[str, dict[str, Any]]:
             )
             intent = refund.reservation.booking_intent
             return settings.OPERATIONS_EMAIL, {
-                "reservation_reference": refund.reservation.public_reference,
+                "reservation_reference": booking_number(refund.reservation),
                 "guest_name": (
                     f"{intent.guest_first_name} {intent.guest_last_name}".strip() if intent else ""
                 ),

@@ -226,7 +226,8 @@ def test_canonical_success_text_uses_actual_local_hours_no_raw_payment_id(rig, l
     rig.stay.guest_language = language
     text = service.render_success(rig.stay)
     assert "500.00 SAR" in text and "01:00" in text and "11:00" in text
-    assert "AM-" + str(rig.stay.pk)[:8] in text
+    assert str(rig.stay.availability_evidence["hostaway_morning"]["reservation_id"]) in text
+    assert "AM-" + str(rig.stay.pk)[:8] not in text
     assert "synthetic-verified-payment" not in text
     assert "tomorrow" not in text and "غدًا" not in text
 

@@ -291,8 +291,10 @@ def test_completed_paid_extension_email_contains_verified_before_and_after_detai
         )
         in html
     )
-    assert reservation.public_reference in html
-    assert modification.public_reference in html
+    assert reservation.public_reference not in html
+    assert modification.public_reference not in html
+    if reservation.hostaway_reservation_id:
+        assert str(reservation.hostaway_reservation_id) in html
     assert payment_label in text
 
 

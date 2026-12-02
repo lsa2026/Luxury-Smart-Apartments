@@ -48,6 +48,9 @@ def admitted(created, *, setting="TELEGRAM_WORKGROUP_CUTOVER_AT"):
 
 @sensitive_variables()
 def source_copy(kind, source_id):
+    from .references import hostaway_number
+
+    booking_id = None
     if kind == "payment_request":
         from apps.accounts.phone_messages import phone_logo
         from apps.payments.hyperpay.exceptions import HyperPayError
@@ -63,6 +66,7 @@ def source_copy(kind, source_id):
         if routed(delivery.pk):
             raise Denied
         request = delivery.request
+        booking_id = hostaway_number(request.reservation.hostaway_reservation_id) or None
         if (
             request.environment != "production"
             or request.environment != settings.HYPERPAY_ENVIRONMENT
@@ -116,6 +120,7 @@ def source_copy(kind, source_id):
         booking = Reservation.objects.select_related("booking_intent__customer", "property").get(
             pk=uuid.UUID(booking_id)
         )
+        booking_id = hostaway_number(booking.hostaway_reservation_id) or None
         row = invitations._request_row(booking, "whatsapp", request_id or None)
         operator = get_user_model().objects.filter(pk=row.get("operator")).first()
         if (
@@ -157,6 +162,7 @@ def source_copy(kind, source_id):
         from .telegram_booking_events import source
 
         body, image, language, phone, name, basis, created, purpose = source(source_id)
+        booking_id = hostaway_number(basis.get("hostaway")) or None
     elif kind in {"loyalty_notice", "loyalty_gift"}:
         from apps.loyalty import workgroup_notices
 
@@ -195,6 +201,7 @@ def source_copy(kind, source_id):
     return {
         "source_kind": kind,
         "source_id": source_id,
+        "hostaway_reservation_id": booking_id,
         "source_revision": digest(basis),
         "phone_hash": sha(phone.lstrip("+")),
         "guest_phone_e164": phone or None,

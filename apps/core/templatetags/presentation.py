@@ -799,3 +799,10 @@ def json_ld(data: object, nonce: str = "") -> str:
         nonce,
         mark_safe(serialized),
     )
+
+
+@register.filter
+def booking_number(value):
+    from apps.reservations.references import booking_number as display_number
+
+    return display_number(value)

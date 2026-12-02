@@ -18,6 +18,7 @@ from django.views.decorators.csrf import csrf_exempt
 from apps.notifications.services.audit import record_audit
 from apps.notifications.services.ultramsg import send_manual_payment_link_request
 from apps.properties.models import Property
+from apps.reservations.references import booking_number
 
 from .manual_bookings import (
     create_manual_booking_draft,
@@ -117,7 +118,7 @@ def snapshot(draft):
         "confirmation_started": draft.sama_confirmation_started_at is not None,
         "hostaway_created": bool(reservation and reservation.hostaway_reservation_id),
         "accounting_result": draft.sama_accounting_result,
-        "reservation_reference": reservation.public_reference if reservation else "",
+        "reservation_reference": booking_number(reservation),
     }
 
 

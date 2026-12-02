@@ -141,11 +141,13 @@ def facts_for_row(row, *, render_source_event_id=None, prepared_at_epoch=None):
         and (not closed_or_unknown(slot) or own_failed_binding_readable(slot, row))
         and result["consent"].get("revoked") is not True,
     )
+    from .references import stay_number
+
     values = {
         "guest_name": displayed.guest_name,
         "listing_name": getattr(displayed.property, "name_" + displayed.guest_language, "")
         or displayed.property.name_en,
-        "booking_reference": "AM-" + str(stay.pk)[:8],
+        "booking_reference": stay_number(displayed, "07"),
         "departure_date": stay.ends_at.astimezone(reviews.ZoneInfo(stay.time_zone))
         .date()
         .isoformat(),

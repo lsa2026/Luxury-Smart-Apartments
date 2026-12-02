@@ -166,6 +166,7 @@ def capture_payment(stay_id):
         proof_kind=facts["proof_kind"],
     )
     event.payload = {**facts, "payment_event_id": str(event.pk), "payment_revision": revision}
+    event.payload["hostaway_display_reference_version"] = "hostaway-id-display-1"
     event.save()
     from .message_source_relay import register_event
     from .telegram_stay_transport import register as register_telegram
@@ -294,6 +295,8 @@ def render_success(stay):
         x.astimezone(ZoneInfo(stay.time_zone)).strftime("%Y-%m-%d %H:%M")
         for x in (stay.starts_at, stay.ends_at)
     )
+    from .references import short_booking_number
+
     lines = [
         f"*{title}* ✅",
         "",
@@ -306,7 +309,11 @@ def render_success(stay):
         f"🕐 *{arrival}:* {start}",
         f"🕛 *{departure}:* {end}",
         f"💳 *{amount}:* {stay.amount_sar:.2f} SAR",
-        f"*{ref}:* DU-{str(stay.pk)[:8]}",
+        *(
+            [f"*{ref}:* {short_booking_number(stay, '08')}"]
+            if short_booking_number(stay, "08")
+            else []
+        ),
         "",
         "──────────",
     ]

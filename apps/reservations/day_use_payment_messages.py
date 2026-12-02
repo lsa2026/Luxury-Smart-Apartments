@@ -109,7 +109,9 @@ def render_message(stay, *, preview=False):
     start, end = (timezone.localtime(value, zone) for value in (stay.starts_at, stay.ends_at))
     lang = stay.guest_language
     name = getattr(stay.property, f"name_{lang}", "") or stay.property.name_en
-    ref = "DU-" + str(stay.pk)[:8]
+    from .references import short_booking_number
+
+    ref = short_booking_number(stay, "08")
     url = public_url(stay)
     labels = {
         "ar": (

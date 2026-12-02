@@ -96,20 +96,22 @@ def test_allauth_confirmation_preserves_link_and_localizes_shared_shell(language
 @pytest.mark.parametrize(
     "reference,expected",
     [
-        ("5851373872", "Invoice-5851373872.pdf"),
-        ("HMABC12345", "Invoice-HMABC12345.pdf"),
-        ("BOOK-ABC_123", "Invoice-BOOK-ABC_123.pdf"),
-        ("５８５１", "Invoice-5851.pdf"),
-        ("../guest/report", "Invoice-guest-report.pdf"),
-        ('a"b', "Invoice-a-b.pdf"),
-        ("bad\r\nX-Test: yes", "Invoice.pdf"),
-        ("123456", "Invoice.pdf"),
-        ("125670-123-2000-987", "Invoice.pdf"),
-        ("", "Invoice.pdf"),
-        ("عربي", "Invoice.pdf"),
+        ("5851373872", "Invoice-123456.pdf"),
+        ("HMABC12345", "Invoice-123456.pdf"),
+        ("BOOK-ABC_123", "Invoice-123456.pdf"),
+        ("５８５１", "Invoice-123456.pdf"),
+        ("../guest/report", "Invoice-123456.pdf"),
+        ('a"b', "Invoice-123456.pdf"),
+        ("bad\r\nX-Test: yes", "Invoice-123456.pdf"),
+        ("123456", "Invoice-123456.pdf"),
+        ("125670-123-2000-987", "Invoice-123456.pdf"),
+        ("", "Invoice-123456.pdf"),
+        ("عربي", "Invoice-123456.pdf"),
     ],
 )
-def test_invoice_filename_never_exposes_internal_id_or_unsafe_header(reference, expected):
+def test_invoice_filename_uses_hostaway_number_and_ignores_unsafe_channel_reference(
+    reference, expected
+):
     invoice = SimpleNamespace(
         snapshot={"platform_reference": reference},
         hostaway_reservation_id=123456,
@@ -160,12 +162,12 @@ def test_invoice_email_has_html_frozen_pdf_and_short_filename(language, django_u
     message = mail.outbox[0]
     html = message.alternatives[0].content
     assert "luxury-living-lockup-light.png" in html
-    assert "5,788.28 SAR" in html and "Booking.com" in html and "5851373872" in html
-    assert "123456" not in html and "INTERNAL-DO-NOT-SHOW" not in html
-    assert "123456" not in message.body
+    assert "5,788.28 SAR" in html and "Booking.com" in html and "123456" in html
+    assert "5851373872" not in html and "INTERNAL-DO-NOT-SHOW" not in html
+    assert "123456" in message.body
     assert "/admin/" not in html
     assert message.to == ["alternative@example.invalid"]
-    assert message.attachments[0].filename == "Invoice-5851373872.pdf"
+    assert message.attachments[0].filename == "Invoice-123456.pdf"
     assert message.attachments[0].content == frozen
     invoice.refresh_from_db()
     assert invoice.snapshot == snapshot and bytes(invoice.pdf_content) == frozen
@@ -210,7 +212,7 @@ def test_whatsapp_filename_uses_the_same_rule_without_resending(django_user_mode
         )
     row = SamaInvoiceDispatch.objects.get(delivery=delivery)
     assert again.pk == delivery.pk and SamaInvoiceDispatch.objects.count() == 1
-    assert row.pdf_filename == "Invoice-HMTEST123.pdf"
+    assert row.pdf_filename == "Invoice-123456.pdf"
     assert admin.document(row)["pdf_filename"] == row.pdf_filename
     assert delivery.attempt_count == 0
 

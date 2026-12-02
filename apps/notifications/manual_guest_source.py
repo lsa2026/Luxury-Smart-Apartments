@@ -103,15 +103,7 @@ def booking_snapshot(
         local.booking_intent.language if local and local.booking_intent_id else ""
     )
     platform = plain(raw.get("channelName") or raw.get("source")) or "Direct"
-    reference = plain(
-        (raw.get("confirmationCode") if "airbnb" in platform.casefold() else "")
-        or raw.get("channelReservationId")
-    )
-    from apps.notifications.services.invoices import re_internal_reference
-
-    if re_internal_reference(reference):
-        reference = ""
-    reference = reference or (local.public_reference if local else str(hostaway_id))
+    reference = str(booking.reservation_id)
     in_hour = prop.display_check_in_hour
     if in_hour is None:
         in_hour = prop.check_in_time_start
