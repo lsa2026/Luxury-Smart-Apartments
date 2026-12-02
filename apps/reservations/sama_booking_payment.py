@@ -1,5 +1,6 @@
 """New Sama quotes use the existing address and guest payment-link domains."""
 
+import base64
 import hashlib
 import json
 import uuid
@@ -7,6 +8,7 @@ from datetime import date
 
 VERSION = "site01-sma-address-payment-2"
 LEGACY_VERSION = "site01-sma-booking-1"
+FINGERPRINT_PREFIX = "sma2:"
 BILLING_FIELDS = (
     "billing_street1",
     "billing_city",
@@ -40,24 +42,23 @@ def prepare_fingerprint(data, *, legacy=False):
             },
         }
     )
-    return hashlib.sha256(
-        json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
+    digest = hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
+    if legacy:
+        return digest.hexdigest()
+    # Full 256-bit digest plus a durable version tag fits the existing 64-char field.
+    return FINGERPRINT_PREFIX + base64.urlsafe_b64encode(digest.digest()).decode().rstrip("=")
 
 
 def current_contract(draft):
     """The persisted fingerprint fences old drafts without stamping them."""
-    expected = prepare_fingerprint(
-        {
-            "request_id": str(draft.sama_request_id),
-            "property_slug": draft.property.slug,
-            "check_in": draft.check_in.isoformat(),
-            "check_out": draft.check_out.isoformat(),
-            "guests": draft.guests,
-            "language": draft.guest_language,
-        }
+    # Property slugs and presentation metadata may later change. They cannot turn
+    # a new request into a legacy one or adopt an untagged historical fingerprint.
+    return (
+        VERSION
+        if draft.sama_request_fingerprint.startswith(FINGERPRINT_PREFIX)
+        and len(draft.sama_request_fingerprint) == len(FINGERPRINT_PREFIX) + 43
+        else LEGACY_VERSION
     )
-    return VERSION if draft.sama_request_fingerprint == expected else LEGACY_VERSION
 
 
 def ready():

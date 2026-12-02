@@ -406,6 +406,18 @@ def test_new_prepare_requires_language_and_health_exposes_payment_readiness(monk
     assert "request_accounting_payment" not in result["capabilities"]
 
 
+@ENABLED
+def test_contract_version_is_durable_when_property_display_metadata_changes(monkeypatch):
+    prepared(monkeypatch)
+    draft = ManualBookingDraft.objects.get()
+    fingerprint = draft.sama_request_fingerprint
+    draft.property.slug = "renamed-synthetic-property"
+    draft.property.save(update_fields=["slug"])
+    draft.refresh_from_db()
+    assert api.guest_payment.current_contract(draft) == api.guest_payment.VERSION
+    assert draft.sama_request_fingerprint == fingerprint
+
+
 def legacy_created(monkeypatch):
     from decimal import Decimal
 
