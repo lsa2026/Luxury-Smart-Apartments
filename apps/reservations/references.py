@@ -20,6 +20,8 @@ def booking_number(subject):
     if isinstance(subject, BookingIntent):
         return booking_number(getattr(subject, "reservation", None))
     if isinstance(subject, ManualBookingDraft):
+        if not subject.quote_id:
+            return ""
         reservation = Reservation.objects.filter(booking_intent__quote_id=subject.quote_id).first()
         return booking_number(reservation)
     return ""

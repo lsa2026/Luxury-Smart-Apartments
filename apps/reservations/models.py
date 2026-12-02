@@ -310,7 +310,9 @@ class ManualBookingDraft(models.Model):
         verbose_name_plural = _("Manual booking drafts")
 
     def __str__(self) -> str:
-        return self.public_reference
+        from .references import booking_number
+
+        return booking_number(self) or "—"
 
     def clean(self) -> None:
         super().clean()
@@ -471,7 +473,9 @@ class BookingIntent(models.Model):
         verbose_name_plural = _("Booking intents")
 
     def __str__(self) -> str:
-        return self.public_reference
+        from .references import booking_number
+
+        return booking_number(self) or "—"
 
     def clean(self) -> None:
         super().clean()
@@ -647,7 +651,9 @@ class Reservation(models.Model):
         verbose_name_plural = _("Local reservations")
 
     def __str__(self) -> str:
-        return self.public_reference
+        from .references import booking_number
+
+        return booking_number(self) or "—"
 
     def clean(self) -> None:
         super().clean()

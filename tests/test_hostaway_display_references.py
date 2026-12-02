@@ -71,3 +71,14 @@ def test_invoice_hostaway_reference_is_server_owned_and_issued_pdf_stays_frozen(
     assert str(invoice.hostaway_reservation_id) in text
     assert "ATTACKER-LONG-ID" not in text
     assert bytes(issue_invoice(invoice.pk, {"platform_reference": "WRONG"}).pdf_content) == frozen
+
+
+def test_admin_object_labels_hide_internal_reference_and_unsaved_draft_has_no_number():
+    from apps.reservations.models import BookingIntent, ManualBookingDraft, Reservation
+
+    assert (
+        str(Reservation(public_reference="LONG-INTERNAL", hostaway_reservation_id=88001234))
+        == "88001234"
+    )
+    assert str(BookingIntent(public_reference="LONG-INTERNAL")) == "—"
+    assert str(ManualBookingDraft(public_reference="LONG-INTERNAL")) == "—"
