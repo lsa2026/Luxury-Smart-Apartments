@@ -3,6 +3,33 @@
 from .invoice_forms import plain
 
 
+def manager_names(users):
+    """Display names only; this never changes accounts, grants or receipt ownership."""
+    from apps.accounts.access import normalize_email
+    from apps.accounts.models import OperationsManager
+
+    users = list(users)
+    emails = {normalize_email(user.email) for user in users if user}
+    grants = dict(
+        OperationsManager.objects.filter(email__in=emails).values_list("email", "display_name")
+    )
+    owner_labels = {
+        "saeed@luxurysmartapartments.com": "سعيد",
+        "3luool@gmail.com": "علي",
+    }
+    result = {}
+    for user in users:
+        if not user:
+            continue
+        email = normalize_email(user.email)
+        candidates = (owner_labels.get(email), grants.get(email), user.get_full_name())
+        result[user.pk] = next(
+            (name.strip() for name in candidates if name and name.strip() and "@" not in name),
+            "مدير الموقع",
+        )
+    return result
+
+
 def platform_label(value):
     text = plain(value)
     key = text.casefold()

@@ -1,6 +1,6 @@
 {% extends "admin/base_site.html" %}
 {% load static %}
-{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/admin-guest-messages.css' %}?v=20261202-actions">{% endblock %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/admin-guest-messages.css' %}?v=20261202-history">{% endblock %}
 {% block content_title %}{% endblock %}
 {% block content %}
 <main dir="rtl" class="lsa-dashboard lsa-guest-messages">
@@ -39,10 +39,16 @@
     <form method="post">{% csrf_token %}<input type="hidden" name="continuation" value="{{ continuation }}"><button type="submit" class="lsa-message-action">متابعة البحث في الصفحة التالية</button></form>{% endif %}
     {% endif %}
   </section>
-  <section class="module"><h2>سجل الرسائل اليدوية</h2>
-    <table><thead><tr><th>الحجز</th><th>الرسالة</th><th>المدير</th><th>الوقت</th><th>الحالة</th></tr></thead><tbody>
-    {% for row in recent %}<tr><td>{{ row.hostaway_reservation_id }}</td><td><a href="{% url 'notifications:guest_message_detail' row.pk %}">{{ row.purpose_label }}</a> ({{ row.language }})</td><td>{{ row.requested_by }}</td><td>{{ row.created_at }}</td><td>{{ row.status_label }}</td></tr>
-    {% empty %}<tr><td colspan="5">لم تُجهّز رسائل يدوية بعد.</td></tr>{% endfor %}
+  <section class="module"><h2 id="manual-history-heading">سجل الرسائل اليدوية</h2>
+    <table class="lsa-message-history" role="table" aria-labelledby="manual-history-heading"><thead role="rowgroup"><tr role="row"><th scope="col">الحجز</th><th scope="col">الرسالة</th><th scope="col">المدير</th><th scope="col">الوقت</th><th scope="col">الحالة</th></tr></thead><tbody role="rowgroup">
+    {% for row in recent %}<tr role="row">
+      <td role="cell" data-label="الحجز"><bdi>{{ row.hostaway_reservation_id }}</bdi></td>
+      <td role="cell" data-label="الرسالة" class="lsa-message-history__message"><a href="{% url 'notifications:guest_message_detail' row.pk %}">{{ row.purpose_label }}</a><small>{{ row.language_label }}</small></td>
+      <td role="cell" data-label="المدير">{{ row.manager_label }}</td>
+      <td role="cell" data-label="الوقت"><time datetime="{{ row.created_at|date:'c' }}"><bdi>{{ row.created_at|date:"Y-m-d" }}</bdi><bdi>{{ row.created_at|date:"H:i" }}</bdi></time></td>
+      <td role="cell" data-label="الحالة"><span class="lsa-message-history__status">{{ row.status_label }}</span></td>
+    </tr>
+    {% empty %}<tr class="lsa-message-history__empty"><td colspan="5">لم تُجهّز رسائل يدوية بعد.</td></tr>{% endfor %}
     </tbody></table>
     {% if recent.has_other_pages %}<nav aria-label="صفحات سجل الرسائل">
       {% if recent.has_previous %}<a href="?page={{ recent.previous_page_number }}">الأحدث</a>{% endif %}

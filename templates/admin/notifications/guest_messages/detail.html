@@ -1,6 +1,6 @@
 {% extends "admin/base_site.html" %}
 {% load static %}
-{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/admin-guest-messages.css' %}?v=20261202-actions">{% endblock %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/admin-guest-messages.css' %}?v=20261202-history">{% endblock %}
 {% block content_title %}{% endblock %}
 {% block content %}
 <main dir="rtl" class="lsa-dashboard lsa-guest-messages">
@@ -10,7 +10,7 @@
     <p>{{ row.source_snapshot.values.guest_name }} · {{ row.source_snapshot.values.listing_name }} · {{ platform_label }}</p>
     <p>المستلم: <bdi>{% if channel == 'email' %}{{ destination.email }}{% else %}{{ row.source_snapshot.recipient_e164 }}{% endif %}</bdi> · اللغة: {{ language_label }} · الإرسال: {% if channel == 'email' %}البريد الإلكتروني{% else %}WhatsApp عبر YCloud{% endif %}</p>
     {% if destination %}<p>المستلم المحدد لهذه النسخة فقط؛ بيانات الاتصال الأصلية في الحجز محفوظة.</p>{% endif %}
-    <p>المدير: {{ row.requested_by }} · وقت التجهيز: {{ row.created_at }}</p>
+    <p>المدير: {{ manager_label }} · وقت التجهيز: {{ row.created_at }}</p>
     {% if row.internal_note %}<p>ملاحظة داخلية: {{ row.internal_note }}</p>{% endif %}
     <p>الحالة: <strong role="status">{% if email_accepted %}قَبِل خادم البريد الرسالة؛ لا يوجد تأكيد استلام أو قراءة{% else %}{{ status_label }}{% endif %}</strong></p>
     {% if row.error_code %}<p>مرجع المتابعة: {{ row.error_code }}</p>{% endif %}

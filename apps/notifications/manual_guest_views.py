@@ -16,7 +16,7 @@ from apps.integrations.hostaway.exceptions import HostawayError
 from apps.notifications import manual_guest_source as source
 from apps.notifications.manual_current_stays import current_stays
 from apps.notifications.manual_guest_forms import MessageComposeForm, MessageSearchForm
-from apps.notifications.manual_guest_presentation import platform_label
+from apps.notifications.manual_guest_presentation import manager_names, platform_label
 from apps.notifications.manual_guest_search import cursor_token, read_cursor, search
 from apps.notifications.models import ManualGuestMessage
 from apps.notifications.services.audit import record_audit
@@ -86,9 +86,12 @@ def message_list(request):
         ),
         50,
     ).get_page(request.GET.get("page"))
+    names = manager_names(row.requested_by for row in recent)
     for row in recent:
         row.status_label = source.STATES.get(row.status, "قيد المراجعة")
         row.purpose_label = source.PURPOSES.get(row.purpose, row.purpose)
+        row.manager_label = names.get(row.requested_by_id, "مدير الموقع")
+        row.language_label = dict(source.LANGUAGES).get(row.language, row.language)
     return render(
         request,
         "admin/notifications/guest_messages/list.html",
@@ -212,6 +215,7 @@ def message_detail(request, request_id):
             request,
             "معاينة الرسالة وسجل الإرسال",
             row=row,
+            manager_label=manager_names([row.requested_by]).get(row.requested_by_id, "مدير الموقع"),
             purpose_label=source.PURPOSES.get(row.purpose),
             status_label=source.STATES.get(row.status, "قيد المراجعة"),
             channel=source.delivery_channel(row),

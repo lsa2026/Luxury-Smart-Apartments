@@ -79,6 +79,121 @@
   margin-block: 18px 4px;
 }
 
+.lsa-message-history {
+  width: 100%;
+  table-layout: fixed;
+}
+
+.lsa-message-history th,
+.lsa-message-history td {
+  padding: 14px 16px;
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+
+.lsa-message-history__message a {
+  display: inline-block;
+  padding-block: 4px;
+  font-weight: 700;
+}
+
+.lsa-message-history__message small {
+  display: block;
+  margin-top: 4px;
+  color: var(--body-quiet-color);
+}
+
+.lsa-message-history time {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.lsa-message-history__status {
+  display: inline-block;
+  padding: 4px 10px;
+  border: 1px solid var(--lsa-line);
+  border-radius: 8px;
+  color: var(--body-fg);
+  font-weight: 600;
+}
+
+@media (max-width: 767px) {
+  .lsa-message-history,
+  .lsa-message-history tbody {
+    display: block;
+  }
+
+  .lsa-message-history {
+    box-sizing: border-box;
+    padding: 16px;
+  }
+
+  .lsa-message-history thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .lsa-message-history tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    padding: 16px;
+    margin-block-end: 14px;
+    border: 1px solid var(--lsa-line);
+    border-radius: 12px;
+    background: var(--lsa-paper);
+  }
+
+  .lsa-message-history tr:last-child {
+    margin-block-end: 0;
+  }
+
+  .lsa-message-history td {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    font-size: 14px;
+  }
+
+  .lsa-message-history td::before {
+    content: attr(data-label);
+    color: var(--body-quiet-color);
+    font-size: 12px;
+  }
+
+  .lsa-message-history .lsa-message-history__message {
+    grid-column: 1 / -1;
+    order: -1;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--lsa-line);
+  }
+
+  .lsa-message-history__message a {
+    font-size: 17px;
+    min-height: 32px;
+  }
+
+  .lsa-message-history__message small {
+    margin-top: 0;
+  }
+
+  .lsa-message-history .lsa-message-history__empty {
+    display: block;
+  }
+}
+
 @media (max-width: 640px) {
   .lsa-guest-messages .module > p,
   .lsa-guest-messages .module > form {
