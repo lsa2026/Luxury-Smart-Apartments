@@ -6,6 +6,8 @@ from django.core.exceptions import ValidationError
 from apps.notifications.invoice_forms import plain
 from apps.notifications.services.invoice_search import stored_phone
 
+from .manual_guest_presentation import platform_label
+
 SALT = "manual-guest-message-search-1"
 
 
@@ -43,6 +45,7 @@ def search(client, *, query="", phone="", after_id=None):
                         row.get("confirmationCode") or row.get("channelReservationId")
                     )[:100],
                     "platform": plain(row.get("channelName") or row.get("source"))[:80],
+                    "platform_label": platform_label(row.get("channelName") or row.get("source")),
                     "check_in": plain(row.get("arrivalDate"))[:10],
                     "check_out": plain(row.get("departureDate"))[:10],
                 }

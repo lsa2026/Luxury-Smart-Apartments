@@ -8,9 +8,11 @@ from django.utils import timezone
 from apps.integrations.hostaway.exceptions import HostawayResponseError
 from apps.integrations.hostaway.reservation_validators import normalize_hostaway_reservation_status
 from apps.notifications.invoice_forms import plain
+from apps.notifications.manual_guest_presentation import guest_language, platform_label
 from apps.notifications.manual_guest_source import local_at
 from apps.properties.models import Property
 from apps.reservations.day_use_models import DayUseStay
+from apps.reservations.models import Reservation
 from apps.reservations.morning_models import MorningStay
 
 
@@ -82,6 +84,13 @@ def current_stays(client, *, now=None):
         )
         linked = {}
         identifiers = [row.get("id") for row in rows if type(row.get("id")) is int]
+        local_languages = {
+            item.hostaway_reservation_id: item.booking_intent.guest_language
+            for item in Reservation.objects.filter(
+                hostaway_reservation_id__in=identifiers
+            ).select_related("booking_intent")
+            if item.booking_intent_id
+        }
         for model, key in ((MorningStay, "hostaway_morning"), (DayUseStay, "hostaway_day_use")):
             for stay in model.objects.filter(
                 **{f"availability_evidence__{key}__reservation_id__in": identifiers}
@@ -126,6 +135,12 @@ def current_stays(client, *, now=None):
                         row.get("confirmationCode") or row.get("channelReservationId")
                     )[:100],
                     "platform": plain(row.get("channelName") or row.get("source"))[:80],
+                    "platform_label": platform_label(row.get("channelName") or row.get("source")),
+                    "guest_language": guest_language(
+                        row.get("guestLocale")
+                        or (linked[identifier][0].guest_language if linked.get(identifier) else "")
+                        or local_languages.get(identifier)
+                    )[1],
                     "check_in": start.strftime("%Y-%m-%d %H:%M"),
                     "check_out": end.strftime("%Y-%m-%d %H:%M"),
                     "timezone": prop.time_zone_name,

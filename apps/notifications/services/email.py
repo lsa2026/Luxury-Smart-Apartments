@@ -90,13 +90,14 @@ def build_guest_email(request: EmailMessageRequest) -> EmailMultiAlternatives:
         "reservation",
         "modification",
         "invoice",
+        "manual_guest_message",
     }
     context["support_email"] = public_contact_email(
         context["support_email"], reservations=reservation_message
     )
     reply_to = public_contact_email(settings.EMAIL_REPLY_TO, reservations=reservation_message)
-    if request.template_name == "invoice":
-        template_root = "emails/shared/invoice"
+    if request.template_name in {"invoice", "manual_guest_message"}:
+        template_root = f"emails/shared/{request.template_name}"
         text_template = f"{template_root}.txt"
     else:
         template_root = f"emails/{language}/{request.template_name}"
@@ -1101,13 +1102,27 @@ def send_queued_email(
     *,
     provider: EmailProvider | None = None,
 ) -> EmailSendResult:
-    if EmailDelivery.objects.filter(
-        pk=delivery_id,
-        message_type__in={"manual_payment_link_request", "modification_payment_link_request"},
-    ).exists():
-        # The accounting owner commits a one-shot SMTP fence itself. A generic
+    owned_type = (
+        EmailDelivery.objects.filter(
+            pk=delivery_id,
+            message_type__in={
+                "manual_payment_link_request",
+                "modification_payment_link_request",
+                "manual_guest_message",
+            },
+        )
+        .values_list("message_type", flat=True)
+        .first()
+    )
+    if owned_type:
+        # These owners commit a one-shot SMTP fence themselves. A generic
         # retry task or manually requeued status must never repeat that send.
-        return EmailSendResult(False, "accounting_delivery_owned")
+        return EmailSendResult(
+            False,
+            "manual_delivery_owned"
+            if owned_type == "manual_guest_message"
+            else "accounting_delivery_owned",
+        )
     if not settings.EMAIL_DELIVERY_ENABLED:
         EmailDelivery.objects.filter(pk=delivery_id).exclude(
             status=EmailDelivery.Status.SENT

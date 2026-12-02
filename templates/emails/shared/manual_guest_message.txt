@@ -1,0 +1,5 @@
+{{ brand_name }}
+
+{{ message }}
+
+{% include "emails/shared/contact_details.txt" %}
