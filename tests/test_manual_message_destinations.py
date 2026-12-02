@@ -238,3 +238,44 @@ def test_preview_network_failure_stays_read_only(owner, provider):
     row.refresh_from_db()
     assert row.status == "ready" and not row.confirmed_at
     assert not EmailDelivery.objects.exists()
+
+
+@pytest.mark.parametrize("language", ["ar", "en", "fr"])
+def test_real_linked_booking_intent_language_without_hostaway_locale(
+    client, owner, provider, booking, language
+):
+    from datetime import UTC, datetime
+
+    from apps.notifications.manual_current_stays import current_stays
+    from apps.properties.models import Property
+    from apps.reservations.services.hostaway_booking import prepare_local_reservation
+    from tests.test_hostaway_booking_phase5 import make_intent
+
+    prop = Property.objects.get(hostaway_listing_map_id=8001)
+    intent = make_intent(property_obj=prop, listing_map_id=8001)
+    intent.language = language
+    intent.save(update_fields=["language"])
+    reservation = prepare_local_reservation(intent)
+    reservation.hostaway_reservation_id = booking["result"]["id"]
+    reservation.save(update_fields=["hostaway_reservation_id"])
+    booking["result"]["guestLocale"] = None
+    provider.guest_stay_page.return_value = [booking["result"]]
+    expected_label = {"ar": "العربية", "en": "الإنجليزية", "fr": "الفرنسية"}[language]
+    snapshot = source.booking_snapshot(88001234, client=provider, details=True)
+    assert snapshot["language"] == language
+    assert snapshot["guest_language_label"] == expected_label
+    current = current_stays(provider, now=datetime(2026, 12, 16, 4, tzinfo=UTC))
+    assert current["bookings"][0]["guest_language"] == expected_label
+    client.force_login(owner)
+    with (
+        patch("apps.notifications.manual_guest_views.HostawayClient") as hostaway,
+        patch(
+            "apps.notifications.manual_current_stays.timezone.now",
+            return_value=datetime(2026, 12, 16, 4, tzinfo=UTC),
+        ),
+    ):
+        hostaway.return_value.__enter__.return_value = provider
+        response = client.get(reverse("notifications:guest_messages"))
+        compose = client.get(reverse("notifications:guest_message_compose", args=[88001234]))
+    assert response.status_code == compose.status_code == 200
+    assert compose.context["form"].initial["language"] == language

@@ -100,7 +100,7 @@ def booking_snapshot(
 
     local = Reservation.objects.filter(hostaway_reservation_id=hostaway_id).first()
     locale = raw.get("guestLocale") or (
-        local.booking_intent.guest_language if local and local.booking_intent_id else ""
+        local.booking_intent.language if local and local.booking_intent_id else ""
     )
     platform = plain(raw.get("channelName") or raw.get("source")) or "Direct"
     reference = plain(
