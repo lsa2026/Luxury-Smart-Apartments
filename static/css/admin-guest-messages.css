@@ -1,0 +1,101 @@
+.lsa-guest-messages .module {
+  margin-block-end: 24px;
+}
+
+.lsa-guest-messages .module > p,
+.lsa-guest-messages .module > form {
+  margin: 16px 20px;
+}
+
+.lsa-guest-messages .module p {
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.lsa-guest-messages .lsa-message-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  box-sizing: border-box;
+  min-height: 52px;
+  max-width: 100%;
+  padding: 13px 24px;
+  border: 1px solid var(--lsa-gold, #b99758);
+  border-radius: 12px;
+  background: var(--lsa-green, #123b33);
+  color: #fff;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.6;
+  text-align: center;
+  white-space: normal;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 4px 12px rgba(18, 59, 51, .12);
+}
+
+.lsa-guest-messages .lsa-message-action:hover {
+  background: #1b5147;
+}
+
+.lsa-guest-messages .lsa-message-action:focus-visible,
+.lsa-guest-messages .lsa-message-confirm input:focus-visible {
+  outline: 3px solid var(--lsa-gold, #b99758);
+  outline-offset: 4px;
+}
+
+.lsa-message-action__icon {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  color: #e0c78f;
+}
+
+.lsa-guest-messages .lsa-message-confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: auto;
+  padding-block: 8px;
+  font-size: 15px;
+  line-height: 1.8;
+  cursor: pointer;
+}
+
+.lsa-guest-messages .lsa-message-confirm input {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  margin: 3px 0 0;
+  accent-color: var(--lsa-green, #123b33);
+}
+
+.lsa-guest-messages .lsa-message-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-block: 18px 4px;
+}
+
+@media (max-width: 640px) {
+  .lsa-guest-messages .module > p,
+  .lsa-guest-messages .module > form {
+    margin: 14px 16px;
+  }
+
+  .lsa-guest-messages .lsa-message-action {
+    width: 100%;
+    min-height: 56px;
+    padding-inline: 16px;
+  }
+
+  .lsa-guest-messages input:not([type=checkbox]):not([type=hidden]),
+  .lsa-guest-messages select,
+  .lsa-guest-messages textarea {
+    box-sizing: border-box;
+    max-width: 100%;
+    font-size: 16px;
+  }
+}
