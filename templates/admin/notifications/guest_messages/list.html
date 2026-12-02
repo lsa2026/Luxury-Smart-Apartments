@@ -6,6 +6,24 @@
   <p>اختر أي حجز من الموقع أو منصات الحجز، وجهّز رسالة بالقالب المعتمد ولغة الضيف. يمكنك إرسال نسخة جديدة حتى لو أُرسلت الرسالة سابقًا أو لم يحن موعدها الآلي.</p>
   <p><a href="{% url 'notifications:hub' %}">← مركز الإدارة</a> · <a href="{% url 'notifications:invoice_list' %}">فواتير الضيوف: PDF والبريد الإلكتروني</a></p>
   <section class="module">
+    <h2>الحجوزات الحالية — من هوستاوي تلقائيًا</h2>
+    <p>تُحدّث القائمة عند فتح الصفحة. تعرض الإقامات التي بدأت ولم ينتهِ موعد خروجها المسجل، حسب التوقيت المحلي للشقة. هذه المواعيد لا تثبت تسجيل خروج فعلي.</p>
+    {% if current_error %}<p role="alert">تعذّر جلب الحجوزات الحالية من هوستاوي. يمكنك تحديث الصفحة أو استخدام البحث أدناه؛ تعذّر الجلب لا يعني عدم وجود حجوزات.</p>
+    {% else %}
+      <p>آخر تحديث: {{ current.checked_at|date:"Y-m-d H:i" }} · <a href="{% url 'notifications:guest_messages' %}">تحديث القائمة</a></p>
+      {% if not current.complete %}<p role="alert">القائمة جزئية؛ تعذّر استكمال جميع صفحات هوستاوي. استخدم البحث لأي حجز غير ظاهر.</p>{% endif %}
+      {% if current.unresolved %}<p role="alert">يوجد {{ current.unresolved }} حجزًا لم يُحسم ربطه أو توقيته؛ يمكن الوصول إليه بالبحث أدناه.</p>{% endif %}
+      <div style="overflow-x:auto"><table><thead><tr><th>الضيف</th><th>الشقة</th><th>المرجع والمنصة</th><th>الدخول</th><th>الخروج المسجل</th><th></th></tr></thead><tbody>
+      {% for booking in current.bookings %}<tr>
+        <td>{{ booking.guest_name }}</td><td>{{ booking.listing_name }}</td>
+        <td>{{ booking.reference }} · {{ booking.platform }}<br>Hostaway: {{ booking.id }}</td>
+        <td>{{ booking.check_in }}</td><td>{{ booking.check_out }}<br>{{ booking.timezone }}</td>
+        <td><a class="button" href="{% url 'notifications:guest_message_compose' booking.id %}">اختيار الحجز وتجهيز رسالة</a></td>
+      </tr>{% empty %}<tr><td colspan="6">لا توجد إقامات حالية متحققة في النتائج المسترجعة.</td></tr>{% endfor %}
+      </tbody></table></div>
+    {% endif %}
+  </section>
+  <section class="module">
     <h2>١. اختيار الحجز</h2>
     <form method="post">{% csrf_token %}{{ form.as_p }}<button type="submit">بحث عن الحجز</button></form>
     {% if candidates != None %}
