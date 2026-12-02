@@ -508,6 +508,26 @@ def test_manual_history_has_older_pages_and_preview_is_html_escaped(client, row,
     assert "<script>must-be-escaped</script>" not in html
 
 
+def test_history_display_names_use_owner_labels_grant_and_profile_without_emails(
+    django_assert_num_queries,
+):
+    from apps.accounts.models import OperationsManager
+    from apps.notifications.manual_guest_presentation import manager_names
+
+    User = get_user_model()
+    users = [
+        User(pk=1, email="SAEED@luxurysmartapartments.com"),
+        User(pk=2, email="3luool@gmail.com"),
+        User(pk=3, email="manager@example.invalid", first_name="محمد"),
+        User(pk=4, email="profile@example.invalid", first_name="نورة"),
+        User(pk=5, email="unnamed@example.invalid"),
+    ]
+    OperationsManager.objects.create(email="manager@example.invalid", display_name="خالد")
+    with django_assert_num_queries(1):
+        names = manager_names(users)
+    assert names == {1: "سعيد", 2: "علي", 3: "خالد", 4: "نورة", 5: "مدير الموقع"}
+
+
 def test_delegated_manager_has_service_access_and_current_revocation_is_immediate(row):
     from apps.accounts.models import OperationsManager
     from tests.test_operations_users import MANAGER, login_manager
