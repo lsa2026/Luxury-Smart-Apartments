@@ -1,5 +1,6 @@
 """Manager-selected manual messages, isolated from automated delivery ledgers."""
 
+from django.conf import settings
 from django.contrib import messages
 from django.core import signing
 from django.core.exceptions import ValidationError
@@ -15,6 +16,7 @@ from apps.integrations.hostaway.exceptions import HostawayError
 from apps.notifications import manual_guest_source as source
 from apps.notifications.manual_current_stays import current_stays
 from apps.notifications.manual_guest_forms import MessageComposeForm, MessageSearchForm
+from apps.notifications.manual_guest_presentation import platform_label
 from apps.notifications.manual_guest_search import cursor_token, read_cursor, search
 from apps.notifications.models import ManualGuestMessage
 from apps.notifications.services.audit import record_audit
@@ -109,7 +111,9 @@ def message_list(request):
 def message_compose(request, hostaway_id):
     try:
         with HostawayClient() as client:
-            booking = source.booking_snapshot(hostaway_id, client=client)
+            booking = source.booking_snapshot(
+                hostaway_id, client=client, details=True, require_phone=False
+            )
     except (ValidationError, HostawayError) as exc:
         _error(request, exc)
         return redirect("notifications:guest_messages")
@@ -119,6 +123,7 @@ def message_compose(request, hostaway_id):
             "hostaway_id": hostaway_id,
             "language": booking["language"],
             "purpose": "house_rules",
+            "recipient_email": booking["guest_email"],
         },
     )
     if request.method == "POST" and form.is_valid():
@@ -133,6 +138,7 @@ def message_compose(request, hostaway_id):
                     form.cleaned_data["purpose"],
                     client=client,
                     note=form.cleaned_data["notice"],
+                    destination=form.cleaned_data["destination"],
                 )
             from .manual_guest_transport import prepare
 
@@ -156,6 +162,7 @@ def message_compose(request, hostaway_id):
             "تجهيز رسالة للضيف",
             booking=booking,
             form=form,
+            email_available=settings.EMAIL_DELIVERY_ENABLED is True,
         ),
     )
 
@@ -193,6 +200,11 @@ def message_detail(request, request_id):
         except (ValidationError, HostawayError) as exc:
             _error(request, exc)
         return redirect("notifications:guest_message_detail", request_id=row.pk)
+    email_preview = None
+    if source.delivery_channel(row) == "email" and row.preview:
+        from .manual_guest_email import build_message
+
+        email_preview = build_message(row).alternatives[0][0]
     return render(
         request,
         "admin/notifications/guest_messages/detail.html",
@@ -202,6 +214,12 @@ def message_detail(request, request_id):
             row=row,
             purpose_label=source.PURPOSES.get(row.purpose),
             status_label=source.STATES.get(row.status, "قيد المراجعة"),
+            channel=source.delivery_channel(row),
+            destination=row.source_snapshot.get("manual_destination", {}),
+            platform_label=platform_label(row.source_snapshot["values"]["booking_platform"]),
+            language_label=dict(source.LANGUAGES).get(row.language, row.language),
+            email_accepted=source.delivery_channel(row) == "email" and row.status == "accepted",
+            email_preview=email_preview,
             can_send=source.enabled()
             and row.status == "ready"
             and row.requested_by_id == request.user.pk,

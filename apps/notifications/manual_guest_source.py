@@ -66,7 +66,15 @@ def iso(value):
     return value.isoformat()
 
 
-def booking_snapshot(hostaway_id, *, language=None, client=None):
+def booking_snapshot(
+    hostaway_id,
+    *,
+    language=None,
+    client=None,
+    details=False,
+    require_phone=True,
+    capture_contact=False,
+):
     client = client or HostawayClient()
     payload = client.get_reservation_invoice_data(hostaway_id)
     booking = validate_reservation_response(payload)
@@ -83,18 +91,17 @@ def booking_snapshot(hostaway_id, *, language=None, client=None):
         raise ValidationError("الشقة غير مرتبطة بعقار معروف؛ راجع ربط الحجز أولًا.")
     prop = properties[0]
     phone = stored_phone(raw)
-    if not phone:
+    if not phone and require_phone:
         raise ValidationError("لا يوجد رقم جوال دولي صالح في الحجز؛ حدّثه من إدارة الحجز.")
-    locale = plain(raw.get("guestLocale")).replace("_", "-").split("-")[0].lower()
-    language = language or (locale if locale in dict(LANGUAGES) else "ar")
-    if language not in dict(LANGUAGES):
-        raise ValidationError("اختر لغة من اللغات المعتمدة للقوالب.")
     zone = prop.time_zone_name
     if not zone:
         raise ValidationError("المنطقة الزمنية للشقة غير محددة.")
     from apps.reservations.models import Reservation
 
     local = Reservation.objects.filter(hostaway_reservation_id=hostaway_id).first()
+    locale = raw.get("guestLocale") or (
+        local.booking_intent.guest_language if local and local.booking_intent_id else ""
+    )
     platform = plain(raw.get("channelName") or raw.get("source")) or "Direct"
     reference = plain(
         (raw.get("confirmationCode") if "airbnb" in platform.casefold() else "")
@@ -130,6 +137,7 @@ def booking_snapshot(hostaway_id, *, language=None, client=None):
     source = "hostaway"
     if short:
         stay, source = short[0]
+        locale = locale or stay.guest_language
         if stay.property_id != prop.pk:
             raise ValidationError("تغيّر عقار الإقامة؛ أعد فتح الحجز.")
         start, end = (
@@ -148,6 +156,12 @@ def booking_snapshot(hostaway_id, *, language=None, client=None):
         if in_hour is None or out_hour is None or max(in_hour, out_hour) > 23:
             raise ValidationError("أوقات الدخول والخروج غير مكتملة في بيانات الشقة.")
         check_in, check_out = f"{in_hour:02d}:00", f"{out_hour:02d}:00"
+    from .manual_guest_presentation import guest_language, platform_label
+
+    locale, locale_label = guest_language(locale)
+    language = language or (locale if locale in dict(LANGUAGES) else "ar")
+    if language not in dict(LANGUAGES):
+        raise ValidationError("اختر لغة من اللغات المعتمدة للقوالب.")
     name = plain(
         raw.get("guestName")
         or " ".join(
@@ -163,7 +177,7 @@ def booking_snapshot(hostaway_id, *, language=None, client=None):
     listing = plain(getattr(prop, "name_" + language) or prop.name_en)
     if not name or not listing:
         raise ValidationError("اسم الضيف أو الشقة غير مكتمل في بيانات الحجز.")
-    return {
+    value = {
         "hostaway_reservation_id": hostaway_id,
         "listing_id": booking.listing_map_id,
         "property_slug": prop.slug,
@@ -184,6 +198,16 @@ def booking_snapshot(hostaway_id, *, language=None, client=None):
             "booking_platform": platform,
         },
     }
+    if capture_contact:
+        value["booking_email_sha256"] = digest_phone(plain(raw.get("guestEmail")).casefold())
+    if details:
+        value.update(
+            guest_email=plain(raw.get("guestEmail")),
+            guest_language_code=locale,
+            guest_language_label=locale_label,
+            platform_label=platform_label(platform),
+        )
+    return value
 
 
 def financial_snapshot(snapshot, purpose):
@@ -313,8 +337,16 @@ def short_financial_snapshot(snapshot, purpose):
     return {"binding": evidence, "values": values}
 
 
-def current_snapshot(hostaway_id, language, purpose, *, client=None):
-    value = booking_snapshot(hostaway_id, language=language, client=client)
+def current_snapshot(
+    hostaway_id, language, purpose, *, client=None, require_phone=True, capture_contact=False
+):
+    value = booking_snapshot(
+        hostaway_id,
+        language=language,
+        client=client,
+        require_phone=require_phone,
+        capture_contact=capture_contact,
+    )
     status = value["status"]
     if purpose == "booking_cancellation":
         if status != "cancelled":
@@ -341,11 +373,25 @@ def local_at(value, zone):
     return value.astimezone(ZoneInfo(zone))
 
 
-def create(request, hostaway_id, language, purpose, *, client=None, note=""):
+def create(request, hostaway_id, language, purpose, *, client=None, note="", destination=None):
     if purpose not in PURPOSES or language not in dict(LANGUAGES):
         raise ValidationError("اختر نوع رسالة ولغة معتمدين.")
     auth = action_authority(request)
-    snapshot = current_snapshot(hostaway_id, language, purpose, client=client)
+    snapshot = current_snapshot(
+        hostaway_id,
+        language,
+        purpose,
+        client=client,
+        require_phone=destination is None,
+        capture_contact=destination is not None,
+    )
+    if destination is not None:
+        snapshot = apply_destination(snapshot, destination)
+        if (
+            snapshot["manual_destination"]["channel"] == "email"
+            and not settings.EMAIL_DELIVERY_ENABLED
+        ):
+            raise ValidationError("إرسال البريد غير مفعل حاليًا؛ لم تُرسل رسالة.")
     authority = {
         "actor_id": auth.actor_id,
         "actor_ref": auth.actor_ref,
@@ -370,7 +416,17 @@ def verify_current(row, *, client=None):
         raise ValidationError("تغيّرت صلاحية المدير الذي جهّز الرسالة.")
     if timezone.now() >= row.created_at + timedelta(minutes=15):
         raise ValidationError("انتهت صلاحية المعاينة؛ جهّز رسالة جديدة بالبيانات الحالية.")
-    fresh = current_snapshot(row.hostaway_reservation_id, row.language, row.purpose, client=client)
+    destination = row.source_snapshot.get("manual_destination")
+    fresh = current_snapshot(
+        row.hostaway_reservation_id,
+        row.language,
+        row.purpose,
+        client=client,
+        require_phone=destination is None,
+        capture_contact=destination is not None,
+    )
+    if destination is not None:
+        fresh = apply_destination(fresh, destination)
     if not constant_time_compare(row.source_fingerprint, digest2(fresh)):
         raise ValidationError("تغيّرت بيانات الحجز أو المستلم؛ أعد التجهيز وراجع المعاينة الجديدة.")
     if template_ref(row) == "lsa_checkin_reminder_v1":
@@ -424,7 +480,7 @@ def packet(row):
         {
             "contract_version": "site01-admin-guest-message-packet-1",
             **value,
-            "recipient_sha256": digest_phone(row.source_snapshot["recipient_e164"]),
+            "recipient_sha256": recipient_digest(row),
         }
     )
     value["preview_ref"] = row.preview.get("preview_ref") or None
@@ -463,6 +519,59 @@ def digest_phone(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+def delivery_channel(row):
+    return row.source_snapshot.get("manual_destination", {}).get("channel", "whatsapp")
+
+
+def recipient_digest(row):
+    if delivery_channel(row) == "email":
+        from apps.reservations.website_template_selector_v2 import canonical2
+
+        return digest_phone(
+            canonical2(["email", row.source_snapshot["manual_destination"]["email"]])
+        )
+    return digest_phone(row.source_snapshot["recipient_e164"])
+
+
+def apply_destination(snapshot, destination):
+    from django.core.validators import validate_email
+
+    from .invoice_forms import invoice_phone
+
+    if not isinstance(destination, dict) or set(destination) != {
+        "version",
+        "channel",
+        "phone",
+        "email",
+    }:
+        raise ValidationError("المستلم البديل غير صالح.")
+    if (
+        type(destination["version"]) is not int
+        or destination["version"] != 1
+        or destination["channel"] not in {"whatsapp", "email"}
+    ):
+        raise ValidationError("قناة الإرسال غير معروفة.")
+    selected = dict(destination)
+    if selected["channel"] == "whatsapp":
+        phone = selected["phone"] or snapshot["recipient_e164"]
+        if not phone or invoice_phone(phone) != phone or selected["email"] is not None:
+            raise ValidationError("اختر رقمًا دوليًا صالحًا للمستلم.")
+    else:
+        email = selected["email"]
+        if not isinstance(email, str) or selected["phone"] is not None:
+            raise ValidationError("اختر بريدًا صالحًا للمستلم.")
+        validate_email(email)
+        if email != email.strip().casefold() or len(email) > 254:
+            raise ValidationError("راجع عنوان البريد الإلكتروني.")
+        phone = None
+    return {
+        **snapshot,
+        "booking_recipient_e164": snapshot["recipient_e164"],
+        "manual_destination": selected,
+        "recipient_e164": phone,
+    }
+
+
 def authorization(row, *, current=True):
     if not enabled():
         raise ValidationError("Manual dispatch is disabled")
@@ -490,10 +599,17 @@ def authorization(row, *, current=True):
 
 
 def document(row):
-    return {
+    value = {
         "contract_version": "site01-admin-guest-message-source-1",
         "packet": packet(row),
         "action_state": "confirmed" if row.confirmed_at else "preview",
         "recipient_e164": row.source_snapshot["recipient_e164"],
         "authorization": authorization(row),
     }
+    if "manual_destination" in row.source_snapshot:
+        value.update(
+            contract_version="site01-admin-guest-message-source-2",
+            delivery_channel=delivery_channel(row),
+            recipient_email=row.source_snapshot["manual_destination"]["email"],
+        )
+    return value

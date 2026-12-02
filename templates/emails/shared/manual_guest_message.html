@@ -1,0 +1,5 @@
+{% extends "emails/shared/base.html" %}
+{% block content %}
+<h1 style="margin:0 0 18px;color:#102d26;font-size:25px;line-height:1.5">{{ heading }}</h1>
+<div style="padding:20px;background:#fcfbf8;border:1px solid #ece7dc;border-radius:12px;color:#183b32;font-size:15px;line-height:1.9;overflow-wrap:anywhere">{{ message|urlize|linebreaksbr }}</div>
+{% endblock %}

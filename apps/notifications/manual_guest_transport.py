@@ -213,6 +213,10 @@ def confirm(request_id, request):
         raise ValidationError("طلب المدير غير متاح.")
     # No Site lock spans network traffic or a Root callback.
     source.verify_current(row)
+    if source.delivery_channel(row) == "email":
+        from .manual_guest_email import verify_preview
+
+        verify_preview(row)
     with transaction.atomic():
         row = ManualGuestMessage.objects.select_for_update().get(pk=request_id)
         if row.status != "ready" or row.confirmed_at:
@@ -251,6 +255,10 @@ def deliver(request_id):
             updated_at=timezone.now(),
         )
         return "rejected"
+    if source.delivery_channel(row) == "email":
+        from .manual_guest_email import deliver as deliver_email
+
+        return deliver_email(row)
     try:
         result = call(row, "dispatch")
         if (
@@ -293,6 +301,9 @@ def deliver(request_id):
 
 
 def import_receipt(request_id, capability):
+    row = ManualGuestMessage.objects.get(pk=request_id)
+    if source.delivery_channel(row) != "whatsapp":
+        raise ValidationError("Email actions do not accept WhatsApp receipts")
     if not isinstance(capability, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,2048}", capability):
         raise ValidationError("Invalid receipt capability")
     with httpx.Client(timeout=httpx.Timeout(8, connect=2), follow_redirects=False) as client:
@@ -310,6 +321,8 @@ def import_receipt(request_id, capability):
 def record_proof(request_id, proof):
     with transaction.atomic():
         row = ManualGuestMessage.objects.select_for_update().get(pk=request_id)
+        if source.delivery_channel(row) != "whatsapp":
+            raise ValidationError("Email actions do not accept WhatsApp proofs")
         packet = source.packet(row)
         expected = {
             "contract": "sma19_admin_guest_message_receipt_v1",
@@ -318,7 +331,7 @@ def record_proof(request_id, proof):
             "delivery_id": str(row.pk),
             "booking_ref": packet["booking_ref"],
             "source_fingerprint": packet["source_fingerprint"],
-            "recipient_sha256": source.digest_phone(row.source_snapshot["recipient_e164"]),
+            "recipient_sha256": source.recipient_digest(row),
             "language": row.language,
             "purpose": row.purpose,
             "content_digest": row.preview["content_digest"],

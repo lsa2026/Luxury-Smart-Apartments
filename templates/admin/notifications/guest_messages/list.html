@@ -13,13 +13,12 @@
       <p>آخر تحديث: {{ current.checked_at|date:"Y-m-d H:i" }} · <a href="{% url 'notifications:guest_messages' %}">تحديث القائمة</a></p>
       {% if not current.complete %}<p role="alert">القائمة جزئية؛ تعذّر استكمال جميع صفحات هوستاوي. استخدم البحث لأي حجز غير ظاهر.</p>{% endif %}
       {% if current.unresolved %}<p role="alert">يوجد {{ current.unresolved }} حجزًا لم يُحسم ربطه أو توقيته؛ يمكن الوصول إليه بالبحث أدناه.</p>{% endif %}
-      <div style="overflow-x:auto"><table><thead><tr><th>الضيف</th><th>الشقة</th><th>المرجع والمنصة</th><th>الدخول</th><th>الخروج المسجل</th><th></th></tr></thead><tbody>
+      <div style="overflow-x:auto"><table><thead><tr><th>الضيف</th><th>الشقة</th><th>المنصة</th><th>الدخول</th><th>الخروج المسجل</th></tr></thead><tbody>
       {% for booking in current.bookings %}<tr>
-        <td>{{ booking.guest_name }}</td><td>{{ booking.listing_name }}</td>
-        <td>{{ booking.reference }} · {{ booking.platform }}<br>Hostaway: {{ booking.id }}</td>
-        <td>{{ booking.check_in }}</td><td>{{ booking.check_out }}<br>{{ booking.timezone }}</td>
-        <td><a class="button" href="{% url 'notifications:guest_message_compose' booking.id %}">اختيار الحجز وتجهيز رسالة</a></td>
-      </tr>{% empty %}<tr><td colspan="6">لا توجد إقامات حالية متحققة في النتائج المسترجعة.</td></tr>{% endfor %}
+        <td><a href="{% url 'notifications:guest_message_compose' booking.id %}">{{ booking.guest_name }}</a><br><small>{{ booking.guest_language }}</small></td><td>{{ booking.listing_name }}</td>
+        <td>{{ booking.platform_label }}</td>
+        <td>{{ booking.check_in }}</td><td>{{ booking.check_out }}</td>
+      </tr>{% empty %}<tr><td colspan="5">لا توجد إقامات حالية متحققة في النتائج المسترجعة.</td></tr>{% endfor %}
       </tbody></table></div>
     {% endif %}
   </section>
@@ -28,12 +27,11 @@
     <form method="post">{% csrf_token %}{{ form.as_p }}<button type="submit">بحث عن الحجز</button></form>
     {% if candidates != None %}
     <h3>نتائج هذه الصفحة</h3>
-    <table><thead><tr><th>الضيف</th><th>المرجع والمنصة</th><th>الإقامة</th><th></th></tr></thead><tbody>
+    <table><thead><tr><th>الضيف</th><th>المنصة</th><th>الإقامة</th></tr></thead><tbody>
     {% for booking in candidates %}<tr>
-      <td>{{ booking.guest_name }}</td><td>{{ booking.reference }} · {{ booking.platform }}<br>Hostaway: {{ booking.id }}</td>
+      <td><a href="{% url 'notifications:guest_message_compose' booking.id %}">{{ booking.guest_name }}</a></td><td>{{ booking.platform_label }}</td>
       <td>{{ booking.check_in }} ← {{ booking.check_out }}</td>
-      <td><a href="{% url 'notifications:guest_message_compose' booking.id %}">اختيار هذا الحجز</a></td>
-    </tr>{% empty %}<tr><td colspan="4">لا توجد نتائج مطابقة في هذه الصفحة.</td></tr>{% endfor %}
+    </tr>{% empty %}<tr><td colspan="3">لا توجد نتائج مطابقة في هذه الصفحة.</td></tr>{% endfor %}
     </tbody></table>
     {% if continuation %}<p>البحث يعرض صفحة محدودة من المنبع؛ قد توجد حجوزات أخرى في الصفحات التالية.</p>
     <form method="post">{% csrf_token %}<input type="hidden" name="continuation" value="{{ continuation }}"><button type="submit">متابعة البحث في الصفحة التالية</button></form>{% endif %}
