@@ -33,7 +33,7 @@ def packet(record, language, kind):
     # automation_template_values(p,a,lang) reads listing_name from p, exactly;
     # it does not choose a translated Django property name for the core path.
     values = {
-        **financial.variables(stay, scenario),
+        **financial.variables(stay, scenario, display_source=event.payload),
         "listing_name": event.payload["listing_name"],
         "property_address": "SYNTHETIC ADDRESS",
         "map_url": "https://example.invalid/map",
