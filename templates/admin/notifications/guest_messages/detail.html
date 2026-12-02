@@ -1,7 +1,9 @@
 {% extends "admin/base_site.html" %}
+{% load static %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/admin-guest-messages.css' %}?v=20261202-actions">{% endblock %}
 {% block content_title %}{% endblock %}
 {% block content %}
-<main dir="rtl" class="lsa-dashboard">
+<main dir="rtl" class="lsa-dashboard lsa-guest-messages">
   <h1>٣. معاينة الرسالة وسجل الإرسال</h1>
   <p><a href="{% url 'notifications:guest_messages' %}">← رسائل الضيوف</a> · <a href="{% url 'notifications:guest_message_compose' row.hostaway_reservation_id %}">تجهيز رسالة جديدة لهذا الحجز</a></p>
   <section class="module"><h2>{{ purpose_label }}</h2>
@@ -24,10 +26,13 @@
   {% if can_send %}<section class="module"><h2>تأكيد إرسال هذه النسخة</h2>
     <p>هذا طلب إرسال يدوي جديد، حتى لو وصلت نسخة سابقة إلى الضيف. لا يغيّر موعد رسالة الأتمتة أو إيصالها.</p>
     <form method="post">{% csrf_token %}<input type="hidden" name="action" value="send">
-      <label><input type="checkbox" name="confirm" value="yes" required> راجعت النص واللغة والمستلم المحدد وأريد إرسال هذه النسخة الآن.</label>
-      <p><button type="submit">{% if channel == 'email' %}إرسال بالبريد الإلكتروني{% else %}إرسال الرسالة عبر YCloud{% endif %}</button></p>
+      <label class="lsa-message-confirm"><input type="checkbox" name="confirm" value="yes" required><span>راجعت النص واللغة والمستلم المحدد وأريد إرسال هذه النسخة الآن.</span></label>
+      <div class="lsa-message-actions"><button type="submit" class="lsa-message-action">
+        <svg class="lsa-message-action__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m22 2-7 20-4-9-9-4 20-7Z"></path><path d="M22 2 11 13"></path></svg>
+        <span>{% if channel == 'email' %}إرسال بالبريد الإلكتروني{% else %}إرسال الرسالة عبر YCloud{% endif %}</span>
+      </button></div>
     </form>
-  </section>{% else %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="refresh"><button type="submit">تحديث حالة الإرسال</button></form>{% endif %}
+  </section>{% else %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="refresh"><button type="submit" class="lsa-message-action">تحديث حالة الإرسال</button></form>{% endif %}
   <p>قبول الطلب يختلف عن إرسال الرسالة وتسليمها وقراءتها. تظهر النتيجة بحسب إيصال المنصة؛ لا تُعاد هذه النسخة تلقائيًا عند غموض النتيجة.</p>
 </main>
 {% endblock %}

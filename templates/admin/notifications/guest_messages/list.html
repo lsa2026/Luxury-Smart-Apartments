@@ -1,7 +1,9 @@
 {% extends "admin/base_site.html" %}
+{% load static %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/admin-guest-messages.css' %}?v=20261202-actions">{% endblock %}
 {% block content_title %}{% endblock %}
 {% block content %}
-<main dir="rtl" class="lsa-dashboard">
+<main dir="rtl" class="lsa-dashboard lsa-guest-messages">
   <h1>رسائل الضيوف — إرسال يدوي</h1>
   <p>اختر أي حجز من الموقع أو منصات الحجز، وجهّز رسالة بالقالب المعتمد ولغة الضيف. يمكنك إرسال نسخة جديدة حتى لو أُرسلت الرسالة سابقًا أو لم يحن موعدها الآلي.</p>
   <p><a href="{% url 'notifications:hub' %}">← مركز الإدارة</a> · <a href="{% url 'notifications:invoice_list' %}">فواتير الضيوف: PDF والبريد الإلكتروني</a></p>
@@ -24,7 +26,7 @@
   </section>
   <section class="module">
     <h2>١. اختيار الحجز</h2>
-    <form method="post">{% csrf_token %}{{ form.as_p }}<button type="submit">بحث عن الحجز</button></form>
+    <form method="post">{% csrf_token %}{{ form.as_p }}<button type="submit" class="lsa-message-action">بحث عن الحجز</button></form>
     {% if candidates != None %}
     <h3>نتائج هذه الصفحة</h3>
     <table><thead><tr><th>الضيف</th><th>المنصة</th><th>الإقامة</th></tr></thead><tbody>
@@ -34,7 +36,7 @@
     </tr>{% empty %}<tr><td colspan="3">لا توجد نتائج مطابقة في هذه الصفحة.</td></tr>{% endfor %}
     </tbody></table>
     {% if continuation %}<p>البحث يعرض صفحة محدودة من المنبع؛ قد توجد حجوزات أخرى في الصفحات التالية.</p>
-    <form method="post">{% csrf_token %}<input type="hidden" name="continuation" value="{{ continuation }}"><button type="submit">متابعة البحث في الصفحة التالية</button></form>{% endif %}
+    <form method="post">{% csrf_token %}<input type="hidden" name="continuation" value="{{ continuation }}"><button type="submit" class="lsa-message-action">متابعة البحث في الصفحة التالية</button></form>{% endif %}
     {% endif %}
   </section>
   <section class="module"><h2>سجل الرسائل اليدوية</h2>

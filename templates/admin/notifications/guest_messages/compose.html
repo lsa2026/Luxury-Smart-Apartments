@@ -1,9 +1,10 @@
 {% extends "admin/base_site.html" %}
 {% load static %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/admin-guest-messages.css' %}?v=20261202-actions">{% endblock %}
 {% block extrahead %}{{ block.super }}<script src="{% static 'notifications/manual_guest_destination.js' %}" defer></script>{% endblock %}
 {% block content_title %}{% endblock %}
 {% block content %}
-<main dir="rtl" class="lsa-dashboard">
+<main dir="rtl" class="lsa-dashboard lsa-guest-messages">
   <h1>٢. تجهيز رسالة للضيف</h1>
   <p><a href="{% url 'notifications:guest_messages' %}">← رسائل الضيوف</a></p>
   <section class="module"><h2>{{ booking.values.guest_name }} — {{ booking.values.listing_name }}</h2>
@@ -13,7 +14,7 @@
   </section>
   <section class="module"><h2>اختيار نوع الرسالة ولغتها</h2>
     {% if not email_available %}<p role="alert">إرسال البريد الإلكتروني غير مفعل حاليًا.</p>{% endif %}
-    <form method="post" data-manual-destination-form>{% csrf_token %}{{ form.as_p }}<button type="submit">تجهيز القالب ومعاينة الرسالة</button></form>
+    <form method="post" data-manual-destination-form>{% csrf_token %}{{ form.as_p }}<button type="submit" class="lsa-message-action">تجهيز القالب ومعاينة الرسالة</button></form>
     {% if not booking.guest_language_code or booking.guest_language_code != booking.language %}<p>لغة القوالب الافتراضية هي العربية عند غياب لغة مدعومة في الحجز؛ اختر اللغة المناسبة قبل التجهيز.</p>{% endif %}
     <p>لن تُرسل الرسالة أثناء التجهيز. ستراجع النص النهائي والمستلم ثم تؤكد الإرسال بنفسك.</p>
     <p>القوالب الحالية متاحة بالعربية والإنجليزية والفرنسية؛ يمكنك تغيير اللغة قبل التجهيز.</p>
