@@ -166,6 +166,7 @@ def _detail(request, invoice, form=None, send_forms=None):
             else InvoiceReviewForm(
                 initial={
                     **data,
+                    "platform_reference": str(invoice.hostaway_reservation_id),
                     "language": invoice.language,
                     "snapshot_token": snapshot_token(invoice),
                 }
@@ -236,14 +237,10 @@ def invoice_issue(request, invoice_id):
     require_operations_access(request)
     invoice = get_object_or_404(GuestInvoice, pk=invoice_id)
     if not invoice.issued_at:
-        form = InvoiceReviewForm(request.POST)
+        form = InvoiceReviewForm(
+            request.POST, initial={"platform_reference": str(invoice.hostaway_reservation_id)}
+        )
         if not form.is_valid():
-            return _detail(request, invoice, form)
-        # Never allow replacing the platform reference with the internal Hostaway ID.
-        if form.cleaned_data["platform_reference"] == str(invoice.hostaway_reservation_id):
-            form.add_error(
-                "platform_reference", "أدخل مرجع المنصة الذي يعرفه الضيف، وليس رقم Hostaway."
-            )
             return _detail(request, invoice, form)
         try:
             with HostawayClient(max_get_attempts=1, timeout=20) as client:
@@ -252,7 +249,9 @@ def invoice_issue(request, invoice_id):
             invoice.refresh_from_db()
             data = request.POST.copy()
             data["snapshot_token"] = snapshot_token(invoice)
-            form = InvoiceReviewForm(data)
+            form = InvoiceReviewForm(
+                data, initial={"platform_reference": str(invoice.hostaway_reservation_id)}
+            )
             form.is_valid()
             form.add_error(None, exc)
             _audit(request, invoice, "invoice_source_refreshed", "review_required")

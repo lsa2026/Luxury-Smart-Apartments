@@ -17,6 +17,7 @@ from django.views import View
 from django.views.decorators.cache import never_cache
 
 from apps.reservations.models import Reservation
+from apps.reservations.references import booking_number
 from apps.reservations.security import is_rate_limited
 
 from .address_places import account_address_ticket
@@ -200,7 +201,7 @@ def _claim_after_authentication(request: HttpRequest, user: object) -> None:
         messages.success(
             request,
             _("Booking %(reference)s is now saved to your account.")
-            % {"reference": reservation.public_reference},
+            % {"reference": booking_number(reservation)},
         )
 
 

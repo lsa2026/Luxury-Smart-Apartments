@@ -14,7 +14,7 @@
   <section class="lsa-booking-detail__overview" aria-label="ملخص الحجز">
     <div class="lsa-booking-detail__hero">
       <div><span class="lsa-booking-detail__kicker">إدارة الحجز</span><h1>{% if reservation.booking_intent %}{{ reservation.booking_intent.guest_first_name }} {{ reservation.booking_intent.guest_last_name }}{% else %}حجز قائم{% endif %}</h1><p>{{ reservation.property|localized_property_name|default:"شقة غير محددة" }}</p></div>
-      <div class="lsa-booking-detail__hero-status"><span class="lsa-booking-detail__badge">{{ detail_status_label }}</span>{% if invoice.snapshot.platform_reference %}<small>مرجع حجز المنصة: <bdi>{{ invoice.snapshot.platform_reference }}</bdi></small>{% else %}<small>مرجع الحجز: <bdi>{{ reservation.public_reference }}</bdi></small>{% endif %}</div>
+      <div class="lsa-booking-detail__hero-status"><span class="lsa-booking-detail__badge">{{ detail_status_label }}</span><small>رقم الحجز في Hostaway: <bdi>{{ reservation|booking_number|default:"—" }}</bdi></small></div>
     </div>
     <dl class="lsa-booking-detail__facts">
       <div><dt>تاريخ الدخول</dt><dd>{{ reservation.check_in|localized_date }}</dd></div>

@@ -93,7 +93,7 @@
             </span>
             <span>
                 <small>{% trans "Booking number" %}</small>
-                <strong dir="ltr">{{ reservation.public_reference }}</strong>
+                <strong dir="ltr">{{ reservation|booking_number|default:"—" }}</strong>
             </span>
         </div>
         <div class="booking-reference-bar__item">

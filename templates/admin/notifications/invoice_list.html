@@ -53,7 +53,7 @@
     <div class="invoice-records">
       {% for invoice in invoices %}
       <a class="invoice-record" href="{% url 'notifications:invoice_detail' invoice.pk %}">
-        <strong>{{ invoice.snapshot.guest_name }}</strong><span><bdi>{{ invoice.snapshot.platform }}</bdi> · <bdi>{{ invoice.snapshot.platform_reference|default:"مرجع المنصة يحتاج استكمالًا" }}</bdi></span>
+        <strong>{{ invoice.snapshot.guest_name }}</strong><span><bdi>{{ invoice.snapshot.platform }}</bdi> · <bdi>{{ invoice.hostaway_reservation_id }}</bdi></span>
         <span>{% if invoice.issued_at %}صادرة{% else %}مسودة{% endif %}</span><span dir="ltr">{{ invoice.snapshot.total }} {{ invoice.snapshot.currency }}</span>
       </a>{% empty %}<p>لم تُصدر فواتير بعد.</p>{% endfor %}
     </div>

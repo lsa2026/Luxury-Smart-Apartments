@@ -72,7 +72,9 @@ class InvoiceLookupForm(forms.Form):
 
 class InvoiceReviewForm(forms.Form):
     snapshot_token = forms.CharField(widget=forms.HiddenInput, max_length=64)
-    platform_reference = forms.CharField(label="رقم حجز المنصة الظاهر للضيف", max_length=100)
+    platform_reference = forms.CharField(
+        label="رقم الحجز في Hostaway", max_length=100, disabled=True
+    )
     guest_name = forms.CharField(label="اسم الضيف", max_length=160)
     guest_email = forms.EmailField(
         label="البريد الإلكتروني", required=False, widget=forms.EmailInput(attrs={"dir": "ltr"})
@@ -88,7 +90,7 @@ class InvoiceReviewForm(forms.Form):
         choices=[("ar", "العربية"), ("en", "الإنجليزية"), ("fr", "الفرنسية")],
     )
     confirm_details = forms.BooleanField(
-        label="راجعت بيانات الضيف ورقم حجز المنصة ومبلغ الإقامة وأعتمد إصدار الفاتورة."
+        label="راجعت بيانات الضيف ورقم الحجز في Hostaway ومبلغ الإقامة وأعتمد إصدار الفاتورة."
     )
 
     def clean_platform_reference(self):

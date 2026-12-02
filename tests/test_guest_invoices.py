@@ -420,30 +420,30 @@ def url(name, draft=None):
 def test_lookup_retains_only_required_fields(payload):
     snapshot = invoice_snapshot(payload, 88001234)
     assert snapshot["total"] == "1400.00"
-    assert snapshot["platform_reference"] == "1234567890"
+    assert snapshot["platform_reference"] == "88001234"
     assert snapshot["nights"] == 2
     assert "must-not-persist" not in str(snapshot)
     assert "payment_status" not in snapshot
     assert Reservation.objects.count() == 0
 
 
-def test_airbnb_uses_guest_confirmation_not_internal_thread(payload):
+def test_airbnb_uses_hostaway_booking_number_not_channel_code(payload):
     payload["result"].update(
         channelName="Airbnb",
         confirmationCode="HMP2KQ4B44",
         channelReservationId="10450-40160-thread313906227-9586017324",
     )
-    assert invoice_snapshot(payload, 88001234)["platform_reference"] == "HMP2KQ4B44"
+    assert invoice_snapshot(payload, 88001234)["platform_reference"] == "88001234"
 
 
 @pytest.mark.parametrize(
     "reference",
     ["88001234", "10450-40160-thread313906227-9586017324", "10450-40160-2000-9586017324", ""],
 )
-def test_internal_ids_never_substitute_missing_platform_reference(payload, reference):
+def test_channel_composite_ids_never_override_hostaway_booking_number(payload, reference):
     payload["result"]["channelReservationId"] = reference
     payload["result"]["reservationId"] = "internal-not-a-guest-reference"
-    assert invoice_snapshot(payload, 88001234)["platform_reference"] == ""
+    assert invoice_snapshot(payload, 88001234)["platform_reference"] == "88001234"
 
 
 @pytest.mark.parametrize("value", ["NaN", "Infinity", "0", "-10", "1.001", "100000000.00", None])
@@ -502,15 +502,15 @@ def test_prepare_is_read_only_and_preserves_issued_copy(payload, actor):
 
 
 @pytest.mark.parametrize("language", ["ar", "en", "fr"])
-def test_pdf_embedded_fonts_platform_reference_and_no_payment_or_hostaway_id(draft, language):
+def test_pdf_embedded_fonts_hostaway_number_and_no_payment_claim(draft, language):
     invoice = issue_invoice(draft.pk, reviewed(draft, language))
     pdf = PdfReader(BytesIO(invoice.pdf_content))
     assert len(pdf.pages) == 1
     text = pdf.pages[0].extract_text()
-    assert "1234567890" in text
-    assert "88001234" not in text
+    assert "88001234" in text
+    assert "1234567890" not in text
     assert "1400" in text.replace(",", "")
-    assert "Hostaway" not in text
+    assert "Hostaway" in text
     assert "Payment status" not in text
     assert "Statut du paiement" not in text
     assert len(bytes(invoice.pdf_content)) < 1_000_000
@@ -634,9 +634,15 @@ def test_missing_platform_reference_requires_completion(draft):
 
 
 def test_contacts_optional_and_phone_normalized(draft):
-    form = InvoiceReviewForm({**reviewed(draft), "guest_email": "", "guest_phone": ""})
+    form = InvoiceReviewForm(
+        {**reviewed(draft), "guest_email": "", "guest_phone": ""},
+        initial={"platform_reference": "88001234"},
+    )
     assert form.is_valid()
-    form = InvoiceReviewForm({**reviewed(draft), "guest_phone": "0016462817246"})
+    form = InvoiceReviewForm(
+        {**reviewed(draft), "guest_phone": "0016462817246"},
+        initial={"platform_reference": "88001234"},
+    )
     assert form.is_valid() and form.cleaned_data["guest_phone"] == "+16462817246"
 
 

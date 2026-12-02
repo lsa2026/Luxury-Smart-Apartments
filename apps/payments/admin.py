@@ -5,6 +5,7 @@ from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 
 from apps.core.templatetags.presentation import localized_money
+from apps.reservations.references import booking_number
 
 from .models import HostawayFinancialEntry, PaymentAttempt
 
@@ -44,7 +45,7 @@ class PaymentAttemptAdmin(admin.ModelAdmin):
         "created_at",
         "updated_at",
     )
-    list_select_related = ("booking_intent", "modification_request")
+    list_select_related = ("booking_intent__reservation", "modification_request__reservation")
     list_filter = ("status", "provider", "currency", "created_at")
     search_fields = (
         "booking_intent__guest_first_name",
@@ -114,7 +115,7 @@ class PaymentAttemptAdmin(admin.ModelAdmin):
             '<a href="{}">{}</a><br><small dir="ltr">{}</small>',
             url,
             name,
-            intent.public_reference,
+            booking_number(intent) or "—",
         )
 
     @admin.display(description=_("Payment for"))
@@ -136,7 +137,7 @@ class PaymentAttemptAdmin(admin.ModelAdmin):
             '<a href="{}">{}</a><br><small dir="ltr">{}</small>',
             url,
             name,
-            intent.public_reference,
+            booking_number(intent) or "—",
         )
 
     @admin.display(description=_("Modification request"))
@@ -150,7 +151,7 @@ class PaymentAttemptAdmin(admin.ModelAdmin):
         return format_html(
             '<a href="{}" dir="ltr">{}</a>',
             url,
-            obj.modification_request.public_reference,
+            booking_number(obj.modification_request) or "—",
         )
 
     @admin.display(description=_("Amount"))

@@ -221,7 +221,9 @@ def test_accounting_failure_does_not_duplicate_or_erase_actual_booking(monkeypat
     path = f"/reservations/sama/{data['request_id']}/confirm/"
     first = post(path, guest(quote)).json()
     assert first["booking"]["hostaway_created"] is True
-    assert first["booking"]["reservation_reference"] == Reservation.objects.get().public_reference
+    assert first["booking"]["reservation_reference"] == str(
+        Reservation.objects.get().hostaway_reservation_id
+    )
     assert first["booking"]["accounting_result"] == "review_required"
     assert post(path, guest(quote)).json()["code"] == "booked_awaiting_payment"
     assert len(sends) == Reservation.objects.count() == 1

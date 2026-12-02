@@ -215,7 +215,7 @@ def source(source_id):
         MESSAGES[message_type][language] if message_type else "",
         REFUND_COPY[language],
         "",
-        f"{labels[0]}: {booking.public_reference}",
+        f"{labels[0]}: {booking.hostaway_reservation_id}",
         f"{labels[1]}: {property_name}",
         f"{labels[2]}: {booking.check_in.isoformat()}",
         f"{labels[3]}: {booking.check_out.isoformat()}",
