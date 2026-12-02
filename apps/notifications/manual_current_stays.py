@@ -85,7 +85,7 @@ def current_stays(client, *, now=None):
         linked = {}
         identifiers = [row.get("id") for row in rows if type(row.get("id")) is int]
         local_languages = {
-            item.hostaway_reservation_id: item.booking_intent.guest_language
+            item.hostaway_reservation_id: item.booking_intent.language
             for item in Reservation.objects.filter(
                 hostaway_reservation_id__in=identifiers
             ).select_related("booking_intent")
