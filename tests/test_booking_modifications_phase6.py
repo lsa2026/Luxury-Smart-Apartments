@@ -806,7 +806,7 @@ def test_booking_access_uses_generic_error_and_requires_both_values() -> None:
     assert wrong_email.status_code == 400
     content = wrong_email.content.decode()
     assert reservation.booking_intent.guest_email not in content
-    assert str(reservation.hostaway_reservation_id) in content
+    assert str(reservation.hostaway_reservation_id) not in content
     assert client.get(f"/reservations/manage/{reservation.public_reference}/").status_code == 404
 
 
