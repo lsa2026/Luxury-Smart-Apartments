@@ -13,6 +13,7 @@ from apps.accounts.access import operations_access_required
 from apps.integrations.hostaway.client import HostawayClient
 from apps.integrations.hostaway.exceptions import HostawayError
 from apps.notifications import manual_guest_source as source
+from apps.notifications.manual_current_stays import current_stays
 from apps.notifications.manual_guest_forms import MessageComposeForm, MessageSearchForm
 from apps.notifications.manual_guest_search import cursor_token, read_cursor, search
 from apps.notifications.models import ManualGuestMessage
@@ -39,6 +40,12 @@ def _error(request, exc):
 @require_http_methods(["GET", "POST"])
 def message_list(request):
     form = MessageSearchForm(request.POST if request.method == "POST" else None)
+    current, current_error = None, False
+    try:
+        with HostawayClient(max_get_attempts=1, timeout=4) as client:
+            current = current_stays(client)
+    except (ValidationError, HostawayError):
+        current_error = True
     candidates, continuation = None, None
     if request.method == "POST":
         try:
@@ -90,6 +97,8 @@ def message_list(request):
             candidates=candidates,
             continuation=continuation,
             recent=recent,
+            current=current,
+            current_error=current_error,
         ),
     )
 
