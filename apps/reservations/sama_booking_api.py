@@ -16,10 +16,10 @@ from django.utils.crypto import constant_time_compare
 from django.views.decorators.csrf import csrf_exempt
 
 from apps.notifications.services.audit import record_audit
-from apps.notifications.services.ultramsg import send_manual_payment_link_request
 from apps.properties.models import Property
 from apps.reservations.references import booking_number
 
+from . import sama_booking_payment as guest_payment
 from .manual_bookings import (
     create_manual_booking_draft,
     create_manual_booking_in_hostaway,
@@ -78,7 +78,7 @@ def authenticated(method, *, max_body_bytes=8192, availability=None):
 
 def payload(request, fields):
     try:
-        value = json.loads(request.body)
+        value = json.loads(request.body, object_pairs_hook=guest_payment.strict_object)
     except (ValueError, UnicodeError):
         return None
     return value if isinstance(value, dict) and set(value) == set(fields) else None
@@ -119,6 +119,9 @@ def snapshot(draft):
         "hostaway_created": bool(reservation and reservation.hostaway_reservation_id),
         "accounting_result": draft.sama_accounting_result,
         "reservation_reference": booking_number(reservation),
+        "booking_contract_version": guest_payment.current_contract(draft),
+        "language": draft.guest_language,
+        "payment": guest_payment.payment_snapshot(draft, reservation),
     }
 
 
@@ -130,7 +133,8 @@ def health(request):
         capabilities=[
             "prepare",
             "confirm_unpaid",
-            "request_accounting_payment",
+            "confirm_address_payment_link",
+            "complete_created_payment_link",
             "status",
             "guest_context",
             "guest_history",
@@ -138,6 +142,13 @@ def health(request):
             "day_use_availability",
         ]
         + (["guest_invoices"] if getattr(settings, "SAMA_INVOICES_ENABLED", False) else []),
+        booking_contract={
+            "version": guest_payment.VERSION,
+            "billing_address_fields": list(guest_payment.BILLING_FIELDS),
+            "billing_country": "explicit_iso_alpha2",
+            "guest_payment_links_ready": guest_payment.ready(),
+            "legacy": "status_only_except_explicit_created_payment",
+        },
     )
 
 
@@ -202,21 +213,35 @@ def next_availability(request):
 
 @authenticated("POST")
 def prepare(request):
-    data = payload(request, ("request_id", "property_slug", "check_in", "check_out", "guests"))
+    fields = ("request_id", "property_slug", "check_in", "check_out", "guests")
+    data = payload(request, (*fields, "language"))
+    if data is None:
+        data = payload(request, fields)  # Existing v1 requests can only recover their old status.
     if data is None or type(data["guests"]) is not int or not 1 <= data["guests"] <= 20:
+        return response("invalid_request", 400)
+    if any(not isinstance(data[name], str) for name in data if name != "guests"):
         return response("invalid_request", 400)
     try:
         request_id = uuid.UUID(data["request_id"])
     except (ValueError, TypeError, AttributeError):
         return response("invalid_request", 400)
-    fingerprint = hashlib.sha256(
-        json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
+    language = data.get("language")
+    if language is not None and language not in {"ar", "en", "fr"}:
+        return response("invalid_request", 400)
+    try:
+        fingerprint = guest_payment.prepare_fingerprint(data)
+        legacy_fingerprint = guest_payment.prepare_fingerprint(
+            {name: data[name] for name in fields}, legacy=True
+        )
+    except (ValueError, TypeError):
+        return response("invalid_stay", 400)
     existing = draft_for(request_id)
     if existing:
-        if existing.sama_request_fingerprint != fingerprint:
+        if existing.sama_request_fingerprint not in {fingerprint, legacy_fingerprint}:
             return response("idempotency_conflict", 409)
         return response("prepared", booking=snapshot(existing))
+    if language is None:
+        return response("booking_contract_required", 400)
     property_obj = Property.objects.filter(
         slug=data["property_slug"], is_visible=True, hostaway_is_active=True
     ).first()
@@ -242,7 +267,15 @@ def prepare(request):
             draft = result.draft
             draft.sama_request_id = request_id
             draft.sama_request_fingerprint = fingerprint
-            draft.save(update_fields=["sama_request_id", "sama_request_fingerprint", "updated_at"])
+            draft.guest_language = language
+            draft.save(
+                update_fields=[
+                    "sama_request_id",
+                    "sama_request_fingerprint",
+                    "guest_language",
+                    "updated_at",
+                ]
+            )
             record_audit(
                 request=request,
                 action="sama.booking_prepared",
@@ -267,23 +300,29 @@ def status(request, request_id):
 
 @authenticated("POST")
 def confirm(request, request_id):
-    data = payload(
-        request,
-        (
-            "guest_first_name",
-            "guest_last_name",
-            "guest_email",
-            "guest_phone",
-            "accepted_total",
-            "currency",
-            "terms_accepted",
-        ),
-    )
-    if (
-        data is None
-        or data["terms_accepted"] is not True
-        or not isinstance(data["accepted_total"], str)
+    base_fields = {
+        "guest_first_name",
+        "guest_last_name",
+        "guest_email",
+        "guest_phone",
+        "accepted_total",
+        "currency",
+        "terms_accepted",
+    }
+    try:
+        data = json.loads(request.body, object_pairs_hook=guest_payment.strict_object)
+    except (ValueError, UnicodeError):
+        return response("invalid_request", 400)
+    if isinstance(data, dict) and data.get("operation") == "complete_created_payment":
+        return guest_payment.complete_created_payment(request, request_id, data)
+    v2_fields = base_fields | {"contract_version", "billing_address"}
+    if not isinstance(data, dict) or set(data) not in (
+        base_fields,
+        v2_fields,
+        v2_fields | {"guest_language"},
     ):
+        return response("invalid_request", 400)
+    if data["terms_accepted"] is not True or not isinstance(data["accepted_total"], str):
         return response("guest_confirmation_required", 400)
     with transaction.atomic():
         draft = (
@@ -294,16 +333,41 @@ def confirm(request, request_id):
         )
         if draft is None:
             return response("not_found", 404)
+        if guest_payment.current_contract(draft) != guest_payment.VERSION:
+            # Old created stays retain their status, but no old quote or
+            # accounting attempt is adopted by the new payment-link producer.
+            if draft.status == ManualBookingDraft.Status.BOOKED_AWAITING_PAYMENT:
+                return response("booked_awaiting_payment", booking=snapshot(draft))
+            return response("legacy_booking_requires_admin", 409, booking=snapshot(draft))
         if draft.status == ManualBookingDraft.Status.BOOKED_AWAITING_PAYMENT:
             return response("booked_awaiting_payment", booking=snapshot(draft))
         if draft.sama_confirmation_started_at is not None:
             return response("review_required", 409, booking=snapshot(draft))
+        billing = data.get("billing_address")
+        if (
+            data.get("contract_version") != guest_payment.VERSION
+            or not isinstance(billing, dict)
+            or set(billing) != set(guest_payment.BILLING_FIELDS)
+            or any(not isinstance(value, str) for value in billing.values())
+        ):
+            return response("billing_address_required", 400)
+        if any(not isinstance(data[name], str) for name in base_fields - {"terms_accepted"}):
+            return response("invalid_guest_details", 400)
+        language = data.get("guest_language", draft.guest_language)
+        if not isinstance(language, str) or language != draft.guest_language:
+            return response("invalid_guest_details", 400)
         total = format(draft.system_total_price.quantize(Decimal("0.01")), ".2f")
         if data["currency"] != draft.currency or data["accepted_total"] != total:
             return response("price_confirmation_required", 409, booking=snapshot(draft))
-        form = ManualBookingFinalizeForm({**data, "final_total_price": total}, draft=draft)
+        form = ManualBookingFinalizeForm(
+            {**data, **billing, "guest_language": language, "final_total_price": total},
+            draft=draft,
+            require_address=True,
+        )
         if not form.is_valid():
-            return response("invalid_guest_details", 400)
+            return response("invalid_guest_details", 400, invalid_fields=sorted(form.errors))
+        if not guest_payment.ready():
+            return response("guest_payment_link_unavailable", 503)
         result = finalize_manual_booking_draft(
             draft_id=draft.pk, guest_data=form.cleaned_data, final_total_price=Decimal(total)
         )
@@ -316,20 +380,18 @@ def confirm(request, request_id):
     if created.code not in {"created", "already_created"} or created.reservation is None:
         return response("review_required", 409)
     try:
-        payment = send_manual_payment_link_request(reservation_id=created.reservation.pk)
-        payment_code = payment.code
+        guest_payment.queue_new_link(created.reservation)
+        payment_code = "requested"
     except Exception:
         payment_code = "review_required"
     draft.refresh_from_db()
-    draft.sama_accounting_result = payment_code
-    draft.save(update_fields=["sama_accounting_result", "updated_at"])
     request.user = draft.created_by
     record_audit(
         request=request,
         action="sama.booking_created",
         object_type="ManualBookingDraft",
         object_reference=draft.public_reference,
-        summary="Sama created an unpaid stay and requested the accounting payment link.",
+        summary="Sama created an unpaid stay and requested the existing guest payment link.",
         metadata={"source": "sama", "status": payment_code},
     )
     return response("booked_awaiting_payment", booking=snapshot(draft))

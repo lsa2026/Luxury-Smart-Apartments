@@ -44,6 +44,7 @@ jobs:
       - name: Test booking writes on the production database engine
         run: >-
           pytest tests/test_owner_modification_workflow.py
+          tests/test_sama_booking_api.py
           tests/test_workgroup_queue_audit.py
           tests/test_future_telegram_channel_audit.py
           tests/test_ongoing_telegram_channel_audit.py
