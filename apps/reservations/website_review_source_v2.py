@@ -375,11 +375,14 @@ def facts_for_row(row):
             and facts["consent"]["revoked"] is not True
         ),
     )
+    from .references import stay_number
+
+    captured = type(event).objects.get(pk=slot.campaign.origin_event_id)
     values = {
         "guest_name": stay.guest_name,
         "listing_name": getattr(stay.property, "name_" + stay.guest_language, "")
         or stay.property.name_en,
-        "booking_reference": ("AM-" if scenario == "07" else "DU-") + str(stay.pk)[:8],
+        "booking_reference": stay_number(stay, scenario, captured.payload),
         "departure_date": stay.ends_at.astimezone(ZoneInfo(stay.time_zone)).date().isoformat(),
     }
     if not all(isinstance(v, str) and v for v in values.values()):

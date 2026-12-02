@@ -41,7 +41,7 @@ def decorate(rows, *, delivery=False):
     from apps.reservations.references import hostaway_number
 
     for row in rows:
-        row.ui_booking_number = hostaway_number(row.hostaway_reservation_id)
+        row.ui_booking_number = hostaway_number(getattr(row, "hostaway_reservation_id", None))
         row.ui_kind = transaction_label(row)
         row.ui_rate = (
             Decimal(row.allocation_numerator) / Decimal(row.allocation_denominator)

@@ -38,7 +38,7 @@ def modules(scenario):
     return links, domain
 
 
-def _variables(stay, scenario, listing):
+def _variables(stay, scenario, listing, *, display_source=None):
     if scenario not in source.SOURCES or not isinstance(stay, source.SOURCES[scenario][0]):
         raise ValueError
     amount = stay.amount_sar
@@ -57,10 +57,12 @@ def _variables(stay, scenario, listing):
     start, end = (value.astimezone(zone) for value in (stay.starts_at, stay.ends_at))
     if not stay.guest_name or not listing:
         raise ValueError
+    from .references import stay_number
+
     return {
         "guest_name": stay.guest_name,
         "listing_name": listing,
-        "booking_reference": ("AM-" if scenario == "07" else "DU-") + str(stay.pk)[:8],
+        "booking_reference": stay_number(stay, scenario, display_source),
         "amount": f"{amount:.2f}",
         "currency": "SAR",  # This domain is explicitly SAR, never a conversion.
         "arrival_date": start.date().isoformat(),
@@ -73,11 +75,11 @@ def _variables(stay, scenario, listing):
     }
 
 
-def variables(stay, scenario):
+def variables(stay, scenario, *, display_source=None):
     if scenario not in source.SOURCES or not isinstance(stay, source.SOURCES[scenario][0]):
         raise ValueError
     listing = getattr(stay.property, "name_" + stay.guest_language, "") or stay.property.name_en
-    return _variables(stay, scenario, listing)
+    return _variables(stay, scenario, listing, display_source=display_source)
 
 
 def core_variables(event, scenario, *, facts=None):
@@ -91,7 +93,9 @@ def core_variables(event, scenario, *, facts=None):
     event = type(event).objects.select_related("stay__property").get(pk=event.pk)
     if not source.current_core(event.stay, event, source.SOURCES[scenario][4]):
         raise ValueError
-    return _variables(event.stay, scenario, event.payload["listing_name"])
+    return _variables(
+        event.stay, scenario, event.payload["listing_name"], display_source=event.payload
+    )
 
 
 def core_delivered(stay, event, scenario):
@@ -140,7 +144,7 @@ def snapshot(stay, event, scenario, kind, identity):
         ).hexdigest(),
         "recipient_e164": phone,
         "language": stay.guest_language,
-        "variables": variables(stay, scenario),
+        "variables": variables(stay, scenario, display_source=event.payload),
         "financial_identity": identity,
         "source_checked_at": timezone.now().isoformat(),
         "financial_conditions_verified": True,
@@ -265,7 +269,7 @@ def verified_confirmation_fields(event, scenario):
     ):
         raise ValueError("current_collection_unverified")
     return {
-        "variables": variables(event.stay, scenario),
+        "variables": variables(event.stay, scenario, display_source=event.payload),
         "financial_identity": {
             "resource_type": type(event).__name__,
             "event_id": str(event.pk),

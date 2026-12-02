@@ -125,6 +125,11 @@ def capture_event(stay_id):
     event = DayUseCommunicationEvent(stay=stay, revision=revision)
     event.payload = {
         **values,
+        **(
+            {"hostaway_display_reference_version": "hostaway-id-display-1"}
+            if values.get("booking_verified")
+            else {}
+        ),
         "event_type": kind,
         "source_revision": revision,
         "source_event_id": str(event.pk),

@@ -182,11 +182,29 @@ def render_event(event, facts):
     return projected
 
 
-def variables(event, facts):
+def variables(event, facts, *, retained_reference=None):
     from .website_financial_source_v2 import _variables
 
     selected = render_event(event, facts)
-    return _variables(selected.stay, "07", selected.payload["listing_name"])
+    result = _variables(
+        selected.stay, "07", selected.payload["listing_name"], display_source=selected.payload
+    )
+    # This alias is selected only from the authenticated durable Root prepare in policy().
+    # Existing prepared0 docs retain AM; Source20's new docs use the exact Hostaway ID.
+    from .morning_hostaway import booking_state
+    from .references import hostaway_number
+
+    operation = booking_state(selected.stay)
+    number = hostaway_number(operation.get("reservation_id"))
+    legacy = "AM-" + str(selected.stay.pk)[:8]
+    if (
+        operation.get("state") in {"confirmed", "cancelled"}
+        and number
+        and isinstance(retained_reference, str)
+        and retained_reference in {number, legacy}
+    ):
+        result["booking_reference"] = retained_reference
+    return result
 
 
 def policy(event, source_facts, context, **options):
@@ -229,7 +247,10 @@ def policy(event, source_facts, context, **options):
             return None
     else:
         if not isinstance(values, dict) or any(
-            k in values and values[k] != v for k, v in variables(event, fresh).items()
+            k in values and values[k] != v
+            for k, v in variables(
+                event, fresh, retained_reference=values.get("booking_reference")
+            ).items()
         ):
             return None
         if (

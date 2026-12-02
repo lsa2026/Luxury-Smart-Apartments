@@ -66,7 +66,9 @@ def test_single_current_source_locks_and_rechecks_without_business_writes(prepar
     assert value["reservation_revision"] == str(stay.communication_revision)
     assert value["variables"]["amount"] == "500.00"
     assert value["variables"]["currency"] == "SAR"
-    assert value["variables"]["booking_reference"].startswith("AM-" if scenario == "07" else "DU-")
+    assert value["variables"]["booking_reference"] == str(
+        stay.latest_communication_event().payload["hostaway_reservation_id"]
+    )
     assert calls == [
         {"guests": 2, "allow_started": True, "allow_elapsed": scenario == "07", "linked_stay": stay}
     ]

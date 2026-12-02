@@ -212,6 +212,7 @@ class BookingIntentAdmin(ModelAdmin):
         "guest_first_name",
         "guest_last_name",
         "public_reference",
+        "reservation__hostaway_reservation_id",
         "property__name_ar",
         "property__name_en",
     )
