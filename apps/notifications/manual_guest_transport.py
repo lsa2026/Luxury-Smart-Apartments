@@ -55,8 +55,10 @@ def _read(response, limit):
 
 def call(row, operation):
     from . import direct_message_client as direct
-    from .direct_message_ownership import owns
+    from .direct_message_ownership import has_binding, owns
 
+    if has_binding(row) and not owns(row, "guest_manual"):
+        raise ValueError("direct_transport_owner_unverified")
     if owns(row, "guest_manual"):
         value = direct.call(
             "guest_manual", row.pk, "submit" if operation == "dispatch" else operation
@@ -327,6 +329,10 @@ def deliver(request_id):
 
 def import_receipt(request_id, capability):
     row = ManualGuestMessage.objects.get(pk=request_id)
+    from .direct_message_ownership import has_binding
+
+    if has_binding(row):
+        raise ValidationError("Direct messages do not accept Root receipts")
     if source.delivery_channel(row) != "whatsapp":
         raise ValidationError("Email actions do not accept WhatsApp receipts")
     if not isinstance(capability, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,2048}", capability):
@@ -346,6 +352,10 @@ def import_receipt(request_id, capability):
 def record_proof(request_id, proof):
     with transaction.atomic():
         row = ManualGuestMessage.objects.select_for_update().get(pk=request_id)
+        from .direct_message_ownership import has_binding
+
+        if has_binding(row):
+            raise ValidationError("Direct messages do not accept Root receipts")
         if source.delivery_channel(row) != "whatsapp":
             raise ValidationError("Email actions do not accept WhatsApp proofs")
         packet = source.packet(row)

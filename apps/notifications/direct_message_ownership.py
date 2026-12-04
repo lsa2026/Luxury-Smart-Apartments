@@ -40,6 +40,13 @@ def owns(row, source=None):
     )
 
 
+def has_binding(row):
+    """Corrupt or unfamiliar direct metadata must never fall back to Root."""
+    if hasattr(row, "direct_transport"):
+        return row.direct_transport != {}
+    return "direct_transport" in row.receipt
+
+
 def authorize(row, source):
     # Pausing prevents new SEND permission but never transfers back to Root.
     return enabled() and owns(row, source)

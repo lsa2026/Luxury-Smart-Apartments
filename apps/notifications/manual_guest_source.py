@@ -456,11 +456,11 @@ def enabled():
 
 
 def available(row):
-    from .direct_message_ownership import authorize, owns
+    from .direct_message_ownership import authorize, has_binding
 
     return (
         authorize(row, "guest_manual")
-        if owns(row)
+        if has_binding(row)
         else (settings.ADMIN_GUEST_MESSAGES_YCLOUD_ENABLED is True)
     )
 
@@ -581,12 +581,12 @@ def apply_destination(snapshot, destination):
 
 
 def authorization(row, *, current=True, direct=False):
-    from .direct_message_ownership import authorize, owns
+    from .direct_message_ownership import authorize, has_binding
 
     if not (
         authorize(row, "guest_manual")
         if direct
-        else (settings.ADMIN_GUEST_MESSAGES_YCLOUD_ENABLED is True and not owns(row))
+        else (settings.ADMIN_GUEST_MESSAGES_YCLOUD_ENABLED is True and not has_binding(row))
     ):
         raise ValidationError("Manual dispatch is disabled")
     if current:

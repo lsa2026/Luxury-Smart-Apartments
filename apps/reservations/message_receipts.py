@@ -303,6 +303,8 @@ def reconcile(
     physical_frames=None,
     initial_validation=None,
 ):
+    if relay.WebsiteMessageRelay.objects.filter(pk=row_id).exclude(direct_transport={}).exists():
+        raise ValueError("direct_transport_owner_mismatch")
     # This capability is independently authenticated by19. It never reuses or
     # promotes a source READ capability to write authority.
     proof = (

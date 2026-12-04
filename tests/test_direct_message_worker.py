@@ -90,6 +90,15 @@ def test_old_uncertain_and_manual_sent_payment_are_never_claimed(fresh, direct_e
     assert row.state == "uncertain" and row.direct_transport == {}
 
 
+def test_root_receipt_path_rejects_direct_owner_before_any_root_get(fresh, direct_enabled):  # noqa: F811
+    from apps.reservations import message_receipts
+
+    row = journal(fresh[1])
+    with patch.object(message_receipts, "fetch", side_effect=AssertionError("Root called")):
+        with pytest.raises(ValueError, match="owner_mismatch"):
+            message_receipts.reconcile(row.pk, "synthetic", "synthetic")
+
+
 def test_receipt_remains_importable_while_producer_paused(fresh, direct_enabled, settings):  # noqa: F811
     _, request = fresh
     row = journal(request)

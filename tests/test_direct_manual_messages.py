@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import pytest
 from django.core import mail
+from django.core.exceptions import ValidationError
 from django.test import Client
 
 from apps.notifications import direct_message_client as carrier
@@ -120,6 +121,9 @@ def test_manual_preview_current_and_result_on_existing_endpoints(
         confirmed = current("guest_manual", str(row.pk))
         assert confirmed["facts"]["reviewed_preview"] == row.preview
         assert len(confirmed["facts"]["reviewed_preview"]) == 13
+        with patch.object(transport.httpx, "Client", side_effect=AssertionError("Root called")):
+            with pytest.raises(ValidationError, match="Root receipts"):
+                transport.import_receipt(row.pk, "a" * 64)
         admitted = snapshot(business_id=str(row.pk), content_sha256=row.preview["content_digest"])
         with patch.object(carrier, "call", return_value=admitted):
             assert transport.deliver(row.pk) == "accepted"
@@ -182,3 +186,15 @@ def test_timeout_is_unknown_and_retry_does_not_fallback_or_resubmit(
             assert transport.deliver(row.pk) == "unknown"
             assert transport.deliver(row.pk) == "unknown"
             assert outbound.call_count == 1
+
+
+def test_invalid_owned_metadata_never_falls_back_to_root(owner, provider, direct_settings):
+    row = source.create(SimpleNamespace(user=owner), 88001234, "ar", "house_rules", client=provider)
+    row.receipt["direct_transport"]["owner"] = "unverified"
+    row.save(update_fields=["receipt"])
+    assert not source.available(row)
+    with patch.object(transport.httpx, "Client", side_effect=AssertionError("Root called")):
+        with pytest.raises(ValueError, match="owner_unverified"):
+            transport.call(row, "preview")
+    with pytest.raises(ValidationError, match="disabled"):
+        source.authorization(row, current=False)
