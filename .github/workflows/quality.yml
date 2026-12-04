@@ -112,6 +112,7 @@ jobs:
           tests/test_contact_workspace.py
           tests/test_contact_draft_api.py
           tests/test_contact_translation.py
+          tests/test_contact_turnstile.py
           tests/test_contact_inbox_navigation.py
           tests/test_sama_booking_api.py
           tests/test_sama_day_use_availability.py

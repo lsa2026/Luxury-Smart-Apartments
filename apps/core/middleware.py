@@ -199,6 +199,13 @@ class SecurityHeadersMiddleware:
         script_sources = ["'self'", f"'nonce-{request.csp_nonce}'"]
         connect_sources = ["'self'"]
         frame_sources = ["'self'"]
+        if (
+            settings.CONTACT_TURNSTILE_ENABLED
+            and request.resolver_match is not None
+            and request.resolver_match.view_name == "core:contact"
+        ):
+            script_sources.append("https://challenges.cloudflare.com")
+            frame_sources.append("https://challenges.cloudflare.com")
         google_image_sources: list[str] = []
         if getattr(request, "_public_osm_embed", False):
             frame_sources.append("https://www.openstreetmap.org")

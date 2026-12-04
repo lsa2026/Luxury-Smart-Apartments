@@ -16,6 +16,7 @@ from apps.properties.models import Property, PropertyImage
 from apps.reservations.forms import AvailabilitySearchForm, ReservationAccessForm
 from apps.reservations.security import is_rate_limited
 
+from . import contact_challenge
 from .forms import ContactForm
 from .guest_documents import PRIVACY_TITLES, UI, document_language, guest_documents
 from .models import ContactMessage, FAQItem, SiteInterfaceImage, SitePage, SiteSetting
@@ -199,6 +200,7 @@ class ContactView(View):
     def _context(form: ContactForm, **extra: object) -> dict[str, object]:
         return {
             "contact_form": form,
+            "contact_challenge": contact_challenge.widget_context(),
             "page": get_object_or_404(
                 SitePage,
                 slug="contact",
@@ -237,6 +239,14 @@ class ContactView(View):
                 "core/contact.html",
                 self._context(form),
                 status=400,
+            )
+        challenge_error = contact_challenge.verify(request.POST.get("cf-turnstile-response", ""))
+        if challenge_error:
+            return render(
+                request,
+                "core/contact.html",
+                self._context(form, challenge_error=contact_challenge.message(challenge_error)),
+                status=503 if challenge_error == "unavailable" else 400,
             )
         with transaction.atomic():
             contact_message = ContactMessage.objects.create(
