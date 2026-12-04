@@ -1,4 +1,5 @@
 import json
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from django.test import RequestFactory
@@ -79,3 +80,23 @@ def test_size_and_method_are_bounded(settings):
         "/existing-source/", secure=True, HTTP_AUTHORIZATION="Bearer " + KEY
     )
     assert source_view(value).status_code == 405
+
+
+@pytest.mark.parametrize("delta,expected", [(-1, False), (0, True), (1, True)])
+def test_shared_future_rollout_barrier_has_exact_boundary(settings, monkeypatch, delta, expected):
+    at = datetime(2026, 12, 4, 12, tzinfo=UTC)
+    settings.N8N_WEBSITE_MESSAGE_KEY = KEY
+    settings.N8N_WEBSITE_MESSAGES_ENABLED = True
+    settings.N8N_WEBSITE_MESSAGES_CUTOVER_AT = at.isoformat()
+    monkeypatch.setattr(auth.timezone, "now", lambda: at + timedelta(microseconds=delta))
+    assert auth.enabled() is expected
+    # Historical callbacks authenticate even before the new admission barrier.
+    assert source_view(request()).status_code == 200
+
+
+@pytest.mark.parametrize("value", ["invalid", "2026-12-04T12:00:00", None])
+def test_malformed_or_naive_rollout_barrier_fails_closed(settings, value):
+    settings.N8N_WEBSITE_MESSAGE_KEY = KEY
+    settings.N8N_WEBSITE_MESSAGES_ENABLED = True
+    settings.N8N_WEBSITE_MESSAGES_CUTOVER_AT = value
+    assert auth.enabled() is False

@@ -5,7 +5,9 @@ from functools import wraps
 
 from django.conf import settings
 from django.http import JsonResponse
+from django.utils import timezone
 from django.utils.crypto import constant_time_compare
+from django.utils.dateparse import parse_datetime
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.debug import sensitive_variables
 
@@ -16,7 +18,16 @@ def configured():
 
 
 def enabled():
-    return configured() and getattr(settings, "N8N_WEBSITE_MESSAGES_ENABLED", False) is True
+    if not configured() or getattr(settings, "N8N_WEBSITE_MESSAGES_ENABLED", False) is not True:
+        return False
+    raw = getattr(settings, "N8N_WEBSITE_MESSAGES_CUTOVER_AT", "")
+    if raw == "":
+        return True
+    try:
+        at = parse_datetime(raw)
+        return bool(at and timezone.is_aware(at) and timezone.now() >= at)
+    except (ValueError, TypeError):
+        return False
 
 
 def response(code, status):

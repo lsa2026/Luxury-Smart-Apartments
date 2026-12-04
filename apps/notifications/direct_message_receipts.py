@@ -53,7 +53,11 @@ def record_relay(result):
     from apps.reservations.message_relay_models import WebsiteMessageRelay
 
     row = WebsiteMessageRelay.objects.select_for_update().get(pk=result["business_id"])
-    if not owner.owns(row) or len(result.get("request_id", "")) > 128:
+    if (
+        not owner.owns(row)
+        or row.message_type == "source_update"
+        or len(result.get("request_id", "")) > 128
+    ):
         raise ValueError("direct_result_owner_mismatch")
     value = _store(row.direct_transport, result, str(row.pk))
     if row.request_id not in {"", value["request_id"]}:

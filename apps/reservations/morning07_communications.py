@@ -150,6 +150,10 @@ def capture_event(stay_id):
     )
     if marked:
         event.payload["morning_source_version"] = "unified-morning-2"
+        from apps.notifications.direct_message_auth import enabled as direct_enabled
+
+        if direct_enabled():
+            event.payload["direct_message_transport_version"] = "site01-direct-n8n-1"
     event.save()
     MorningCommunicationEvent.objects.filter(stay=stay, state="pending").exclude(
         pk=event.pk

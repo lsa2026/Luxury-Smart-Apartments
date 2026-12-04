@@ -26,6 +26,7 @@ ADMIN_GUEST_MESSAGES_YCLOUD_ENABLED = env.bool("ADMIN_GUEST_MESSAGES_YCLOUD_ENAB
 # Direct n8n messaging is independently closed until the coordinated release.
 N8N_WEBSITE_MESSAGE_KEY = env("N8N_WEBSITE_MESSAGE_KEY", default="")
 N8N_WEBSITE_MESSAGES_ENABLED = env.bool("N8N_WEBSITE_MESSAGES_ENABLED", default=False)
+N8N_WEBSITE_MESSAGES_CUTOVER_AT = env("N8N_WEBSITE_MESSAGES_CUTOVER_AT", default="")
 LOYALTY_ENABLED = env.bool("LOYALTY_ENABLED", default=False)
 LOYALTY_LAUNCH_AT = env("LOYALTY_LAUNCH_AT", default="")
 # Stage-nine interfaces remain closed until a separately approved launch.

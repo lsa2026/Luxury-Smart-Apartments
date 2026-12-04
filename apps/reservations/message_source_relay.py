@@ -353,8 +353,13 @@ def current_event(row):
 def forward_due(*, client=None, limit=1):
     from apps.notifications.direct_message_worker import forward_due as direct_due
 
+    from .morning07_source_update import forward_direct_due
+
+    projections = forward_direct_due(client=client, limit=limit)
     direct_count = direct_due(client=client, limit=limit)
     direct_result = {"direct_processed": direct_count} if direct_count else {}
+    if projections:
+        direct_result["direct_projections"] = projections
     from .morning07_retry_wake import forward_due as forward_morning_wakes
 
     wakes = forward_morning_wakes(client=client, limit=limit)
@@ -495,15 +500,7 @@ def forward_due(*, client=None, limit=1):
             else RELAY_URL
         )
         try:
-            if client is None:
-                with httpx.Client(
-                    timeout=httpx.Timeout(40, connect=5), follow_redirects=False
-                ) as remote:
-                    reply = remote.post(
-                        target_url, json=envelope, headers={READ_HEADER: capability}
-                    )
-            else:
-                reply = client.post(target_url, json=envelope, headers={READ_HEADER: capability})
+            reply = post_source(target_url, envelope, capability, client=client)
             body = reply.json() if reply.status_code in {200, 202} else {}
             if row.message_type == "source_update":
                 from .morning07_source_update import valid_ack
@@ -557,3 +554,10 @@ def forward_due(*, client=None, limit=1):
                 payment_request_source.alert(row.payment_request_delivery_id, state)
             break  # One network attempt per default worker round, including held.
     return {"accepted": accepted, **direct_result}
+
+
+def post_source(target_url, envelope, capability, *, client=None):
+    if client is not None:
+        return client.post(target_url, json=envelope, headers={READ_HEADER: capability})
+    with httpx.Client(timeout=httpx.Timeout(40, connect=5), follow_redirects=False) as remote:
+        return remote.post(target_url, json=envelope, headers={READ_HEADER: capability})

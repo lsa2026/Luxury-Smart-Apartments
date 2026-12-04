@@ -14,7 +14,9 @@ def forward_due(*, client=None, limit=1):
         return 0
     from apps.reservations.message_relay_models import WebsiteMessageRelay
 
-    rows = WebsiteMessageRelay.objects.filter(direct_transport__owner="n8n_ycloud")
+    rows = WebsiteMessageRelay.objects.filter(direct_transport__owner="n8n_ycloud").exclude(
+        message_type="source_update"
+    )
     processed = 0
     # Status recovery never reposts. It also handles a callback or n8n commit
     # that arrived after a lost submission response, using the same business ID.
