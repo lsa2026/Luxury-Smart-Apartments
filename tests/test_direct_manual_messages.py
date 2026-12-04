@@ -113,9 +113,13 @@ def test_manual_preview_current_and_result_on_existing_endpoints(
         )
         assert response.status_code == 200, response.content
         assert response.json()["facts"]["action_state"] == "preview"
+        assert response.json()["facts"]["reviewed_preview"] is None
         assert len(response.json()) == 13
         with patch("apps.notifications.tasks.send_manual_guest_message_task.delay"):
             transport.confirm(row.pk, SimpleNamespace(user=owner))
+        confirmed = current("guest_manual", str(row.pk))
+        assert confirmed["facts"]["reviewed_preview"] == row.preview
+        assert len(confirmed["facts"]["reviewed_preview"]) == 13
         admitted = snapshot(business_id=str(row.pk), content_sha256=row.preview["content_digest"])
         with patch.object(carrier, "call", return_value=admitted):
             assert transport.deliver(row.pk) == "accepted"

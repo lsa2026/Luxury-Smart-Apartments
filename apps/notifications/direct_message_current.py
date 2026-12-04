@@ -192,11 +192,17 @@ def manual(business_id):
         return packet("guest_manual", business_id, state="blocked", reason="direct_owner_or_pause")
     document = source.document(row, direct=True)
     basis = document["packet"]
+    reviewed = copy.deepcopy(row.preview) if row.confirmed_at else None
+    if reviewed and isinstance(reviewed.get("media"), dict):
+        # The reviewed descriptor participates in preview_ref. Private bytes
+        # remain in the Site preview; the transport ledger stores no file data.
+        reviewed["media"].pop("content_base64", None)
     facts = {
         "contract_version": "site01-direct-manual-facts-1",
         "packet": basis,
         "authorization": document["authorization"],
         "action_state": document["action_state"],
+        "reviewed_preview": reviewed,
         "delivery_channel": source.delivery_channel(row),
         "recipient_email": document.get("recipient_email"),
         "recipient_e164": document["recipient_e164"],
