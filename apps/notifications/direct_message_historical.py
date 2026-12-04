@@ -149,7 +149,11 @@ def record(packet, *, manual=False):
             failure_observed=bool(row.receipt.get("failure_observed"))
             or times["failed"] is not None,
         )
-        row.status = selected(times) or _state(value)
+        row.status = selected(times) or {
+            "known_failed": "failed",
+            "exhausted": "failed",
+            "blocked": "rejected",
+        }.get(value["state"], value["state"])
         row.save(update_fields=["receipt", "status", "updated_at"])
         return str(row.pk)
 

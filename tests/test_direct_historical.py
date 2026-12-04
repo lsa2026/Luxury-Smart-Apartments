@@ -218,6 +218,20 @@ def test_retired_manual_status_uses_original_action_and_never_dispatches(owner, 
     with patch.object(manual_source, "verify_current", side_effect=AssertionError("new claim")):
         assert manual_transport.deliver(row.pk) == "pending"
     identity = history.manual_identity(row)
+    unknown = {
+        "contract_version": history.RESULT,
+        "source": "guest_manual",
+        "identity": identity,
+        "result": snapshot(
+            request_id=identity["request_id"],
+            business_id=None,
+            state="unknown",
+            history=[physical(state="uncertain", provider_id=None)],
+        ),
+    }
+    assert post("/reservations/sama/admin-guest-message-record/", unknown).status_code == 200
+    row.refresh_from_db()
+    assert row.status == "unknown" and not ownership.has_binding(row)
     value = packet(identity, source="guest_manual", status="read")
     with patch("apps.notifications.direct_message_client.call", return_value=value) as outbound:
         checked = manual_transport.refresh(row.pk)
