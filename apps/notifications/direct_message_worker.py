@@ -96,8 +96,14 @@ def forward_due(*, client=None, limit=1):
                         update_fields=["direct_transport", "state", "reason", "updated_at"]
                     )
         except Exception:
-            WebsiteMessageRelay.objects.filter(pk=row.pk, state="forwarding").update(
+            changed = WebsiteMessageRelay.objects.filter(pk=row.pk, state="forwarding").update(
                 state="uncertain", reason="direct_submit_unverified", updated_at=timezone.now()
             )
+            if changed and row.payment_request_delivery_id:
+                from apps.payments.payment_request_source import alert
+
+                # Preserve the existing once-per-delivery operations email.
+                # An uncertain submit never grants a replay or proves payment.
+                alert(row.payment_request_delivery_id, "uncertain")
         processed += 1
     return processed

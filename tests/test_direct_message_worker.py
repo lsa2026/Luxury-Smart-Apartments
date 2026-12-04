@@ -63,11 +63,15 @@ def test_timeout_reconciles_status_only_same_business(fresh, direct_enabled):  #
             raise httpx.ReadTimeout("synthetic lost response")
         return httpx.Response(200, json=snapshot(business_id=str(row.pk)))
 
-    with httpx.Client(transport=httpx.MockTransport(n8n)) as remote:
+    with (
+        httpx.Client(transport=httpx.MockTransport(n8n)) as remote,
+        patch("apps.payments.payment_request_source.alert") as alert,
+    ):
         worker.forward_due(client=remote)
         row.refresh_from_db()
         assert row.state == "uncertain"
         worker.forward_due(client=remote)
+    alert.assert_called_once_with(row.payment_request_delivery_id, "uncertain")
     assert calls == ["submit", "status"]
     row.refresh_from_db()
     assert row.state == "accepted" and row.direct_transport["result"]["send_success"] is False
