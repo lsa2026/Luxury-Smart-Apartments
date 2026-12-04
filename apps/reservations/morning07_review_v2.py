@@ -1,5 +1,6 @@
 """Recipient presentations of the existing campaign/three permanent review slots."""
 
+from django.conf import settings
 from django.utils import timezone
 
 from . import morning07_resources_v2 as resources
@@ -52,7 +53,7 @@ def register(slot, stay):
     epoch = life["recipient_epoch"]
     if not marked(slot) or timezone.now() >= slot.expires_at or closed_or_unknown(slot):
         return None
-    row, _ = WebsiteMessageRelay.objects.get_or_create(
+    row, created = WebsiteMessageRelay.objects.get_or_create(
         scenario="07",
         financial=False,
         event_id=slot.pk,
@@ -69,10 +70,13 @@ def register(slot, stay):
             "expires_at": slot.expires_at,
         },
     )
+    from apps.notifications.direct_message_ownership import mark_new_relay
+
+    mark_new_relay(row, "morning07", created=created)
     return row
 
 
-def facts_for_row(row, *, render_source_event_id=None, prepared_at_epoch=None):
+def facts_for_row(row, *, render_source_event_id=None, prepared_at_epoch=None, direct_binding=None):
     stay = reviews.locked_stay("07", row.stay_id)
     slot = (
         reviews.WebsiteReviewSlot.objects.select_for_update()
@@ -89,7 +93,11 @@ def facts_for_row(row, *, render_source_event_id=None, prepared_at_epoch=None):
     now = timezone.now()
     if (
         not marked(slot)
-        or not reviews.enabled()
+        or not (
+            getattr(settings, "MESSAGE_REVIEW_SOURCE_V2_ENABLED", False) is True
+            if direct_binding is not None
+            else reviews.enabled()
+        )
         or stay.status == "cancelled"
         or not reviews.payment_eligible(stay, "07")
         or now >= slot.expires_at
@@ -103,7 +111,9 @@ def facts_for_row(row, *, render_source_event_id=None, prepared_at_epoch=None):
         schedule[slot.step] if slot.step < 3 else end
     ):
         raise ValueError("s07_review_original_schedule_changed")
-    result = reviews.source.base_facts(stay, event, "07", row.job_sha256, row.message_type)
+    result = reviews.source.base_facts(
+        stay, event, "07", row.job_sha256, row.message_type, direct=direct_binding is not None
+    )
     result.update(
         available=True,
         source_family="lsa07_review",
@@ -124,6 +134,7 @@ def facts_for_row(row, *, render_source_event_id=None, prepared_at_epoch=None):
         kind=row.message_type,
         render_source_event_id=render_source_event_id,
         prepared_at_epoch=prepared_at_epoch,
+        direct_binding=direct_binding,
     )
     if (
         result["job_sha256"] != row.job_sha256
@@ -138,7 +149,11 @@ def facts_for_row(row, *, render_source_event_id=None, prepared_at_epoch=None):
         review_scope=scope,
         domain_authorized=slot.not_before <= now
         and result["legacy_state"] == "not_attempted"
-        and (not closed_or_unknown(slot) or own_failed_binding_readable(slot, row))
+        and (
+            direct_readable(slot, row)
+            if direct_binding is not None
+            else (not closed_or_unknown(slot) or own_failed_binding_readable(slot, row))
+        )
         and result["consent"].get("revoked") is not True,
     )
     from .references import stay_number
@@ -180,10 +195,31 @@ def facts_for_row(row, *, render_source_event_id=None, prepared_at_epoch=None):
         resource_binding=result["resource_binding"],
         render_source_event_id=result["render_source_event_id"],
     )
-    from .message_receipts import projected_expectation
+    if direct_binding is None:
+        from .message_receipts import projected_expectation
 
-    result["receipt_expectation"] = projected_expectation(result)
+        result["receipt_expectation"] = projected_expectation(result)
     return event, reviews.source.scoped_facts(result)
+
+
+def direct_readable(slot, row):
+    # Existing Root-owned/campaign evidence is retained locally, never queried
+    # through Root. A separate presentation cannot reopen a used campaign slot.
+    if closed_or_unknown(slot):
+        return False
+    for sibling in WebsiteMessageRelay.objects.filter(scenario="07", event_id=slot.pk):
+        value = sibling.direct_transport.get("result", {})
+        if (
+            sibling.pk != row.pk
+            and value.get("total_attempts", 0)
+            and (
+                value.get("send_success") or value.get("state") not in {"known_failed", "exhausted"}
+            )
+        ):
+            return False
+        if sibling.pk == row.pk and (value.get("delivered") or value.get("read")):
+            return False
+    return True  # Canonical n8n attempt/manager/unknown rules remain mandatory.
 
 
 def consume(expectation, slot):

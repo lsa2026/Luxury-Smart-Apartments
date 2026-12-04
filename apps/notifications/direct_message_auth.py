@@ -1,0 +1,63 @@
+"""Dedicated Site/n8n message credential; never accepts the SAMA key."""
+
+import re
+from functools import wraps
+
+from django.conf import settings
+from django.http import JsonResponse
+from django.utils.crypto import constant_time_compare
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.debug import sensitive_variables
+
+
+def configured():
+    value = getattr(settings, "N8N_WEBSITE_MESSAGE_KEY", "")
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def enabled():
+    return configured() and getattr(settings, "N8N_WEBSITE_MESSAGES_ENABLED", False) is True
+
+
+def response(code, status):
+    result = JsonResponse({"code": code}, status=status)
+    result["Cache-Control"] = "private, no-store, max-age=0"
+    return result
+
+
+def authenticated(method="POST", *, max_body_bytes=65536):
+    """Authentication only. A current business/actor decision remains mandatory.
+
+    Historical status/receipt access is independent of the producer enable flag.
+    The existing endpoint's direct-mode branch applies this decorator; this does
+    not add a new endpoint or extend loyalty/SAMA credentials.
+    """
+
+    def decorate(view):
+        @csrf_exempt
+        @wraps(view)
+        @sensitive_variables()
+        def secured(request, *args, **kwargs):
+            if not configured():
+                return response("direct_message_unconfigured", 503)
+            if not request.is_secure():
+                return response("https_required", 403)
+            supplied = request.headers.get("Authorization", "")
+            expected = "Bearer " + settings.N8N_WEBSITE_MESSAGE_KEY
+            if not isinstance(supplied, str) or not constant_time_compare(supplied, expected):
+                return response("unauthorized", 401)
+            if request.method != method:
+                return response("method_not_allowed", 405)
+            if request.GET or (
+                method == "POST"
+                and (
+                    request.content_type != "application/json" or len(request.body) > max_body_bytes
+                )
+            ):
+                return response("invalid_request", 400)
+            request._disable_google_integrations = True
+            return view(request, *args, **kwargs)
+
+        return secured
+
+    return decorate

@@ -60,6 +60,12 @@ def enabled():
     )
 
 
+def producer_enabled():
+    from apps.notifications.direct_message_auth import enabled as direct_enabled
+
+    return enabled() or direct_enabled()
+
+
 def register_event(event, scenario, *, financial=False):
     """Called in the source capture transaction, not from a caller's locator."""
     if scenario == "07" and not financial:
@@ -345,27 +351,31 @@ def current_event(row):
 
 @sensitive_variables()
 def forward_due(*, client=None, limit=1):
+    from apps.notifications.direct_message_worker import forward_due as direct_due
+
+    direct_count = direct_due(client=client, limit=limit)
+    direct_result = {"direct_processed": direct_count} if direct_count else {}
     from .morning07_retry_wake import forward_due as forward_morning_wakes
 
     wakes = forward_morning_wakes(client=client, limit=limit)
     if wakes:
-        return {"accepted": 0, "s07_retry_wakes": wakes}
+        return {"accepted": 0, "s07_retry_wakes": wakes, **direct_result}
     from .website_retry_wake import forward_due as forward_website_wakes
 
     website_wakes = forward_website_wakes(client=client, limit=limit)
     if website_wakes:
-        return {"accepted": 0, "website_followup_wakes": website_wakes}
+        return {"accepted": 0, "website_followup_wakes": website_wakes, **direct_result}
 
     from apps.payments import payment_request_source
 
     from . import extension_checkout_source_v2 as extension
     from . import website_review_source_v2 as reviews
 
-    scopes = (["07", "08"] if enabled() else []) + (["02"] if extension.enabled() else [])
-    if payment_request_source.enabled():
+    scopes = (["07", "08"] if enabled() else []) + (["02"] if extension.legacy_enabled() else [])
+    if payment_request_source.legacy_enabled():
         scopes.append("01")
     if not scopes:
-        return {"accepted": 0}
+        return {"accepted": 0, **direct_result}
     accepted = 0
     examined = set()
     budget = min(max(limit, 0), 3)
@@ -374,7 +384,10 @@ def forward_due(*, client=None, limit=1):
 
         pending = (
             WebsiteMessageRelay.objects.filter(
-                state="pending", not_before__lte=timezone.now(), scenario__in=scopes
+                state="pending",
+                not_before__lte=timezone.now(),
+                scenario__in=scopes,
+                direct_transport={},
             )
             .exclude(
                 reason__in=["deferred_before_claim:" + reason for reason in DEFERRED_REASONS],
@@ -543,4 +556,4 @@ def forward_due(*, client=None, limit=1):
             if row.scenario == "01" and state in {"held", "uncertain"}:
                 payment_request_source.alert(row.payment_request_delivery_id, state)
             break  # One network attempt per default worker round, including held.
-    return {"accepted": accepted}
+    return {"accepted": accepted, **direct_result}

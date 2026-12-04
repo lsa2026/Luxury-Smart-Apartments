@@ -20,6 +20,8 @@ from django.utils.crypto import constant_time_compare
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.debug import sensitive_variables
 
+from apps.notifications.direct_message_api import record_mode
+
 from . import message_source_authorization as source
 from . import message_source_relay as relay
 from .message_receipt_models import WebsiteMessageExpectation
@@ -861,6 +863,7 @@ def initial_binding_relay(request_id, binding_ref, capability, *, proof=None):
 
 @csrf_exempt  # No cookie/session authority. Only one-request backend proof capability.
 @sensitive_variables()
+@record_mode("relay")
 def receipt(request):
     from . import morning07_attempt_http as morning_attempts
     from . import payment_initial_validation as initial

@@ -249,9 +249,24 @@ def consume(
     day_use_payment_event_id=None,
     telegram_stay_message=None,
     website_message_expectation=None,
+    direct_source_relay=None,
 ):
     """One send permit only. Lost preflight responses MUST NOT trigger a provider POST."""
-    if website_message_expectation is not None:
+    if direct_source_relay is not None:
+        if row.channel != "ycloud" or any(
+            value is not None
+            for value in (
+                proof,
+                exclude_legacy,
+                morning_stay,
+                day_use_stay,
+                day_use_payment_event_id,
+                telegram_stay_message,
+                website_message_expectation,
+            )
+        ):
+            raise ValidationError("direct_invitation_permit_conflict")
+    elif website_message_expectation is not None:
         if row.channel != "ycloud" or any(
             value is not None
             for value in (
@@ -275,7 +290,12 @@ def consume(
             raise ValidationError("ticket_mismatch")
     if row.phone != phone:
         raise ValidationError("phone_changed")
-    if website_message_expectation is not None:
+    if direct_source_relay is not None:
+        from apps.reservations.morning07_booking_invitation import validate_direct_permit
+
+        validate_direct_permit(row, direct_source_relay, phone)
+        booking = None
+    elif website_message_expectation is not None:
         from apps.reservations.website_loyalty_source_v2 import validate_permit
 
         validate_permit(row, website_message_expectation, phone)

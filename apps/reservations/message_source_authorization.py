@@ -18,6 +18,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.debug import sensitive_variables
 
 from apps.core.phone_numbers import InvalidPhoneNumber, normalize_phone_number
+from apps.notifications.direct_message_api import current_mode
 
 from . import (
     day_use08_communications,
@@ -246,7 +247,7 @@ def current_core(stay, event, comms):
     )
 
 
-def base_facts(stay, event, scenario, locator, purpose, *, financial=False):
+def base_facts(stay, event, scenario, locator, purpose, *, financial=False, direct=False):
     phone = normalize_phone_number(stay.guest_phone)
     event_kind = "payment" if financial else "core"
     canonical_purpose = PURPOSES[purpose]
@@ -288,9 +289,10 @@ def base_facts(stay, event, scenario, locator, purpose, *, financial=False):
         "blockers": (["customer_messaging_withdrawn"] if consent["revoked"] is True else [])
         + ["render_policy_unverified", "human_takeover_requires_owner_ledger"],
     }
-    from .message_receipts import projected_expectation
+    if not direct:
+        from .message_receipts import projected_expectation
 
-    result["receipt_expectation"] = projected_expectation(result)
+        result["receipt_expectation"] = projected_expectation(result)
     return result
 
 
@@ -490,6 +492,7 @@ def payment_facts(stay, event, scenario, locator, payments):
 
 @csrf_exempt  # Authenticated by an existing per-event READ capability, never a cookie.
 @sensitive_variables()
+@current_mode("morning07")
 def source_authorization(request, *, scenario, financial=False):
     request._disable_google_integrations = True
     stays, events, pay_events, _attempts, comms, payments = SOURCES[scenario]

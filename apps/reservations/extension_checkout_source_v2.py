@@ -18,6 +18,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.debug import sensitive_variables
 
 from apps.core.phone_numbers import normalize_phone_number
+from apps.notifications.direct_message_api import current_mode
 from apps.properties.models import Property
 
 from . import message_source_authorization as source
@@ -51,6 +52,12 @@ def cutover():
 
 
 def enabled():
+    from apps.notifications.direct_message_auth import enabled as direct_enabled
+
+    return direct_enabled() or legacy_enabled()
+
+
+def legacy_enabled():
     return bool(
         getattr(settings, "MESSAGE_EXTENSION_SOURCE_V2_ENABLED", False)
         and getattr(settings, "MESSAGE_SOURCE_V2_ENABLED", False)
@@ -246,7 +253,7 @@ def register_event(event):
         state["effective_checkout_at"],
         state["timezone"],
     )
-    WebsiteMessageRelay.objects.get_or_create(
+    row, created = WebsiteMessageRelay.objects.get_or_create(
         scenario=SCENARIO,
         financial=False,
         event_id=event.pk,
@@ -260,14 +267,13 @@ def register_event(event):
             "expires_at": end,
         },
     )
+    from apps.notifications.direct_message_ownership import mark_new_relay
+
+    mark_new_relay(row, "extension_checkout", created=created)
 
 
 @sensitive_variables()
-def facts_for_row(row):
-    from . import website_attempts
-    from .message_receipt_models import WebsiteMessageExpectation
-    from .message_receipts import projected_expectation
-
+def facts_for_row(row, *, direct=False):
     event, extension, context, phone, key, due, end = current_basis(row.event_id)
     if (
         row.scenario != SCENARIO
@@ -279,23 +285,34 @@ def facts_for_row(row):
         or row.source_occurred_at != event.created_at
         or row.not_before != due
         or row.expires_at != end
-        or cutover() is None
-        or event.created_at < cutover()
+        or (not direct and (cutover() is None or event.created_at < cutover()))
     ):
         raise ValueError("extension_source_journal_changed")
     terminal = str(context["terminal_hostaway_reservation_id"])
     local_end = end.astimezone(ZoneInfo(context["timezone"]))
     contact = context["communication_snapshot"]
-    prior_attempt = (
-        WebsiteMessageExpectation.objects.filter(
-            relay__scenario=SCENARIO,
-            relay__stay_id=extension.chain_id,
-            relay__job_sha256=row.job_sha256,
-            attempts_claimed__gt=0,
+    if direct:
+        from apps.notifications.direct_message_ownership import authorize
+
+        current_transport = authorize(row, "extension_checkout")
+        prior_attempt = False  # Ownership audit/direct ledger owns physical history.
+    else:
+        from . import website_attempts
+        from .message_receipt_models import WebsiteMessageExpectation
+
+        current_transport = legacy_enabled() and (
+            row.state in {"pending", "forwarding"} or website_attempts.bound_current(row)
         )
-        .exclude(relay=row)
-        .exists()
-    )
+        prior_attempt = (
+            WebsiteMessageExpectation.objects.filter(
+                relay__scenario=SCENARIO,
+                relay__stay_id=extension.chain_id,
+                relay__job_sha256=row.job_sha256,
+                attempts_claimed__gt=0,
+            )
+            .exclude(relay=row)
+            .exists()
+        )
     facts = {
         "contract_version": "yc19-source-facts-1",
         "source_family": FAMILY,
@@ -324,10 +341,7 @@ def facts_for_row(row):
         "current_source_verified": True,
         "current_source_cancelled": False,
         "domain_authorized": bool(
-            enabled()
-            and due <= timezone.now() < end
-            and (row.state in {"pending", "forwarding"} or website_attempts.bound_current(row))
-            and not prior_attempt
+            current_transport and due <= timezone.now() < end and not prior_attempt
         ),
         "legacy_state": "unknown",
         "legacy_history_owner": "source20",
@@ -349,10 +363,15 @@ def facts_for_row(row):
             "timezone": context["timezone"],
             "timezone_display": context["timezone"],
         },
-        "blockers": ["legacy_history_requires_source20", "human_control_requires_owner_ledger"],
+        "blockers": []
+        if direct
+        else ["legacy_history_requires_source20", "human_control_requires_owner_ledger"],
     }
-    facts["receipt_expectation"] = projected_expectation(facts)
-    website_attempts.mark_facts(row, facts)
+    if not direct:
+        from .message_receipts import projected_expectation
+
+        facts["receipt_expectation"] = projected_expectation(facts)
+        website_attempts.mark_facts(row, facts)
     return event, source.scoped_facts(facts)
 
 
@@ -411,6 +430,7 @@ def policy_from_source(event, facts, context):
 
 @csrf_exempt
 @sensitive_variables()
+@current_mode("extension_checkout")
 def authorization(request):
     import json
 
@@ -419,7 +439,7 @@ def authorization(request):
     request._disable_google_integrations = True
     capability = request.META.pop("HTTP_X_LSA_EXTENSION_TOKEN", "")
     request.__dict__.pop("headers", None)
-    if not enabled():
+    if not legacy_enabled():
         return source.response({"code": "unavailable"}, 404)
     if request.method != "POST":
         return source.response({"code": "method_not_allowed"}, 405)

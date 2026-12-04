@@ -102,6 +102,11 @@ def deliver(row):
             status=state,
             error_code="" if accepted else "manual_email_outcome_unknown",
             receipt={
+                **(
+                    {"direct_transport": row.receipt["direct_transport"]}
+                    if "direct_transport" in row.receipt
+                    else {}
+                ),
                 "transport": "email",
                 "email_delivery_id": str(delivery.pk),
                 "attempts_claimed": 1,

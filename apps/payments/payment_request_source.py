@@ -19,6 +19,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.debug import sensitive_variables
 
 from apps.core.phone_numbers import normalize_phone_number
+from apps.notifications.direct_message_api import current_mode
 from apps.properties.models import Property
 from apps.reservations import message_source_authorization as source
 from apps.reservations.message_relay_models import WebsiteMessageRelay
@@ -47,14 +48,28 @@ def cutover():
 
 
 def configured():
-    return bool(getattr(settings, "MESSAGE_PAYMENT_REQUEST_SOURCE_V2_ENABLED", False) and cutover())
+    from apps.notifications.direct_message_auth import enabled as direct_enabled
+
+    return bool(
+        (direct_enabled() or getattr(settings, "MESSAGE_PAYMENT_REQUEST_SOURCE_V2_ENABLED", False))
+        and cutover()
+    )
 
 
 def enabled():
+    from apps.notifications.direct_message_auth import enabled as direct_enabled
+
+    return direct_enabled() or legacy_enabled()
+
+
+def legacy_enabled():
     from apps.reservations.message_source_relay import enabled as relay_enabled
 
     return (
-        configured() and getattr(settings, "MESSAGE_SOURCE_V2_ENABLED", False) and relay_enabled()
+        getattr(settings, "MESSAGE_PAYMENT_REQUEST_SOURCE_V2_ENABLED", False)
+        and cutover()
+        and getattr(settings, "MESSAGE_SOURCE_V2_ENABLED", False)
+        and relay_enabled()
     )
 
 
@@ -405,12 +420,13 @@ def register(delivery_id):
         )
         delivery.status, delivery.error_code = "ycloud", ""
         delivery.save(update_fields=["status", "error_code"])
+        from apps.notifications.direct_message_ownership import mark_new_relay
+
+        mark_new_relay(row, "payment_request", created=True)
         return {"status": "ycloud", "relay_ref": str(row.pk)}
 
 
-def facts_for_row(row):
-    from apps.reservations import website_attempts
-
+def facts_for_row(row, *, direct=False):
     delivery, request, reservation = _locked(row.payment_request_delivery_id)
     binding, phone, values = _basis(delivery, request, reservation)
     kind, purpose = KINDS[delivery.kind]
@@ -429,16 +445,23 @@ def facts_for_row(row):
         or row.expires_at <= timezone.now()
     ):
         raise ValueError("payment_journal_changed")
-    current = (
-        enabled()
-        and cutover() <= delivery.created_at <= timezone.now() < row.expires_at
-        and (
-            row.state in {"pending", "forwarding"}
-            and delivery.status == "ycloud"
-            and not delivery.provider_message_id
-            or website_attempts.bound_current(row)
+    if direct:
+        from apps.notifications.direct_message_ownership import authorize
+
+        current = authorize(row, "payment_request")
+    else:
+        from apps.reservations import website_attempts
+
+        current = (
+            legacy_enabled()
+            and cutover() <= delivery.created_at <= timezone.now() < row.expires_at
+            and (
+                row.state in {"pending", "forwarding"}
+                and delivery.status == "ycloud"
+                and not delivery.provider_message_id
+                or website_attempts.bound_current(row)
+            )
         )
-    )
     facts = {
         "contract_version": "yc19-source-facts-1",
         "available": True,
@@ -474,7 +497,7 @@ def facts_for_row(row):
         "source_binding_sha256": row.source_binding_sha256,
         "financial_conditions_verified": True,
         "variables": values,
-        "blockers": ["human_takeover_requires_owner_ledger"],
+        "blockers": [] if direct else ["human_takeover_requires_owner_ledger"],
     }
     context_keys = (
         "scenario",
@@ -501,10 +524,11 @@ def facts_for_row(row):
         preflight_status="ready",
         values=values,
     )
-    from apps.reservations.message_receipts import projected_expectation
+    if not direct:
+        from apps.reservations.message_receipts import projected_expectation
 
-    facts["receipt_expectation"] = projected_expectation(facts)
-    website_attempts.mark_facts(row, facts)
+        facts["receipt_expectation"] = projected_expectation(facts)
+        website_attempts.mark_facts(row, facts)
     return delivery, source.scoped_facts(facts)
 
 
@@ -549,11 +573,12 @@ def read_capability(row):
 
 @csrf_exempt
 @sensitive_variables()
+@current_mode("payment_request")
 def authorization(request):
     request._disable_google_integrations = True
     capability = request.META.pop("HTTP_X_LSA_PAYMENT_REQUEST_TOKEN", "")
     request.__dict__.pop("headers", None)
-    if not enabled():
+    if not legacy_enabled():
         return source.response({"code": "unavailable"}, 404)
     if request.method != "POST":
         return source.response({"code": "method_not_allowed"}, 405)
