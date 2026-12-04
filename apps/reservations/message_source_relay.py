@@ -360,6 +360,10 @@ def forward_due(*, client=None, limit=1):
     direct_result = {"direct_processed": direct_count} if direct_count else {}
     if projections:
         direct_result["direct_projections"] = projections
+    from apps.notifications.direct_message_auth import legacy_retired
+
+    if legacy_retired():
+        return {"accepted": 0, **direct_result}
     from .morning07_retry_wake import forward_due as forward_morning_wakes
 
     wakes = forward_morning_wakes(client=client, limit=limit)

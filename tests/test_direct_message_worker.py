@@ -90,6 +90,26 @@ def test_old_uncertain_and_manual_sent_payment_are_never_claimed(fresh, direct_e
     assert row.state == "uncertain" and row.direct_transport == {}
 
 
+def test_cutover_does_not_forward_old_pending_or_retry_wakes(fresh, settings):
+    from apps.reservations import message_source_relay
+
+    settings.N8N_WEBSITE_MESSAGES_ENABLED = False
+    row = journal(fresh[1])
+    settings.N8N_WEBSITE_MESSAGES_CUTOVER_AT = "2020-01-01T00:00:00Z"
+    with (
+        patch("apps.reservations.morning07_source_update.forward_direct_due", return_value=0),
+        patch("apps.reservations.morning07_retry_wake.forward_due") as morning_wake,
+        patch("apps.reservations.website_retry_wake.forward_due") as website_wake,
+        patch.object(message_source_relay, "post_source") as legacy_send,
+    ):
+        assert message_source_relay.forward_due() == {"accepted": 0}
+    morning_wake.assert_not_called()
+    website_wake.assert_not_called()
+    legacy_send.assert_not_called()
+    row.refresh_from_db()
+    assert row.state == "pending" and row.direct_transport == {} and row.request_id == ""
+
+
 def test_root_receipt_path_rejects_direct_owner_before_any_root_get(fresh, direct_enabled):  # noqa: F811
     from apps.reservations import message_receipts
 

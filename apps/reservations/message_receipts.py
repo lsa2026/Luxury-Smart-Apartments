@@ -126,6 +126,10 @@ def fetch(
     physical_after=None,
     initial_validation=False,
 ):
+    from apps.notifications.direct_message_auth import legacy_retired
+
+    if legacy_retired():
+        raise ValueError("legacy_transport_retired")
     view = "render-source" if render_source else "content"
     path = (
         f"/v1/automation/prepared-intents/{request_id}/{view}/"
@@ -305,6 +309,20 @@ def reconcile(
 ):
     if relay.WebsiteMessageRelay.objects.filter(pk=row_id).exclude(direct_transport={}).exists():
         raise ValueError("direct_transport_owner_mismatch")
+    from apps.notifications.direct_message_auth import legacy_retired
+
+    if legacy_retired():
+        from apps.notifications.direct_message_historical import refresh as historical_refresh
+
+        prior = WebsiteMessageExpectation.objects.select_related("relay").get(
+            request_id=request_id, relay_id=row_id
+        )
+        if expected_binding is not None and prior.identity.get("binding_ref") != expected_binding:
+            raise ValueError("historical_binding_mismatch")
+        historical_source = {"01": "payment_request", "02": "extension_checkout", "07": "morning07"}
+        historical_refresh(historical_source[prior.relay.scenario], row_id)
+        prior.refresh_from_db()
+        return prior.state
     # This capability is independently authenticated by19. It never reuses or
     # promotes a source READ capability to write authority.
     proof = (

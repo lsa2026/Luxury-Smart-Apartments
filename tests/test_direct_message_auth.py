@@ -100,3 +100,25 @@ def test_malformed_or_naive_rollout_barrier_fails_closed(settings, value):
     settings.N8N_WEBSITE_MESSAGES_ENABLED = True
     settings.N8N_WEBSITE_MESSAGES_CUTOVER_AT = value
     assert auth.enabled() is False
+
+
+@pytest.mark.parametrize("delta,retired", [(-1, False), (0, True), (1, True)])
+def test_old_transport_does_not_resume_when_new_producer_paused(
+    settings, monkeypatch, delta, retired
+):
+    at = datetime(2026, 12, 4, 12, tzinfo=UTC)
+    settings.N8N_WEBSITE_MESSAGE_KEY = ""
+    settings.N8N_WEBSITE_MESSAGES_ENABLED = False
+    settings.N8N_WEBSITE_MESSAGES_CUTOVER_AT = at.isoformat()
+    monkeypatch.setattr(auth.timezone, "now", lambda: at + timedelta(microseconds=delta))
+    assert auth.enabled() is False
+    assert auth.legacy_retired() is retired
+
+
+def test_retired_legacy_receipt_fetch_never_opens_root_connection(settings, monkeypatch):
+    from apps.reservations import message_receipts
+
+    settings.N8N_WEBSITE_MESSAGES_CUTOVER_AT = "2026-12-04T00:00:00Z"
+    monkeypatch.setattr(auth.timezone, "now", lambda: datetime(2026, 12, 4, 12, tzinfo=UTC))
+    with pytest.raises(ValueError, match="legacy_transport_retired"):
+        message_receipts.fetch("synthetic-old-rid", "synthetic-not-a-capability")

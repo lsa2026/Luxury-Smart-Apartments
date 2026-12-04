@@ -30,6 +30,20 @@ def enabled():
         return False
 
 
+def legacy_retired():
+    """The applied production barrier survives producer pause/key removal.
+
+    Old rows retain their owner and evidence, but cannot start another Root
+    operation after cutover. Historical status uses the n8n read-only bridge.
+    """
+    raw = getattr(settings, "N8N_WEBSITE_MESSAGES_CUTOVER_AT", "")
+    try:
+        at = parse_datetime(raw) if raw else None
+        return bool(at and timezone.is_aware(at) and timezone.now() >= at)
+    except (ValueError, TypeError):
+        return False
+
+
 def response(code, status):
     result = JsonResponse({"code": code}, status=status)
     result["Cache-Control"] = "private, no-store, max-age=0"

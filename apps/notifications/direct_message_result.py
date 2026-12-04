@@ -66,7 +66,7 @@ def observations(history):
     return [o for physical in history for o in physical["observations"]]
 
 
-def validate(value, business_id):
+def validate(value, business_id, *, historical=False):
     if (
         not isinstance(value, dict)
         or set(value) != KEYS
@@ -90,12 +90,17 @@ def validate(value, business_id):
     if value["next_action_at"] is not None:
         _time(value["next_action_at"])
     seen_attempts, seen_events = set(), set()
+    previous_ordinal = 0
     for ordinal, physical in enumerate(value["history"], 1):
         if (
             not isinstance(physical, dict)
             or set(physical) != PHYSICAL
             or type(physical["ordinal"]) is not int
-            or physical["ordinal"] != ordinal
+            or (
+                physical["ordinal"] <= previous_ordinal
+                if historical
+                else physical["ordinal"] != ordinal
+            )
             or not _text(physical["attempt_ref"])
             or not _text(physical["external_id"])
             or physical["attempt_ref"] in seen_attempts
@@ -111,6 +116,7 @@ def validate(value, business_id):
             )
         ):
             raise ValueError("direct_physical_invalid")
+        previous_ordinal = physical["ordinal"]
         if physical["http_status"] is not None and (
             type(physical["http_status"]) is not int or not 100 <= physical["http_status"] <= 599
         ):
@@ -158,11 +164,11 @@ def validate(value, business_id):
     return copy.deepcopy(value)
 
 
-def merge(previous, incoming, business_id):
-    result = validate(incoming, business_id)
+def merge(previous, incoming, business_id, *, historical=False):
+    result = validate(incoming, business_id, historical=historical)
     if not previous:
         return result
-    previous = validate(previous, business_id)
+    previous = validate(previous, business_id, historical=historical)
     if any(previous[k] != result[k] for k in ("request_id", "business_id", "content_sha256")):
         raise ValueError("direct_binding_changed")
     physical = {p["ordinal"]: copy.deepcopy(p) for p in previous["history"]}
@@ -211,10 +217,10 @@ def merge(previous, incoming, business_id):
     elif obs:
         latest = max(obs, key=lambda o: (o["observed_at_epoch"], o["status"] == "failed"))
         latest_ordinal = max(p["ordinal"] for p in result["history"] if latest in p["observations"])
-        if latest_ordinal == result["total_attempts"]:
+        if latest_ordinal == result["history"][-1]["ordinal"]:
             result["state"] = (
                 "sent"
                 if latest["status"] == "sent"
                 else ("exhausted" if result["state"] == "exhausted" else "known_failed")
             )
-    return validate(result, business_id)
+    return validate(result, business_id, historical=historical)

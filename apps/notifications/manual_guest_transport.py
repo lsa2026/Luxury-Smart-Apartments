@@ -64,6 +64,12 @@ def call(row, operation):
             "guest_manual", row.pk, "submit" if operation == "dispatch" else operation
         )
         return direct.preview_payload(value) if operation == "preview" else value
+    from .direct_message_auth import legacy_retired
+
+    if legacy_retired():
+        raise ValidationError(
+            "Legacy transport is retired; this action is retained for status only."
+        )
     with httpx.Client(timeout=httpx.Timeout(35, connect=3), follow_redirects=False) as client:
         with client.stream(
             "POST",
@@ -333,6 +339,13 @@ def import_receipt(request_id, capability):
 
     if has_binding(row):
         raise ValidationError("Direct messages do not accept Root receipts")
+    from .direct_message_auth import legacy_retired
+
+    if legacy_retired():
+        from .direct_message_historical import refresh as historical_refresh
+
+        historical_refresh("guest_manual", row.pk)
+        return ManualGuestMessage.objects.get(pk=row.pk)
     if source.delivery_channel(row) != "whatsapp":
         raise ValidationError("Email actions do not accept WhatsApp receipts")
     if not isinstance(capability, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,2048}", capability):
@@ -552,6 +565,13 @@ def refresh(request_id):
         from .direct_message_receipts import record_manual
 
         record_manual(call(row, "status"))
+    elif source.delivery_channel(row) == "whatsapp" and row.confirmed_at:
+        from .direct_message_auth import legacy_retired
+
+        if legacy_retired():
+            from .direct_message_historical import refresh as historical_refresh
+
+            historical_refresh("guest_manual", row.pk)
     # Receipt worker callbacks import authenticated proofs independently. This
     # button reloads their durable result; it never performs another dispatch.
     return ManualGuestMessage.objects.get(pk=request_id)

@@ -70,6 +70,7 @@ def test_morning_core_current_and_retained_personal_context(marked, settings, la
     assert before["context"]["language"] == language
     assert before["facts"]["recipient_epoch"]
     assert before["facts"]["legacy_state"] == "not_attempted"
+    assert before["facts"]["legacy_not_attempted"] is True
     assert "receipt_expectation" not in before["facts"]
     old_name = before["context"]["values"]["guest_name"]
     core_tests.update(stay, guest_name="Synthetic newer personal name")

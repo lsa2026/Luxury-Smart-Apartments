@@ -15,6 +15,7 @@ from .direct_message_auth import authenticated, response
 
 CURRENT = "site01-direct-source-1"
 RESULT = "yc20-direct-result-1"
+HISTORICAL = "yc20-direct-historical-result-1"
 PDF = "site01-direct-pdf-render-1"
 
 
@@ -84,7 +85,7 @@ def record_mode(kind):
         @wraps(legacy_view)
         def view(request, *args, **kwargs):
             data = read_body(request)
-            if not data or data.get("contract_version") != RESULT:
+            if not data or data.get("contract_version") not in {RESULT, HISTORICAL}:
                 return legacy_view(request, *args, **kwargs)
             return authenticated(max_body_bytes=1_000_000)(record_view)(request, data, kind)
 
@@ -99,7 +100,13 @@ def record_view(request, data, kind):
     from .direct_message_receipts import record_manual, record_relay
 
     try:
-        value = (record_manual if kind == "manual" else record_relay)(data)
+        if data.get("contract_version") == HISTORICAL:
+            from .direct_message_historical import record
+
+            business_id = record(data, manual=kind == "manual")
+        else:
+            value = (record_manual if kind == "manual" else record_relay)(data)
+            business_id = value["business_id"]
     except (ValidationError, ValueError, KeyError, TypeError, ObjectDoesNotExist):
         return response("direct_receipt_unverified", 409)
     except Exception:
@@ -107,7 +114,7 @@ def record_view(request, data, kind):
     return json_response(
         {
             "contract_version": "site01-direct-recorded-1",
-            "business_id": value["business_id"],
+            "business_id": business_id,
             "recorded": True,
         }
     )
@@ -116,7 +123,7 @@ def record_view(request, data, kind):
 def current_view(request, data, expected_source):
     if (
         set(data) != {"contract_version", "source", "business_id", "read_mode"}
-        or data["read_mode"] != "current"
+        or data["read_mode"] not in {"current", "historical_identity"}
         or data["source"] != expected_source
     ):
         return response("invalid_request", 400)
@@ -125,7 +132,19 @@ def current_view(request, data, expected_source):
     except (ValueError, TypeError, AttributeError):
         return response("invalid_request", 400)
     try:
-        value = source.current(expected_source, identifier)
+        if data["read_mode"] == "historical_identity":
+            from django.core.exceptions import ObjectDoesNotExist
+
+            from .direct_message_historical import identity
+
+            try:
+                value = identity(expected_source, identifier)
+            except (LookupError, ObjectDoesNotExist):
+                return response("historical_identity_not_found", 404)
+            except (ValidationError, ValueError, KeyError, TypeError):
+                return response("historical_identity_unverified", 409)
+        else:
+            value = source.current(expected_source, identifier)
     except (ValidationError, ValueError, KeyError, TypeError, HyperPayCheckoutError):
         value = source.packet(
             expected_source,

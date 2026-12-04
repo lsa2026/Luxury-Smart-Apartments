@@ -164,6 +164,7 @@ def current(source, business_id):
         # source-owned relay. n8n's own physical ledger remains the sole authority
         # for current accepted/unknown/sent attempts, including lost callbacks.
         facts["legacy_state"] = "not_attempted"
+        facts["legacy_not_attempted"] = True
         now = timezone.now()
         due = parse_datetime(facts["not_before"])
         end = parse_datetime(facts["expires_at"])
