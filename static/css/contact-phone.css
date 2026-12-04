@@ -22,3 +22,4 @@
 @media (max-width: 600px) {
     .contact-phone { grid-template-columns: minmax(0, 1fr); }
 }
+.contact-security-check { min-width: 0; margin-block: 1rem; }

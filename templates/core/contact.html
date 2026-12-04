@@ -2,7 +2,7 @@
 {% load i18n presentation static %}
 {% block title %}{{ page|localized_page_title }} | Luxury Smart Apartments{% endblock %}
 {% block meta_description %}{{ page|localized_field:"meta_description" }}{% endblock %}
-{% block extra_head %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/contact-phone.css' %}"><script src="{% static 'js/contact-phone.js' %}" defer></script>{% endblock %}
+{% block extra_head %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/contact-phone.css' %}"><script src="{% static 'js/contact-phone.js' %}" defer></script>{% if contact_challenge.enabled and contact_challenge.available %}<script nonce="{{ request.csp_nonce }}" src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>{% endif %}{% endblock %}
 {% block content %}
 <header class="page-hero page-hero--compact">
     <div class="container">
@@ -75,6 +75,7 @@
         <h2>{% trans "Contact us" %}</h2>
         {% if rate_limited %}<div class="alert alert--error" role="alert">{% trans "Too many messages were sent. Please wait and try again." %}</div>{% endif %}
         {% if contact_form.errors %}<div class="form-error-summary" role="alert" tabindex="-1"><strong>{% trans "Please correct the highlighted fields." %}</strong></div>{% endif %}
+        {% if challenge_error %}<div class="alert alert--error" role="alert">{{ challenge_error }}</div>{% elif contact_challenge.error %}<div class="alert alert--error" role="alert">{{ contact_challenge.error }}</div>{% endif %}
         <form method="post" novalidate data-submit-once>
             {% csrf_token %}<div class="honeypot" aria-hidden="true">{{ contact_form.website }}</div>
             {% for field in contact_form.visible_fields %}
@@ -101,7 +102,13 @@
                 </div>
                 {% endif %}
             {% endfor %}
-            <button class="button" type="submit">{% trans "Send message" %}</button>
+            {% if contact_challenge.enabled and contact_challenge.available %}
+            <div class="contact-security-check">
+                <div class="cf-turnstile" data-sitekey="{{ contact_challenge.site_key }}" data-action="contact" data-language="{{ current_language_code }}" data-size="compact" data-theme="light"></div>
+                <noscript><p class="form-error">{{ contact_challenge.noscript }}</p></noscript>
+            </div>
+            {% endif %}
+            <button class="button" type="submit"{% if contact_challenge.enabled and not contact_challenge.available %} disabled{% endif %}>{% trans "Send message" %}</button>
         </form>
     </div>
 </section>

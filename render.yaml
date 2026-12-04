@@ -279,7 +279,7 @@ services:
       - key: BOOKING_NOTIFICATION_EMAIL_ENABLED
         value: "True"
       - key: CONTACT_NOTIFICATION_EMAIL_ENABLED
-        value: "True"
+        value: "false"
       - key: MODIFICATION_NOTIFICATION_EMAIL_ENABLED
         value: "True"
       - key: EMAIL_TASK_SCHEDULE_ENABLED
@@ -545,7 +545,7 @@ services:
       - key: BOOKING_NOTIFICATION_EMAIL_ENABLED
         value: "True"
       - key: CONTACT_NOTIFICATION_EMAIL_ENABLED
-        value: "True"
+        value: "false"
       - key: MODIFICATION_NOTIFICATION_EMAIL_ENABLED
         value: "True"
       - key: EMAIL_TASK_SCHEDULE_ENABLED
