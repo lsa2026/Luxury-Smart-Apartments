@@ -117,6 +117,10 @@ def current(source, business_id):
                 source_ref=row.job_sha256,
                 revision=row.revision,
             )
+        from apps.reservations.message_receipt_models import WebsiteMessageExpectation
+
+        if WebsiteMessageExpectation.objects.filter(relay=row).exists():
+            raise ValueError("direct_legacy_binding_present")
         if source == "payment_request":
             from apps.payments.payment_request_source import facts_for_row
 
@@ -156,6 +160,10 @@ def current(source, business_id):
 
             facts, context = facts_for_row(row)
         facts["source_relay_ref"] = str(row.pk)
+        # This asserts only the absence of a LEGACY binding on this new,
+        # source-owned relay. n8n's own physical ledger remains the sole authority
+        # for current accepted/unknown/sent attempts, including lost callbacks.
+        facts["legacy_state"] = "not_attempted"
         now = timezone.now()
         due = parse_datetime(facts["not_before"])
         end = parse_datetime(facts["expires_at"])

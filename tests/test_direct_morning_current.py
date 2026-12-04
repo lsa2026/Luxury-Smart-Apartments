@@ -69,6 +69,7 @@ def test_morning_core_current_and_retained_personal_context(marked, settings, la
     assert before["state"] == "ready", before
     assert before["context"]["language"] == language
     assert before["facts"]["recipient_epoch"]
+    assert before["facts"]["legacy_state"] == "not_attempted"
     assert "receipt_expectation" not in before["facts"]
     old_name = before["context"]["values"]["guest_name"]
     core_tests.update(stay, guest_name="Synthetic newer personal name")
@@ -76,6 +77,31 @@ def test_morning_core_current_and_retained_personal_context(marked, settings, la
     assert second["state"] == "ready"
     assert second["context"]["values"]["guest_name"] == old_name
     assert second["facts"]["latest_data_event_id"] != before["facts"]["latest_data_event_id"]
+
+
+def test_legacy_binding_cannot_be_presented_as_pristine_direct(marked, settings):
+    from django.utils import timezone
+
+    from apps.reservations.message_receipt_models import WebsiteMessageExpectation
+
+    _, _, rows = marked
+    row = rows["house_rules"]
+    enable(settings)
+    with transaction.atomic():
+        mark_new_relay(row, "morning07", created=True)
+    WebsiteMessageExpectation.objects.create(
+        relay=row,
+        request_id="synthetic-old-unknown",
+        prepare_ref="a" * 64,
+        identity={},
+        render_policy_ref="synthetic-old-policy",
+        prepared_at_epoch=int(timezone.now().timestamp()),
+        state="uncertain",
+        attempts_claimed=1,
+    )
+    value = read(row).json()
+    assert value["state"] == "source_changed" and not value["facts"]
+    assert WebsiteMessageExpectation.objects.get(relay=row).state == "uncertain"
 
 
 def test_morning_financial_resources_keep_actual_source_identity(source, settings):
