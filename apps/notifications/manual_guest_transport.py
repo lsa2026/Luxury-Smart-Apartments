@@ -260,6 +260,11 @@ def deliver(request_id):
         )
         if row.status != "pending" or not row.confirmed_at:
             return row.status
+        from .direct_message_auth import legacy_retired
+        from .direct_message_ownership import has_binding
+
+        if legacy_retired() and not has_binding(row):
+            return row.status  # Retain old queued action; do not adopt or claim it.
         if not source.available(row):
             row.status, row.error_code = "cancelled", "manual_dispatch_disabled"
             row.save(update_fields=["status", "error_code", "updated_at"])

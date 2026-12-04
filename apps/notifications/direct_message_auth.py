@@ -44,6 +44,11 @@ def legacy_retired():
         return False
 
 
+def new_rows_are_direct():
+    """Assign newly inserted rows during a pause; this grants no SEND."""
+    return enabled() or legacy_retired()
+
+
 def response(code, status):
     result = JsonResponse({"code": code}, status=status)
     result["Cache-Control"] = "private, no-store, max-age=0"

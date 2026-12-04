@@ -118,12 +118,12 @@ def read_facts(stay, event, locator):
 
 def register(event):
     """Future capture hook only; deliberately unused by the current producer."""
-    from apps.notifications.direct_message_auth import enabled as direct_enabled
+    from apps.notifications.direct_message_auth import new_rows_are_direct
 
     from .message_source_relay import enabled
 
     direct = event.payload.get("direct_message_transport_version") == DIRECT
-    if not enabled() and not (direct and direct_enabled()):
+    if not enabled() and not (direct and new_rows_are_direct()):
         return None
     facts = read_facts(event.stay, event, source.sha(key(event)))
     if facts is None:

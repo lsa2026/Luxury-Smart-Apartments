@@ -3,7 +3,7 @@
 from django.db import transaction
 from django.utils import timezone
 
-from .direct_message_auth import enabled
+from .direct_message_auth import enabled, new_rows_are_direct
 
 VERSION = "site01-direct-ownership-1"
 OWNER = "n8n_ycloud"
@@ -59,7 +59,7 @@ def mark_new_relay(row, source, *, created):
     Existing rows require a separate audited transfer, which this entry point
     deliberately does not implement. Caller retains its original domain locks.
     """
-    if created is not True or not enabled():
+    if created is not True or not new_rows_are_direct():
         return False
     from apps.reservations.message_receipt_models import WebsiteMessageExpectation
     from apps.reservations.message_relay_models import WebsiteMessageRelay
@@ -83,7 +83,7 @@ def mark_new_relay(row, source, *, created):
 
 def mark_new_manual(row, *, created):
     """Called in the administrative action creation transaction, never a scan."""
-    if created is not True or not enabled():
+    if created is not True or not new_rows_are_direct():
         return False
     if row.status != "draft" or row.preview or row.confirmed_at or row.receipt:
         raise ValueError("existing_manual_action_not_adopted")

@@ -494,6 +494,9 @@ def payment_facts(stay, event, scenario, locator, payments):
 @sensitive_variables()
 @current_mode("morning07")
 def source_authorization(request, *, scenario, financial=False):
+    from apps.notifications.direct_message_auth import legacy_retired
+
+    retired = legacy_retired()
     request._disable_google_integrations = True
     stays, events, pay_events, _attempts, comms, payments = SOURCES[scenario]
     header = (
@@ -522,7 +525,7 @@ def source_authorization(request, *, scenario, financial=False):
         locator = body["job_sha256"]
     except (ValueError, TypeError):
         return response({"code": "invalid_request"}, 400)
-    if scenario == "07":
+    if scenario == "07" and not retired:
         from .morning07_attempt_http import read_source
 
         try:
@@ -585,6 +588,21 @@ def source_authorization(request, *, scenario, financial=False):
             valid = valid and stay.ends_at > timezone.now()
             if not valid:
                 return response({"code": "stale"}, 409)
+            if retired:
+                from .morning07_source_update import read_facts
+
+                data_only = (
+                    read_facts(stay, event, locator) if scenario == "07" and not financial else None
+                )
+                if (
+                    data_only
+                    and data_only.get("source_message_type") == "source_update"
+                    and data_only.get("source_update_authorized") is True
+                    and data_only.get("domain_authorized") is False
+                    and data_only.get("dispatch_allowed") is False
+                ):
+                    return response(data_only)
+                return response({"code": "legacy_transport_retired"}, 409)
             facts = (
                 payment_facts(stay, event, scenario, locator, payments)
                 if financial

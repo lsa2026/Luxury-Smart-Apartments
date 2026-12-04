@@ -58,6 +58,19 @@ def test_new_ownership_is_durable_and_pause_does_not_fallback(enabled, settings)
     assert not ownership.authorize(row, "payment_request")
 
 
+def test_new_rows_during_applied_cutover_pause_do_not_return_to_old_owner(settings):
+    settings.N8N_WEBSITE_MESSAGES_ENABLED = False
+    settings.N8N_WEBSITE_MESSAGE_KEY = ""
+    settings.N8N_WEBSITE_MESSAGES_CUTOVER_AT = "2020-01-01T00:00:00Z"
+    row = relay()
+    assert ownership.mark_new_relay(row, "payment_request", created=True) is True
+    assert ownership.owns(row) and not ownership.authorize(row, "payment_request")
+    old = relay()
+    assert ownership.mark_new_relay(old, "payment_request", created=False) is False
+    old.refresh_from_db()
+    assert old.direct_transport == {}
+
+
 @pytest.mark.parametrize("state", ["forwarding", "uncertain", "accepted", "satisfied"])
 def test_prior_transport_states_not_adopted(enabled, state):
     row = relay()

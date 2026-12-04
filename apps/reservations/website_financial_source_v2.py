@@ -597,6 +597,10 @@ def payment_link_authorization(request, *, scenario):
     import json
     import re
 
+    from apps.notifications.direct_message_auth import legacy_retired
+
+    if legacy_retired():
+        return source.response({"code": "legacy_transport_retired"}, 409)
     request._disable_google_integrations = True
     header = f"HTTP_X_LSA_{'MORNING07' if scenario == '07' else 'DAYUSE08'}_TOKEN"
     capability = request.META.pop(header, "")

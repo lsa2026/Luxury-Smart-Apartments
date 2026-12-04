@@ -434,8 +434,12 @@ def policy_from_source(event, facts, context):
 def authorization(request):
     import json
 
+    from apps.notifications.direct_message_auth import legacy_retired
+
     from .message_relay_models import WebsiteMessageRelay
 
+    if legacy_retired():
+        return source.response({"code": "legacy_transport_retired"}, 409)
     request._disable_google_integrations = True
     capability = request.META.pop("HTTP_X_LSA_EXTENSION_TOKEN", "")
     request.__dict__.pop("headers", None)

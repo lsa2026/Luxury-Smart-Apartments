@@ -575,6 +575,10 @@ def read_capability(row):
 @sensitive_variables()
 @current_mode("payment_request")
 def authorization(request):
+    from apps.notifications.direct_message_auth import legacy_retired
+
+    if legacy_retired():
+        return source.response({"code": "legacy_transport_retired"}, 409)
     request._disable_google_integrations = True
     capability = request.META.pop("HTTP_X_LSA_PAYMENT_REQUEST_TOKEN", "")
     request.__dict__.pop("headers", None)

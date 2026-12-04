@@ -581,8 +581,11 @@ def apply_destination(snapshot, destination):
 
 
 def authorization(row, *, current=True, direct=False):
+    from .direct_message_auth import legacy_retired
     from .direct_message_ownership import authorize, has_binding
 
+    if not direct and legacy_retired():
+        raise ValidationError("Legacy dispatch is retired")
     if not (
         authorize(row, "guest_manual")
         if direct

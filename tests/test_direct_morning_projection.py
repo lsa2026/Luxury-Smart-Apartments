@@ -154,6 +154,34 @@ def test_current_personal_projection_does_not_create_new_guest_slots(created):
     export("projection-personal", {"facts": facts, "ack": ack(row)})
 
 
+def test_retired_guest_source_keeps_main_data_projection_readable(created, settings):
+    from apps.reservations.morning07_communications import event_token
+
+    settings.N8N_WEBSITE_MESSAGES_CUTOVER_AT = "2020-01-01T00:00:00Z"
+    row = relay.WebsiteMessageRelay.objects.get(stay_id=created.pk, message_type="source_update")
+    assert current(row)["source_update_authorized"] is True
+    guest = relay.WebsiteMessageRelay.objects.get(stay_id=created.pk, message_type="house_rules")
+    event = created.latest_communication_event()
+    response = Client().post(
+        "/integrations/morning07/source-authorization/",
+        {"job_sha256": guest.job_sha256},
+        content_type="application/json",
+        secure=True,
+        HTTP_X_LSA_MORNING07_TOKEN=event_token(event),
+    )
+    assert response.status_code == 409 and response.json()["code"] == "legacy_transport_retired"
+
+
+def test_new_projection_during_cutover_pause_keeps_direct_ownership(created, settings):
+    settings.N8N_WEBSITE_MESSAGES_CUTOVER_AT = "2020-01-01T00:00:00Z"
+    settings.N8N_WEBSITE_MESSAGES_ENABLED = False
+    event = core.update(created, guest_name="Synthetic update while sending is paused")
+    assert event.payload["direct_message_transport_version"] == projection.DIRECT
+    row = relay.WebsiteMessageRelay.objects.get(event_id=event.pk, message_type="source_update")
+    assert row.direct_transport["owner"] == "n8n_ycloud"
+    assert projection.forward_direct_due() == 0
+
+
 def test_enabling_direct_never_stamps_or_adopts_existing_new_event(isolated, flags, settings):
     stay = capture.create(settings, True)[0]
     event = stay.latest_communication_event()

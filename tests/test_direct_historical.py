@@ -33,7 +33,7 @@ RECORD = "/integrations/website-messages/receipt/"
 def bound(fresh, settings):
     settings.N8N_WEBSITE_MESSAGES_ENABLED = False
     settings.N8N_WEBSITE_MESSAGE_KEY = KEY
-    settings.N8N_WEBSITE_MESSAGES_CUTOVER_AT = "2020-01-01T00:00:00Z"
+    settings.N8N_WEBSITE_MESSAGES_CUTOVER_AT = ""
     row = payment_tests.journal(fresh[1])
     prior = WebsiteMessageExpectation.objects.create(
         relay=row,
@@ -50,6 +50,7 @@ def bound(fresh, settings):
         prepared_at_epoch=int(timezone.now().timestamp()) - 60,
         render_policy_ref="synthetic-policy",
     )
+    settings.N8N_WEBSITE_MESSAGES_CUTOVER_AT = "2020-01-01T00:00:00Z"
     return row, prior
 
 
@@ -212,6 +213,10 @@ def test_retired_manual_status_uses_original_action_and_never_dispatches(owner, 
     row.status = "unknown"
     row.save(update_fields=["preview", "confirmed_at", "status", "updated_at"])
     settings.N8N_WEBSITE_MESSAGES_CUTOVER_AT = "2020-01-01T00:00:00Z"
+    row.status = "pending"
+    row.save(update_fields=["status", "updated_at"])
+    with patch.object(manual_source, "verify_current", side_effect=AssertionError("new claim")):
+        assert manual_transport.deliver(row.pk) == "pending"
     identity = history.manual_identity(row)
     value = packet(identity, source="guest_manual", status="read")
     with patch("apps.notifications.direct_message_client.call", return_value=value) as outbound:
@@ -221,6 +226,8 @@ def test_retired_manual_status_uses_original_action_and_never_dispatches(owner, 
     outbound.assert_called_once_with("guest_manual", row.pk, "status")
     with pytest.raises(ValidationError, match="retired"):
         manual_transport.call(checked, "dispatch")
+    with pytest.raises(ValidationError, match="retired"):
+        manual_source.authorization(checked, current=False)
     assert post("/reservations/sama/admin-guest-message-record/", value).status_code == 200
     assert post(RECORD, value).status_code == 409
 
@@ -230,3 +237,9 @@ def test_historical_key_is_dedicated_and_no_producer_enable_needed(bound):
     value = packet(history.website_identity(prior))
     assert post(RECORD, value, key="SAMA").status_code == 401
     assert post(RECORD, value).status_code == 200
+
+
+def test_retired_payment_legacy_authorization_is_closed_before_transport_read(bound):
+    row, _ = bound
+    value = post(SOURCE, {"job_sha256": row.job_sha256})
+    assert value.status_code == 409 and value.json()["code"] == "legacy_transport_retired"
