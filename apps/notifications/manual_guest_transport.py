@@ -558,7 +558,7 @@ def _receipt_time(value, lower, upper):
     return parsed
 
 
-def refresh(request_id):
+def _refresh(request_id):
     from .direct_message_ownership import owns
 
     row = ManualGuestMessage.objects.get(pk=request_id)
@@ -580,3 +580,12 @@ def refresh(request_id):
     # Receipt worker callbacks import authenticated proofs independently. This
     # button reloads their durable result; it never performs another dispatch.
     return ManualGuestMessage.objects.get(pk=request_id)
+
+
+def refresh(request_id):
+    try:
+        return _refresh(request_id)
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        raise ValidationError(
+            "تعذّر التحقق من حالة الإرسال الآن. لم نُعد إرسال الرسالة؛ راجع الحالة لاحقًا."
+        ) from exc

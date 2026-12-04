@@ -2,6 +2,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import httpx
 import pytest
 from django.core import mail
 from django.core.exceptions import ValidationError
@@ -198,3 +199,41 @@ def test_invalid_owned_metadata_never_falls_back_to_root(owner, provider, direct
             transport.call(row, "preview")
     with pytest.raises(ValidationError, match="disabled"):
         source.authorization(row, current=False)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ValueError("direct_transport_unavailable"),
+        httpx.ReadTimeout("timeout"),
+        KeyError("business_id"),
+    ],
+)
+def test_refresh_transport_failure_is_visible_without_mutation_or_resubmit(
+    client, owner, provider, direct_settings, error
+):
+    with patch("apps.notifications.manual_guest_source.HostawayClient", return_value=provider):
+        row = source.create(
+            SimpleNamespace(user=owner), 88001234, "ar", "house_rules", client=provider
+        )
+        with patch.object(carrier, "call", side_effect=lambda *a, **kw: preview(row)):
+            transport.prepare(row.pk)
+        with patch("apps.notifications.tasks.send_manual_guest_message_task.delay"):
+            transport.confirm(row.pk, SimpleNamespace(user=owner))
+        with patch.object(carrier, "call", side_effect=TimeoutError):
+            assert transport.deliver(row.pk) == "unknown"
+    row.refresh_from_db()
+    receipt_before = row.receipt
+    client.force_login(owner)
+    with (
+        patch.object(carrier, "call", side_effect=error) as outbound,
+        patch("apps.notifications.tasks.send_manual_guest_message_task.delay") as submit,
+    ):
+        response = client.post(f"/admin/operations/guest-messages/{row.pk}/", {"action": "refresh"})
+    assert response.status_code == 302
+    assert "تعذّر التحقق من حالة الإرسال" in str(list(response.wsgi_request._messages)[0])
+    outbound.assert_called_once_with("guest_manual", row.pk, "status")
+    submit.assert_not_called()
+    row.refresh_from_db()
+    assert row.status == "unknown" and row.error_code == "direct_submit_unverified"
+    assert row.receipt == receipt_before
