@@ -20,6 +20,8 @@ from django.utils.crypto import constant_time_compare
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.debug import sensitive_variables
 
+from apps.notifications.direct_message_api import record_mode
+
 from . import message_source_authorization as source
 from . import message_source_relay as relay
 from .message_receipt_models import WebsiteMessageExpectation
@@ -124,6 +126,10 @@ def fetch(
     physical_after=None,
     initial_validation=False,
 ):
+    from apps.notifications.direct_message_auth import legacy_retired
+
+    if legacy_retired():
+        raise ValueError("legacy_transport_retired")
     view = "render-source" if render_source else "content"
     path = (
         f"/v1/automation/prepared-intents/{request_id}/{view}/"
@@ -301,6 +307,22 @@ def reconcile(
     physical_frames=None,
     initial_validation=None,
 ):
+    if relay.WebsiteMessageRelay.objects.filter(pk=row_id).exclude(direct_transport={}).exists():
+        raise ValueError("direct_transport_owner_mismatch")
+    from apps.notifications.direct_message_auth import legacy_retired
+
+    if legacy_retired():
+        from apps.notifications.direct_message_historical import refresh as historical_refresh
+
+        prior = WebsiteMessageExpectation.objects.select_related("relay").get(
+            request_id=request_id, relay_id=row_id
+        )
+        if expected_binding is not None and prior.identity.get("binding_ref") != expected_binding:
+            raise ValueError("historical_binding_mismatch")
+        historical_source = {"01": "payment_request", "02": "extension_checkout", "07": "morning07"}
+        historical_refresh(historical_source[prior.relay.scenario], row_id)
+        prior.refresh_from_db()
+        return prior.state
     # This capability is independently authenticated by19. It never reuses or
     # promotes a source READ capability to write authority.
     proof = (
@@ -861,6 +883,7 @@ def initial_binding_relay(request_id, binding_ref, capability, *, proof=None):
 
 @csrf_exempt  # No cookie/session authority. Only one-request backend proof capability.
 @sensitive_variables()
+@record_mode("relay")
 def receipt(request):
     from . import morning07_attempt_http as morning_attempts
     from . import payment_initial_validation as initial

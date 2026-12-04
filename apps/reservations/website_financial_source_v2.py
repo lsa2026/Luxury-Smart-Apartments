@@ -111,7 +111,7 @@ def core_delivered(stay, event, scenario):
     )
 
 
-def snapshot(stay, event, scenario, kind, identity):
+def snapshot(stay, event, scenario, kind, identity, *, direct=False):
     phone = normalize_phone_number(stay.guest_phone)
     locator = (
         source.sha(source.SOURCES[scenario][5].reference(event.pk, kind)[0])
@@ -127,6 +127,7 @@ def snapshot(stay, event, scenario, kind, identity):
         locator,
         kind,
         financial=kind in {"payment_success", "loyalty_invitation"},
+        direct=direct,
     )
     return {
         **base,
@@ -155,10 +156,11 @@ def snapshot(stay, event, scenario, kind, identity):
     }
 
 
-def scoped_snapshot(result, stay):
-    from .message_receipts import projected_expectation
+def scoped_snapshot(result, stay, *, direct=False):
+    if not direct:
+        from .message_receipts import projected_expectation
 
-    result["receipt_expectation"] = projected_expectation(result)
+        result["receipt_expectation"] = projected_expectation(result)
     if (
         result.get("financial_conditions_verified") is True
         and (
@@ -200,6 +202,16 @@ def scoped_snapshot(result, stay):
                 resource_binding=result["resource_binding"],
                 render_source_event_id=result["render_source_event_id"],
             )
+    if direct:
+        result["domain_authorized"] = bool(
+            result.get("financial_conditions_verified") is True
+            and result.get("source_independent_message_eligible") is True
+            and result["consent"].get("revoked") is not True
+        )
+        result["blockers"] = (
+            ["customer_messaging_withdrawn"] if (result["consent"].get("revoked") is True) else []
+        )
+        return source.scoped_facts(result)
     from . import message_source_relay as relay
 
     at = relay.cutover()
@@ -286,7 +298,12 @@ def verified_confirmation_fields(event, scenario):
 
 @sensitive_variables()
 def payment_link_source(
-    delivery_id, scenario, *, render_source_event_id=None, prepared_at_epoch=None
+    delivery_id,
+    scenario,
+    *,
+    render_source_event_id=None,
+    prepared_at_epoch=None,
+    direct_binding=None,
 ):
     """Read a single existing delivery under original Property/stay/delivery locks.
 
@@ -316,6 +333,8 @@ def payment_link_source(
             from . import morning07_resources_v2 as resources
 
             marked = scenario == "07" and resources.owns(stay)
+            if direct_binding is not None and not marked:
+                return hold("old_payment_resource_not_adopted")
             if marked and row.pk != resources.link_id(stay):
                 return hold("old_payment_resource_not_adopted")
             if stay.property_id != pointer["stay__property_id"]:
@@ -430,6 +449,7 @@ def payment_link_source(
                     "link_expires_at": None,
                     "send_eligible_until": stay.ends_at.isoformat(),
                 },
+                direct=direct_binding is not None,
             )
             result["variables"]["payment_url"] = links.public_url(stay)
             result.update(
@@ -457,11 +477,12 @@ def payment_link_source(
                     fingerprint=row.fingerprint,
                     render_source_event_id=render_source_event_id,
                     prepared_at_epoch=prepared_at_epoch,
+                    direct_binding=direct_binding,
                 )
                 result["variables"] = variables(displayed, "07")
                 result["variables"]["payment_url"] = links.public_url(stay)
                 result["financial_identity"]["fingerprint_version"] = "morning07-financial-2"
-            return scoped_snapshot(result, stay)
+            return scoped_snapshot(result, stay, direct=direct_binding is not None)
     except (ValueError, InvalidPhoneNumber, ZoneInfoNotFoundError):
         return hold("source_values_unverified")
     except (stays.DoesNotExist, Property.DoesNotExist):
@@ -473,7 +494,12 @@ def payment_link_source(
 
 @sensitive_variables()
 def payment_confirmation_source(
-    event_id, scenario, *, render_source_event_id=None, prepared_at_epoch=None
+    event_id,
+    scenario,
+    *,
+    render_source_event_id=None,
+    prepared_at_epoch=None,
+    direct_binding=None,
 ):
     if scenario not in source.SOURCES:
         return hold("source_owner_mismatch")
@@ -495,6 +521,8 @@ def payment_confirmation_source(
             from . import morning07_resources_v2 as resources
 
             marked = scenario == "07" and resources.owns(stay)
+            if direct_binding is not None and not marked:
+                return hold("old_payment_resource_not_adopted")
             if (
                 stay.property_id != pointer["stay__property_id"]
                 or not payments.current(event)
@@ -505,7 +533,9 @@ def payment_confirmation_source(
             ):
                 return hold("current_collection_unverified")
             core = stay.communication_events.filter(revision=stay.communication_revision).first()
-            core_verified = core_delivered(stay, core, scenario)
+            core_verified = (
+                False if direct_binding is not None else core_delivered(stay, core, scenario)
+            )
             result = snapshot(
                 stay,
                 event,
@@ -521,6 +551,7 @@ def payment_confirmation_source(
                     "payment_status": "paid",
                     "recorded_at": event.created_at.isoformat(),
                 },
+                direct=direct_binding is not None,
             )
             result.update(
                 source_family="website",
@@ -547,6 +578,7 @@ def payment_confirmation_source(
                     fingerprint=event.payload["financial_fingerprint"],
                     render_source_event_id=render_source_event_id,
                     prepared_at_epoch=prepared_at_epoch,
+                    direct_binding=direct_binding,
                 )
                 result["variables"] = variables(displayed, "07")
                 result["financial_identity"]["fingerprint_version"] = "morning07-financial-2"
@@ -554,7 +586,7 @@ def payment_confirmation_source(
                 # Projection remains useful for review; never a grant without core receipts.
                 result["blockers"].append("core_delivery_unverified")
                 return source.scoped_facts(result)
-            return scoped_snapshot(result, stay)
+            return scoped_snapshot(result, stay, direct=direct_binding is not None)
     except Exception:
         return hold("current_collection_unverified")
 
@@ -565,6 +597,10 @@ def payment_link_authorization(request, *, scenario):
     import json
     import re
 
+    from apps.notifications.direct_message_auth import legacy_retired
+
+    if legacy_retired():
+        return source.response({"code": "legacy_transport_retired"}, 409)
     request._disable_google_integrations = True
     header = f"HTTP_X_LSA_{'MORNING07' if scenario == '07' else 'DAYUSE08'}_TOKEN"
     capability = request.META.pop(header, "")

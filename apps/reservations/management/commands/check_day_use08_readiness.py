@@ -46,6 +46,7 @@ class Command(BaseCommand):
                     ("reservations", "0032_manualbookingdraft_billing_address"),
                     ("reservations", "0035_website_message_relay"),
                     ("reservations", "0037_telegram_stay_transport"),
+                    ("reservations", "0048_websitemessagerelay_direct_transport"),
                 }.issubset(MigrationRecorder(connection).applied_migrations())
 
             while not ready():

@@ -54,6 +54,22 @@ def _read(response, limit):
 
 
 def call(row, operation):
+    from . import direct_message_client as direct
+    from .direct_message_ownership import has_binding, owns
+
+    if has_binding(row) and not owns(row, "guest_manual"):
+        raise ValueError("direct_transport_owner_unverified")
+    if owns(row, "guest_manual"):
+        value = direct.call(
+            "guest_manual", row.pk, "submit" if operation == "dispatch" else operation
+        )
+        return direct.preview_payload(value) if operation == "preview" else value
+    from .direct_message_auth import legacy_retired
+
+    if legacy_retired():
+        raise ValidationError(
+            "Legacy transport is retired; this action is retained for status only."
+        )
     with httpx.Client(timeout=httpx.Timeout(35, connect=3), follow_redirects=False) as client:
         with client.stream(
             "POST",
@@ -131,9 +147,13 @@ def media_bytes(media):
 
 
 def checked_preview(row, value):
+    from .direct_message_client import PREVIEW as DIRECT_PREVIEW
+    from .direct_message_ownership import owns
+
+    version = DIRECT_PREVIEW if owns(row, "guest_manual") else PREVIEW_VERSION
     packet = source.packet(row)
     identity = {
-        "contract_version": PREVIEW_VERSION,
+        "contract_version": version,
         "request_id": str(row.pk),
         "delivery_id": str(row.pk),
         "language": row.language,
@@ -170,9 +190,9 @@ def checked_preview(row, value):
         raise ValidationError("وصل مرفق غير مطلوب.")
     expected = digest2(
         [
-            PREVIEW_VERSION,
+            version,
             {k: v for k, v in packet.items() if k != "preview_ref"},
-            source.authorization(row, current=False),
+            source.authorization(row, current=False, direct=owns(row, "guest_manual")),
             value["property_evidence_ref"],
             row.language,
             message,
@@ -189,7 +209,7 @@ def checked_preview(row, value):
 
 def prepare(request_id):
     row = ManualGuestMessage.objects.select_related("requested_by").get(pk=request_id)
-    if not source.enabled():
+    if not source.available(row):
         raise ValidationError("القسم قيد تهيئة الربط؛ لم تُرسل رسالة.")
     source.verify_current(row)
     try:
@@ -209,7 +229,7 @@ def prepare(request_id):
 
 def confirm(request_id, request):
     row = ManualGuestMessage.objects.select_related("requested_by").get(pk=request_id)
-    if row.requested_by_id != request.user.pk or not source.enabled():
+    if row.requested_by_id != request.user.pk or not source.available(row):
         raise ValidationError("طلب المدير غير متاح.")
     # No Site lock spans network traffic or a Root callback.
     source.verify_current(row)
@@ -240,7 +260,12 @@ def deliver(request_id):
         )
         if row.status != "pending" or not row.confirmed_at:
             return row.status
-        if not source.enabled():
+        from .direct_message_auth import legacy_retired
+        from .direct_message_ownership import has_binding
+
+        if legacy_retired() and not has_binding(row):
+            return row.status  # Retain old queued action; do not adopt or claim it.
+        if not source.available(row):
             row.status, row.error_code = "cancelled", "manual_dispatch_disabled"
             row.save(update_fields=["status", "error_code", "updated_at"])
             return row.status
@@ -259,6 +284,19 @@ def deliver(request_id):
         from .manual_guest_email import deliver as deliver_email
 
         return deliver_email(row)
+    from .direct_message_ownership import owns
+
+    if owns(row, "guest_manual"):
+        try:
+            from .direct_message_receipts import record_manual
+
+            value = record_manual(call(row, "dispatch"))
+            return value["state"]
+        except Exception:
+            ManualGuestMessage.objects.filter(pk=request_id, status="forwarding").update(
+                status="unknown", error_code="direct_submit_unverified", updated_at=timezone.now()
+            )
+            return "unknown"
     try:
         result = call(row, "dispatch")
         if (
@@ -302,6 +340,17 @@ def deliver(request_id):
 
 def import_receipt(request_id, capability):
     row = ManualGuestMessage.objects.get(pk=request_id)
+    from .direct_message_ownership import has_binding
+
+    if has_binding(row):
+        raise ValidationError("Direct messages do not accept Root receipts")
+    from .direct_message_auth import legacy_retired
+
+    if legacy_retired():
+        from .direct_message_historical import refresh as historical_refresh
+
+        historical_refresh("guest_manual", row.pk)
+        return ManualGuestMessage.objects.get(pk=row.pk)
     if source.delivery_channel(row) != "whatsapp":
         raise ValidationError("Email actions do not accept WhatsApp receipts")
     if not isinstance(capability, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,2048}", capability):
@@ -321,6 +370,10 @@ def import_receipt(request_id, capability):
 def record_proof(request_id, proof):
     with transaction.atomic():
         row = ManualGuestMessage.objects.select_for_update().get(pk=request_id)
+        from .direct_message_ownership import has_binding
+
+        if has_binding(row):
+            raise ValidationError("Direct messages do not accept Root receipts")
         if source.delivery_channel(row) != "whatsapp":
             raise ValidationError("Email actions do not accept WhatsApp proofs")
         packet = source.packet(row)
@@ -506,6 +559,24 @@ def _receipt_time(value, lower, upper):
 
 
 def refresh(request_id):
+    from .direct_message_ownership import owns
+
+    row = ManualGuestMessage.objects.get(pk=request_id)
+    if (
+        owns(row, "guest_manual")
+        and source.delivery_channel(row) == "whatsapp"
+        and row.confirmed_at
+    ):
+        from .direct_message_receipts import record_manual
+
+        record_manual(call(row, "status"))
+    elif source.delivery_channel(row) == "whatsapp" and row.confirmed_at:
+        from .direct_message_auth import legacy_retired
+
+        if legacy_retired():
+            from .direct_message_historical import refresh as historical_refresh
+
+            historical_refresh("guest_manual", row.pk)
     # Receipt worker callbacks import authenticated proofs independently. This
     # button reloads their durable result; it never performs another dispatch.
     return ManualGuestMessage.objects.get(pk=request_id)

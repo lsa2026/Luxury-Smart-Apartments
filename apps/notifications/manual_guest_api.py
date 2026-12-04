@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.http import JsonResponse
 
 from apps.notifications import manual_guest_source as source
+from apps.notifications.direct_message_api import current_mode, record_mode
 from apps.notifications.models import ManualGuestMessage
 from apps.notifications.services.sama_invoice_source import unique
 from apps.reservations.sama_booking_api import authenticated
@@ -21,6 +22,7 @@ def result(value, status=200):
 
 
 @private_endpoint
+@current_mode("guest_manual")
 @authenticated("POST", availability=lambda: True)
 def document(request):
     request._disable_google_integrations = True
@@ -57,6 +59,7 @@ def document(request):
 
 
 @private_endpoint
+@record_mode("manual")
 @authenticated("POST", availability=lambda: True)
 def record(request):
     request._disable_google_integrations = True

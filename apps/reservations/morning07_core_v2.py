@@ -63,7 +63,9 @@ def identity(stay, event, basis, kind):
     }
 
 
-def facts(stay, locator, *, render_source_event_id=None, prepared_at_epoch=None):
+def facts(
+    stay, locator, *, render_source_event_id=None, prepared_at_epoch=None, direct_binding=None
+):
     pair = current(stay)
     if not pair:
         return None
@@ -81,9 +83,16 @@ def facts(stay, locator, *, render_source_event_id=None, prepared_at_epoch=None)
     kind, slot, binding = selected
     from .message_receipt_models import WebsiteMessageExpectation
 
-    prior = WebsiteMessageExpectation.objects.filter(
-        relay__scenario="07", relay__stay_id=stay.pk, relay__job_sha256=locator
-    ).first()
+    prior = (
+        None
+        if direct_binding is not None
+        else WebsiteMessageExpectation.objects.filter(
+            relay__scenario="07", relay__stay_id=stay.pk, relay__job_sha256=locator
+        ).first()
+    )
+    if direct_binding is not None:
+        render_source_event_id = direct_binding.get("render_source_event_id")
+        prepared_at_epoch = direct_binding.get("render_at_epoch")
     if prior and (
         prior.source_binding.get("morning_source_version") != MARKER
         or not prior.source_binding.get("render_source_event_id")
@@ -99,7 +108,7 @@ def facts(stay, locator, *, render_source_event_id=None, prepared_at_epoch=None)
         prepared_at_epoch=prior.prepared_at_epoch if prior else prepared_at_epoch,
     )
     snapshot = stay.communication_events.get(pk=retained["source_event"]["event_id"])
-    result = source.base_facts(stay, slot, "07", locator, kind)
+    result = source.base_facts(stay, slot, "07", locator, kind, direct=direct_binding is not None)
     result.update(
         **binding,
         morning_source_version=MARKER,
@@ -113,7 +122,9 @@ def facts(stay, locator, *, render_source_event_id=None, prepared_at_epoch=None)
         not_before=slot.created_at.isoformat(),
         domain_authorized=result["consent"]["revoked"] is not True,
         # Own-message history only. Other messages never prove this one succeeded.
-        legacy_state=source.legacy_state(
+        legacy_state="unknown"
+        if direct_binding is not None
+        else source.legacy_state(
             list(
                 WebsiteMessageExpectation.objects.filter(
                     relay__job_sha256=locator, attempts_claimed__gt=0
@@ -143,7 +154,7 @@ def facts(stay, locator, *, render_source_event_id=None, prepared_at_epoch=None)
     )
     from .morning07_history_candidate import complete_known_failure
 
-    if complete_known_failure(prior):
+    if direct_binding is None and complete_known_failure(prior):
         # Still no retry/SEND grant: fresh READscope14 and Root basis/claim required.
         result["legacy_state"] = "failed"
     # A marked lineage cannot be used to adopt a parallel legacy attempt.
@@ -163,10 +174,11 @@ def facts(stay, locator, *, render_source_event_id=None, prepared_at_epoch=None)
         invitation_stay = copy(stay)
         invitation_stay.guest_email = snapshot.payload["guest_email"]
         invitation_stay.guest_language = snapshot.payload["guest_language"]
-        enrich(result, invitation_stay, slot, prior)
-    from .message_receipts import projected_expectation
+        enrich(result, invitation_stay, slot, prior, direct_binding=direct_binding)
+    if direct_binding is None:
+        from .message_receipts import projected_expectation
 
-    result["receipt_expectation"] = projected_expectation(result)
+        result["receipt_expectation"] = projected_expectation(result)
     return source.scoped_facts(result)
 
 
@@ -294,7 +306,7 @@ def facts_for_row(row):
 def register(event):
     """Explicit future producer entry point; existing capture never calls it."""
     from .message_relay_models import WebsiteMessageRelay
-    from .message_source_relay import enabled
+    from .message_source_relay import producer_enabled as enabled
 
     if not enabled():
         return []
@@ -305,7 +317,7 @@ def register(event):
     rows = []
     for kind in basis["proposed_message_types"]:
         slot, bound = identity(event.stay, latest, basis, kind)
-        row, _ = WebsiteMessageRelay.objects.get_or_create(
+        row, created = WebsiteMessageRelay.objects.get_or_create(
             scenario="07",
             financial=False,
             event_id=slot.pk,
@@ -320,5 +332,8 @@ def register(event):
                 "expires_at": event.stay.ends_at,
             },
         )
+        from apps.notifications.direct_message_ownership import mark_new_relay
+
+        mark_new_relay(row, "morning07", created=created)
         rows.append(row)
     return rows

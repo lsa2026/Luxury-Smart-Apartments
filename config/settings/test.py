@@ -9,6 +9,9 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 # Automated tests must never inherit real provider credentials from a developer's .env.
 os.environ["HYPERPAY_ENABLED"] = "false"
 os.environ["ADMIN_INVOICE_YCLOUD_ENABLED"] = "false"
+os.environ["N8N_WEBSITE_MESSAGE_KEY"] = ""
+os.environ["N8N_WEBSITE_MESSAGES_ENABLED"] = "false"
+os.environ["N8N_WEBSITE_MESSAGES_CUTOVER_AT"] = ""
 os.environ["HYPERPAY_ENTITY_ID"] = ""
 os.environ["HYPERPAY_ACCESS_TOKEN"] = ""
 os.environ["ULTRAMSG_ENABLED"] = "false"

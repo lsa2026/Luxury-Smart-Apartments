@@ -79,15 +79,23 @@ def bound(
     fingerprint="",
     render_source_event_id=None,
     prepared_at_epoch=None,
+    direct_binding=None,
 ):
     from .message_receipt_models import WebsiteMessageExpectation
 
     event, life = basis(stay)
     epoch = life["recipient_epoch"]
     locator = source.sha(presentation_key(base_key, epoch["event_id"]))
-    prior = WebsiteMessageExpectation.objects.filter(
-        relay__scenario="07", relay__stay_id=stay.pk, relay__job_sha256=locator
-    ).first()
+    prior = (
+        None
+        if direct_binding is not None
+        else WebsiteMessageExpectation.objects.filter(
+            relay__scenario="07", relay__stay_id=stay.pk, relay__job_sha256=locator
+        ).first()
+    )
+    if direct_binding is not None:
+        render_source_event_id = direct_binding.get("render_source_event_id")
+        prepared_at_epoch = direct_binding.get("render_at_epoch")
     pin = prior.source_binding.get("render_source_event_id") if prior else render_source_event_id
     if prior and (
         prior.source_binding.get("morning_source_version") != MARKER
@@ -149,7 +157,7 @@ def register_financial(stay):
 
     from . import morning07_payments as payments
     from .message_relay_models import WebsiteMessageRelay
-    from .message_source_relay import enabled
+    from .message_source_relay import producer_enabled as enabled
     from .models import MorningPaymentLinkDelivery
 
     if not owns(stay) or stay.status == "cancelled" or not enabled():
@@ -185,7 +193,7 @@ def register_financial(stay):
             payments.reference(resource.pk, "payment_success")[0],
         )
         at = stay.paid_at
-    WebsiteMessageRelay.objects.get_or_create(
+    row, created = WebsiteMessageRelay.objects.get_or_create(
         scenario="07",
         financial=financial,
         event_id=resource.pk,
@@ -200,6 +208,9 @@ def register_financial(stay):
             "expires_at": stay.ends_at,
         },
     )
+    from apps.notifications.direct_message_ownership import mark_new_relay
+
+    mark_new_relay(row, "morning07", created=created)
 
 
 def render_facts(row, *, render_source_event_id, prepared_at_epoch):
@@ -235,7 +246,9 @@ def render_facts(row, *, render_source_event_id, prepared_at_epoch):
     return None
 
 
-def checkout_facts(stay_id, locator, *, render_source_event_id=None, prepared_at_epoch=None):
+def checkout_facts(
+    stay_id, locator, *, render_source_event_id=None, prepared_at_epoch=None, direct_binding=None
+):
     from datetime import timedelta
 
     from django.utils import timezone
@@ -260,7 +273,9 @@ def checkout_facts(stay_id, locator, *, render_source_event_id=None, prepared_at
     due = stay.ends_at - timedelta(hours=1)
     if original.created_at > due:
         return None
-    result = source.base_facts(stay, original, "07", locator, "reminder_checkout")
+    result = source.base_facts(
+        stay, original, "07", locator, "reminder_checkout", direct=direct_binding is not None
+    )
     result.update(
         source_event_key=f"website:07:core:{original.pk}",
         source_occurred_at=original.created_at.isoformat(),
@@ -276,6 +291,7 @@ def checkout_facts(stay_id, locator, *, render_source_event_id=None, prepared_at
         kind="reminder_checkout",
         render_source_event_id=render_source_event_id,
         prepared_at_epoch=prepared_at_epoch,
+        direct_binding=direct_binding,
     )
     if result["job_sha256"] != locator:
         return None
@@ -283,7 +299,8 @@ def checkout_facts(stay_id, locator, *, render_source_event_id=None, prepared_at
         domain_authorized=result["consent"].get("revoked") is not True,
         variables=variables(displayed, "07"),
     )
-    result["receipt_expectation"] = projected_expectation(result)
+    if direct_binding is None:
+        result["receipt_expectation"] = projected_expectation(result)
     return source.scoped_facts(result)
 
 
@@ -291,7 +308,7 @@ def register_checkout(stay):
     from datetime import timedelta
 
     from .message_relay_models import WebsiteMessageRelay
-    from .message_source_relay import enabled
+    from .message_source_relay import producer_enabled as enabled
 
     if not enabled():
         return None
@@ -308,7 +325,7 @@ def register_checkout(stay):
     epoch = life["recipient_epoch"]
     if stay.status == "cancelled" or original.created_at > stay.ends_at - timedelta(hours=1):
         return None
-    row, _ = WebsiteMessageRelay.objects.get_or_create(
+    row, created = WebsiteMessageRelay.objects.get_or_create(
         scenario="07",
         financial=False,
         event_id=original.pk,
@@ -323,4 +340,7 @@ def register_checkout(stay):
             "expires_at": stay.ends_at,
         },
     )
+    from apps.notifications.direct_message_ownership import mark_new_relay
+
+    mark_new_relay(row, "morning07", created=created)
     return row

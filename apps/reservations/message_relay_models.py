@@ -22,6 +22,7 @@ class WebsiteMessageRelay(models.Model):
         related_name="ycloud_relay",
     )
     source_binding_sha256 = models.CharField(max_length=64, blank=True)
+    direct_transport = models.JSONField(default=dict, db_default={}, editable=False)
     message_type = models.CharField(max_length=32)
     job_sha256 = models.CharField(max_length=64)
     source_occurred_at = models.DateTimeField()

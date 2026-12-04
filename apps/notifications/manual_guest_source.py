@@ -391,7 +391,7 @@ def create(request, hostaway_id, language, purpose, *, client=None, note="", des
         "grant_id": auth.grant_id,
         "grant_version": auth.grant_version,
     }
-    return ManualGuestMessage.objects.create(
+    row = ManualGuestMessage.objects.create(
         requested_by=request.user,
         hostaway_reservation_id=hostaway_id,
         purpose=purpose,
@@ -401,6 +401,10 @@ def create(request, hostaway_id, language, purpose, *, client=None, note="", des
         source_fingerprint=digest2(snapshot),
         internal_note=note,
     )
+    from .direct_message_ownership import mark_new_manual
+
+    mark_new_manual(row, created=True)
+    return row
 
 
 def verify_current(row, *, client=None):
@@ -446,7 +450,19 @@ def bootstrap(request_id, token):
 
 
 def enabled():
-    return settings.ADMIN_GUEST_MESSAGES_YCLOUD_ENABLED is True
+    from .direct_message_auth import enabled as direct_enabled
+
+    return settings.ADMIN_GUEST_MESSAGES_YCLOUD_ENABLED is True or direct_enabled()
+
+
+def available(row):
+    from .direct_message_ownership import authorize, has_binding
+
+    return (
+        authorize(row, "guest_manual")
+        if has_binding(row)
+        else (settings.ADMIN_GUEST_MESSAGES_YCLOUD_ENABLED is True)
+    )
 
 
 def packet(row):
@@ -564,8 +580,17 @@ def apply_destination(snapshot, destination):
     }
 
 
-def authorization(row, *, current=True):
-    if not enabled():
+def authorization(row, *, current=True, direct=False):
+    from .direct_message_auth import legacy_retired
+    from .direct_message_ownership import authorize, has_binding
+
+    if not direct and legacy_retired():
+        raise ValidationError("Legacy dispatch is retired")
+    if not (
+        authorize(row, "guest_manual")
+        if direct
+        else (settings.ADMIN_GUEST_MESSAGES_YCLOUD_ENABLED is True and not has_binding(row))
+    ):
         raise ValidationError("Manual dispatch is disabled")
     if current:
         verify_current(row)
@@ -590,13 +615,13 @@ def authorization(row, *, current=True):
     }
 
 
-def document(row):
+def document(row, *, direct=False):
     value = {
         "contract_version": "site01-admin-guest-message-source-1",
         "packet": packet(row),
         "action_state": "confirmed" if row.confirmed_at else "preview",
         "recipient_e164": row.source_snapshot["recipient_e164"],
-        "authorization": authorization(row),
+        "authorization": authorization(row, direct=direct),
     }
     if "manual_destination" in row.source_snapshot:
         value.update(

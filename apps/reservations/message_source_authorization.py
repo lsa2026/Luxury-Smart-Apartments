@@ -18,6 +18,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.debug import sensitive_variables
 
 from apps.core.phone_numbers import InvalidPhoneNumber, normalize_phone_number
+from apps.notifications.direct_message_api import current_mode
 
 from . import (
     day_use08_communications,
@@ -246,7 +247,7 @@ def current_core(stay, event, comms):
     )
 
 
-def base_facts(stay, event, scenario, locator, purpose, *, financial=False):
+def base_facts(stay, event, scenario, locator, purpose, *, financial=False, direct=False):
     phone = normalize_phone_number(stay.guest_phone)
     event_kind = "payment" if financial else "core"
     canonical_purpose = PURPOSES[purpose]
@@ -288,9 +289,10 @@ def base_facts(stay, event, scenario, locator, purpose, *, financial=False):
         "blockers": (["customer_messaging_withdrawn"] if consent["revoked"] is True else [])
         + ["render_policy_unverified", "human_takeover_requires_owner_ledger"],
     }
-    from .message_receipts import projected_expectation
+    if not direct:
+        from .message_receipts import projected_expectation
 
-    result["receipt_expectation"] = projected_expectation(result)
+        result["receipt_expectation"] = projected_expectation(result)
     return result
 
 
@@ -490,7 +492,11 @@ def payment_facts(stay, event, scenario, locator, payments):
 
 @csrf_exempt  # Authenticated by an existing per-event READ capability, never a cookie.
 @sensitive_variables()
+@current_mode("morning07")
 def source_authorization(request, *, scenario, financial=False):
+    from apps.notifications.direct_message_auth import legacy_retired
+
+    retired = legacy_retired()
     request._disable_google_integrations = True
     stays, events, pay_events, _attempts, comms, payments = SOURCES[scenario]
     header = (
@@ -519,7 +525,7 @@ def source_authorization(request, *, scenario, financial=False):
         locator = body["job_sha256"]
     except (ValueError, TypeError):
         return response({"code": "invalid_request"}, 400)
-    if scenario == "07":
+    if scenario == "07" and not retired:
         from .morning07_attempt_http import read_source
 
         try:
@@ -582,6 +588,21 @@ def source_authorization(request, *, scenario, financial=False):
             valid = valid and stay.ends_at > timezone.now()
             if not valid:
                 return response({"code": "stale"}, 409)
+            if retired:
+                from .morning07_source_update import read_facts
+
+                data_only = (
+                    read_facts(stay, event, locator) if scenario == "07" and not financial else None
+                )
+                if (
+                    data_only
+                    and data_only.get("source_message_type") == "source_update"
+                    and data_only.get("source_update_authorized") is True
+                    and data_only.get("domain_authorized") is False
+                    and data_only.get("dispatch_allowed") is False
+                ):
+                    return response(data_only)
+                return response({"code": "legacy_transport_retired"}, 409)
             facts = (
                 payment_facts(stay, event, scenario, locator, payments)
                 if financial

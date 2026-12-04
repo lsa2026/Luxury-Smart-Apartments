@@ -438,6 +438,10 @@ def read_capability(row, facts):
 @csrf_exempt
 @sensitive_variables()
 def authorization(request, *, scenario):
+    from apps.notifications.direct_message_auth import legacy_retired
+
+    if legacy_retired():
+        return source.response({"code": "legacy_transport_retired"}, 409)
     request._disable_google_integrations = True
     header = "HTTP_X_LSA_" + ("MORNING07" if scenario == "07" else "DAYUSE08") + "_TOKEN"
     capability = request.META.pop(header, "")

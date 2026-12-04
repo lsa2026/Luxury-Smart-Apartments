@@ -133,6 +133,18 @@ jobs:
           tests/test_reservation_payment_links.py
           tests/test_payment_request_source.py
           tests/test_payment_initial_validation.py
+          tests/test_direct_message_auth.py
+          tests/test_direct_historical.py
+          tests/test_direct_message_ownership.py
+          tests/test_direct_message_current.py
+          tests/test_direct_message_result.py
+          tests/test_direct_message_worker.py
+          tests/test_direct_message_pg.py
+          tests/test_direct_manual_messages.py
+          tests/test_direct_morning_current.py
+          tests/test_direct_morning_projection.py
+          tests/test_direct_extension_current.py
+          tests/test_direct_message_pdf_tcp.py
           tests/test_website_physical_attempts.py
           tests/test_website_failure_followup.py
           tests/test_website_ack_recovery.py

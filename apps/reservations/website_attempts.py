@@ -23,6 +23,7 @@ VERSION = "unified-website-2"
 MARKER = "shared_website_source_version"
 HISTORY = "website_attempt_history"
 PRIVATE_KEYS = {
+    "n8n_historical",
     MARKER,
     HISTORY,
     "website_retry_wakes",
