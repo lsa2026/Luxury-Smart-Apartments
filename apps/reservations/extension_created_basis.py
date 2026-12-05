@@ -15,17 +15,42 @@ CREATED_KIND = "stay_extension.created_unpaid"
 CONTRACT = "site01-extension-created-booking-basis-1"
 
 
-def created_booking_update_basis(extension, event, verified_context):
-    if event is None:
-        return None
-    if event.extension_id != extension.pk:
-        raise ValueError("extension_event_scope_mismatch")
-    first = (
+def first_created_event_id(extension):
+    return (
         StayExtensionEvent.objects.filter(extension=extension, kind=CREATED_KIND)
         .order_by("revision", "created_at", "pk")
         .values_list("pk", flat=True)
         .first()
     )
+
+
+def pending_creation_is_current(extension, event):
+    """Keep the original creation pending; GET still verifies the live child.
+
+    This never selects or reopens an accepted/superseded/review event and does
+    not make a later activation or personal update a new creation occurrence.
+    """
+    from .stay_extensions import booking_verified
+
+    return bool(
+        event.state == "pending"
+        and event.extension_id == extension.pk
+        and event.kind == CREATED_KIND
+        and event.pk == first_created_event_id(extension)
+        and 0 < event.revision <= extension.chain.revision
+        and extension.state in {"created_unpaid", "active"}
+        and extension.reservation_id
+        and not extension.reservation.is_test
+        and booking_verified(extension)
+    )
+
+
+def created_booking_update_basis(extension, event, verified_context):
+    if event is None:
+        return None
+    if event.extension_id != extension.pk:
+        raise ValueError("extension_event_scope_mismatch")
+    first = first_created_event_id(extension)
     current = verified_context
     if (
         event.kind != CREATED_KIND

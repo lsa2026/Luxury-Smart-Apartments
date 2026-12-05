@@ -321,6 +321,8 @@ def health(request):
 
 
 def deliver_events(extension_id, *, transport=None):
+    from .extension_created_basis import pending_creation_is_current
+
     accepted = 0
     events = StayExtensionEvent.objects.filter(extension_id=extension_id, state="pending").order_by(
         "revision"
@@ -336,10 +338,12 @@ def deliver_events(extension_id, *, transport=None):
                 event.state = "review"
                 event.save(update_fields=["state"])
                 continue
-            extension = StayExtension.objects.select_related("chain__property", "draft").get(
-                pk=extension_id
-            )
-            if event.revision < extension.chain.revision:
+            extension = StayExtension.objects.select_related(
+                "chain__property", "draft", "reservation"
+            ).get(pk=extension_id)
+            if event.revision < extension.chain.revision and not pending_creation_is_current(
+                extension, event
+            ):
                 event.state = "superseded"
                 event.save(update_fields=["state"])
                 continue
