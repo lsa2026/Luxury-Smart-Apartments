@@ -2,6 +2,9 @@
 
 import os
 
+os.environ["CONTACT_AI_PROVIDER"] = "sma"
+os.environ["CONTACT_GEMINI_API_KEY"] = ""
+
 os.environ.setdefault("DJANGO_SECRET_KEY", "test-only-secret-key-not-for-production")
 os.environ.setdefault("DJANGO_DEBUG", "False")
 os.environ.setdefault("DJANGO_ALLOWED_HOSTS", "testserver,localhost")

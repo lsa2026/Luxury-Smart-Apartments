@@ -47,3 +47,31 @@ test('network failure preserves content and permits a bounded later read',async(
 test('lost owner session stops polling',async()=>{
   const p=page({status:403,ok:false});await p.timers.shift()();assert.equal(p.timers.length,0);
 });
+
+test('reply fills untouched composer despite manager notes, without submitting',async()=>{
+  const timers=[], body={value:'',addEventListener:()=>{}}, language={value:'ar'};
+  const state={textContent:''}, preview={hidden:true,textContent:''};
+  const draft={dataset:{contactDraft:'same-id',draftState:'pending'},querySelector:s=>s==='[data-draft-status]'?state:preview};
+  vm.runInNewContext(source, {
+    URL,document:{querySelectorAll:()=>[],querySelector:s=>s==='[data-contact-draft]'?draft:s==='#id_body'?body:s==='#id_language'?language:null},
+    window:{location:{href:'https://example.invalid/contact/7/',reload:()=>assert.fail('no reload')}},
+    setTimeout:f=>timers.push(f),
+    fetch:async()=>({status:200,ok:true,json:async()=>({translations:[],draft:{id:'same-id',status:'ready',status_message:'جاهزة',body:'Please specify your dates.',language:'en'}})}),
+  });
+  await timers.shift()();
+  assert.equal(body.value,'Please specify your dates.');assert.equal(language.value,'en');
+  assert.equal(preview.hidden,false);assert.equal(state.textContent,'جاهزة');assert.equal(timers.length,0);
+});
+
+test('arriving reply never overwrites typed manager text and always exposes separate draft',async()=>{
+  const timers=[], body={value:'بدأ المدير ردًا',addEventListener:()=>{}};
+  const preview={hidden:true,textContent:''}, state={textContent:''};
+  const draft={dataset:{contactDraft:'same-id',draftState:'processing'},querySelector:s=>s==='[data-draft-status]'?state:preview};
+  vm.runInNewContext(source, {
+    URL,document:{querySelectorAll:()=>[],querySelector:s=>s==='[data-contact-draft]'?draft:s==='#id_body'?body:null},
+    window:{location:{href:'https://example.invalid/contact/7/'}},setTimeout:f=>timers.push(f),
+    fetch:async()=>({status:200,ok:true,json:async()=>({draft:{id:'same-id',status:'ready',status_message:'جاهزة',body:'<script>untrusted text</script>',language:'en'}})}),
+  });
+  await timers.shift()();assert.equal(body.value,'بدأ المدير ردًا');
+  assert.equal(preview.textContent,'<script>untrusted text</script>');assert.equal(preview.hidden,false);
+});

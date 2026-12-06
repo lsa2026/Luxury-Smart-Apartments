@@ -20,11 +20,13 @@ def claim(request):
         return response("invalid_request", 400)
     with transaction.atomic():
         ContactAIDraft.objects.filter(
-            status="processing", started_at__lt=timezone.now() - timedelta(minutes=5)
+            provider="sma",
+            status="processing",
+            started_at__lt=timezone.now() - timedelta(minutes=5),
         ).update(status="failed")
         draft = (
             ContactAIDraft.objects.select_for_update(skip_locked=True)
-            .filter(status="pending")
+            .filter(status="pending", provider="sma")
             .select_related("contact", "requested_by")
             .order_by("purpose", "created_at")
             .first()
@@ -70,7 +72,7 @@ def complete(request):
     with transaction.atomic():
         draft = (
             ContactAIDraft.objects.select_for_update()
-            .filter(pk=data["id"], lease=data["lease"])
+            .filter(pk=data["id"], lease=data["lease"], provider="sma")
             .select_related("contact", "requested_by")
             .first()
         )

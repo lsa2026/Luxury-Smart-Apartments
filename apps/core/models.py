@@ -439,7 +439,7 @@ class MarketingEventReceipt(models.Model):
 
 
 class ContactAIDraft(models.Model):
-    """Owner-requested draft only; SMA has no email send capability here."""
+    """Owner-requested draft only; generation has no email send capability."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     contact = models.ForeignKey(ContactMessage, on_delete=models.CASCADE, related_name="ai_drafts")
@@ -456,6 +456,9 @@ class ContactAIDraft(models.Model):
     body = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     started_at = models.DateTimeField(null=True, blank=True)
+    provider = models.CharField(max_length=12, default="sma", db_index=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    error_code = models.CharField(max_length=40, blank=True)
 
     class Meta:
         ordering = ["-created_at"]

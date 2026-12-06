@@ -1,7 +1,6 @@
 """Owner-only, local contact workspace with explicitly submitted email replies."""
 
 import uuid
-from datetime import timedelta
 from email.utils import parseaddr
 from urllib.parse import urlencode
 
@@ -16,7 +15,6 @@ from django.db.models import Q
 from django.http import Http404, HttpResponseNotAllowed
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-from django.utils import timezone
 from django.utils.html import strip_tags
 
 from apps.accounts.access import require_operations_owner
@@ -24,6 +22,7 @@ from apps.notifications.models import EmailDelivery
 from apps.notifications.services.audit import record_audit
 from apps.notifications.services.email import queue_email, recipient_hmac
 
+from .contact_jobs import enqueue, new_provider, state_message
 from .contact_translation import source_hash, translation_response, translations_for
 from .models import ContactAIDraft, ContactMessage, ContactReply
 
@@ -233,16 +232,15 @@ def detail(request, model_admin, object_id):
     except (TypeError, ValueError) as exc:
         raise Http404 from exc
     translation = translations_for([contact], request.user)[contact.pk]
+    draft = contact.ai_drafts.filter(purpose="reply", source_hash=source_hash(contact)).first()
     if request.method == "GET" and request.GET.get("translation_status") == "1":
-        return translation_response({contact.pk: translation})
+        return translation_response({contact.pk: translation}, draft)
     if request.method == "GET":
         changed = ContactMessage.objects.filter(pk=contact.pk, status="new").update(status="read")
         if changed:
             contact.status = "read"
-    contact.ai_drafts.filter(
-        purpose="reply", status="pending", created_at__lt=timezone.now() - timedelta(minutes=3)
-    ).update(status="failed")
-    draft = contact.ai_drafts.filter(purpose="reply", source_hash=source_hash(contact)).first()
+    if draft:
+        draft.state_message = state_message(draft)
     params = _params(request)
     form = ReplyForm(
         initial={
@@ -263,27 +261,51 @@ def detail(request, model_admin, object_id):
         if action == "draft":
             try:
                 identity = _read_token(request.POST.get("request_token", ""), contact, request.user)
-                ContactAIDraft.objects.get_or_create(
+                draft_job, created = ContactAIDraft.objects.get_or_create(
                     pk=identity,
                     defaults={
                         "contact": contact,
                         "requested_by": request.user,
                         "language": "auto",
                         "purpose": "reply",
+                        "provider": new_provider(),
                         "instructions": request.POST.get("instructions", "").strip()[:1000],
                         "source_hash": source_hash(contact),
                     },
                 )
-                messages.success(request, "طُلبت مسودة من سما؛ لم يُرسل أي بريد.")
+                if created:
+                    enqueue(draft_job)
+                messages.success(request, "طُلبت مسودة للمراجعة؛ لم يُرسل أي بريد.")
                 return redirect(_detail_url(contact, params) + "#reply-form")
             except ValidationError as exc:
                 form.add_error(None, exc)
         elif action == "translate":
             try:
                 _read_token(request.POST.get("request_token", ""), contact, request.user)
-                ContactAIDraft.objects.filter(
-                    pk=translation.pk, status="failed", purpose="translation"
-                ).update(status="pending", lease=None, started_at=None, requested_by=request.user)
+                with transaction.atomic():
+                    retry = (
+                        ContactAIDraft.objects.select_for_update()
+                        .filter(pk=translation.pk, status="failed", purpose="translation")
+                        .first()
+                    )
+                    if retry:
+                        retry.status = "pending"
+                        retry.lease = retry.started_at = retry.completed_at = None
+                        retry.requested_by = request.user
+                        retry.provider = new_provider()
+                        retry.error_code = ""
+                        retry.save(
+                            update_fields=[
+                                "status",
+                                "lease",
+                                "started_at",
+                                "completed_at",
+                                "requested_by",
+                                "provider",
+                                "error_code",
+                            ]
+                        )
+                        enqueue(retry)
                 return redirect(_detail_url(contact, params))
             except ValidationError as exc:
                 form.add_error(None, exc)

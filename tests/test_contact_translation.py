@@ -250,7 +250,8 @@ def test_translation_poll_is_private_and_does_not_mark_contact_read_or_return_id
     url = workspace.url(contact) + "?translation_status=1"
     pending = client.get(url)
     assert pending.status_code == 200 and "no-store" in pending["Cache-Control"]
-    assert set(pending.json()) == {"translations"}
+    assert set(pending.json()) == {"translations", "draft"}
+    assert pending.json()["draft"] is None
     item = api(client, "claim", {}).json()["draft"]
     assert complete(client, item, body="سؤالي", detected_language="ja").status_code == 200
     result = client.get(url).json()["translations"][0]
