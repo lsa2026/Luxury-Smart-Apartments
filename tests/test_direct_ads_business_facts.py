@@ -46,6 +46,17 @@ def test_public_only_edge_verifies_signed_minimal_unchanged_money_and_time():
     assert len(str(envelope)) < 2000
 
 
+@pytest.mark.parametrize("state", ["unresolved", "refunded"])
+def test_known_problem_keeps_its_distinct_state_and_cannot_be_relabelled_absent(state):
+    key = signing_key("synthetic-only")
+    facts = example()
+    facts["financial"]["state"] = state
+    assert verify_facts(sign_facts(facts, key), public(key))["financial"]["state"] == state
+    facts["financial"]["state"] = "unknown"
+    with pytest.raises(ValueError, match="unknown_contains_payment_evidence"):
+        sign_facts(facts, key)
+
+
 @pytest.mark.parametrize("change", ["amount", "time", "identity", "denial"])
 def test_modified_or_moved_fact_is_rejected_without_any_financial_side_effect(change):
     key = signing_key("synthetic-root-not-production")

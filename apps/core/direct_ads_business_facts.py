@@ -119,6 +119,11 @@ def validate_facts(value):
     paid_at = _stamp(f["paid_at"]) if f["paid_at"] is not None else None
     if paid_at and paid_at > observed:
         raise ValueError("ads_facts_future_paid_time")
+    if f["state"] == "unknown" and (
+        any(f[k] is not None for k in ("paid_total", "refunded_total", "paid_at"))
+        or f["basis"] != "unknown"
+    ):
+        raise ValueError("ads_facts_unknown_contains_payment_evidence")
     if f["state"] == "verified" and not (
         f["booking_total"]
         and Decimal(f["booking_total"]) > 0
