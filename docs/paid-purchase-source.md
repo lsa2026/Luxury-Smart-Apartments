@@ -1,72 +1,103 @@
-# Private Site paid-purchase source
+# Private booking register and closed Purchase source
 
-This supplements the existing Google Purchase action using the existing Site
-database, Celery worker, and HTTPS service. It never charges/refunds a payment,
-creates a marketing receipt, sends a conversion, or opens PostgreSQL externally.
-Source records remain in the Site database.
+The existing Site worker reads the five Riyadh properties and writes the minimal
+booking register to `ads_customer_data.google_ads_booking_purchases` in the
+existing Supabase project. No names, raw contacts, booking references, charge
+objects, payment operations, guest sends or Google uploads are produced.
+Supabase is the register; Site retains only its existing purchase identity fence,
+and a technical cursor/dirty queue/durable pending batch in PaidPurchaseControl.
 
-The initial cohort is an original Site-owned Riyadh booking with a production
-HyperPay full capture (`verified_at`) or a full owner-recorded offline receipt
-(`received_at`), matching a current active Hostaway booking. Hostaway's naive
-`chargeDate`/scheduled dates are not used as payment timestamps. Tests, ambiguous
-multiple/partial payments, revisions, extensions, refunds and unproved origins
-are withheld. Actual guest contacts are normalized privately for matching;
-no raw contacts, names, public booking references or charge objects are stored
-in the new source tables or exposed by the CSV.
+## Coverage and delivery
 
-The card order key follows the current website sender exactly: an existing
-original receipt takes precedence for payment links; otherwise the current
-capture HMAC is derived without creating a receipt. Ordinary checkout keeps its
-reservation HMAC. A proven offline-only original uses the separate stable
-`ha-` HMAC namespace. Conflicting existing identities remain withheld. Changing
-a source revision never creates another order ID for the same financial event.
+`ADS_BOOKING_REGISTER_ENABLED` is closed by default. When enabled, the existing
+`site-paid-purchase-source` beat entry dispatches its existing Celery task every
+60 seconds. After-commit booking/payment/consent changes mark the same durable
+queue and enqueue that task. Broker/write failure never rolls back a booking or
+payment. The existing worker/queues/concurrency remain unchanged.
 
-`purchase` is a **private source candidate**, not evidence of Google acceptance.
-Unknown ad-user-data consent stays unknown (an empty CSV signal), never granted
-from the owner's transfer authorization, marketing-email consent or a browser
-cookie. The final Google consent/default mapping is project03's release review.
-Explicit attribution withdrawal is denied/withheld. Gmail/Googlemail dots and
-plus suffixes are removed before SHA256; other domains retain them. OTA relay
-addresses and phones without a valid explicit E.164 country code are not hashed.
+All scoped Site reservations, including those without Hostaway or a verified
+payment yet, are stored privately as record-only/withheld. Local history resumes
+by creation time and UUID, without a global 100/500-row cutoff. Direct/admin
+Hostaway history resumes per property using afterId, with full charge pagination
+per reservation. Each remote count/identity/scope must be consistent; changed
+counts restart the unfinished property and incomplete reads cannot advance it.
+Completed/checked-out stays are not cancellations. Hourly reconciliation uses
+the same cursor/task; each run is bounded to 480 seconds and five batches of
+at most20 records. Cursors continue on the next task rather than truncate data.
 
-The daily source job is opt-in (`ADS_PAID_SOURCE_SYNC_ENABLED=false` by default),
-dispatched at05:15 Asia/Riyadh by the existing credential-free beat. It reads at
-most100 Site-linked reservations, with bounded Hostaway GETs, and commits the
-complete batch/candidates/checkpoint atomically. A durable lease excludes a
-second worker; no row locks are held during HTTP. Errors/truncation do not advance
-the last successful checkpoint. A successful day is not processed twice. The
-existing worker's concurrency2 is preserved; no resources or queues are changed.
+Each exact pending envelope is saved before network delivery. The dedicated
+EXECUTE-only RPC, TLS verify-full, digest and ordered canonical mappings are
+verified. Source advances only after successful connection COMMIT. An unknown
+COMMIT retries the identical batch/idempotency key/digest. New dirty versions
+arriving during delivery survive acknowledgment. Supabase resolves Site/Hostaway
+aliases atomically and keeps the first canonical record identity; conflicting
+aliases stop for review. No second mutable booking archive is populated in Site.
 
-Current cancellation/refund or value/identity changes preserve the original key
-as `retraction_pending`/`restatement_pending`. These states are not reopened by a
-later read and never enter the purchase CSV. No automatic Google adjustment path
-has been verified: **removing a CSV row does not retract a Google conversion**.
-Project03 must resolve the adjustment procedure before activating the feed.
+## Payment and contacts
 
-## Closed HTTPS channel
+Verified production Site captures use verified_at; an owner-recorded receipt
+uses its recorded received_at. Hostaway paid charges use their original
+chargeDate under Hostaway's UTC convention and the owner's explicit decision:
+this is paid-registration time, not bank-settlement time. Distinct paid charge
+parents can be summed for one booking; nested transactions are not counted twice.
+The completion timestamp is the latest contributing paid-registration time.
+Refunds, pending/conflicting payments, invalid values/currency and real amount
+mismatches remain withheld. A difference between charge sum and booking total
+alone is saved as unknown/booking_value_mismatch, not an assertion of guest debt.
+An explicit payment-state source can establish partially_paid/unpaid.
 
-`/integrations/google-ads/paid-purchases.csv` on the existing443 service supports
-GET/HEAD, independent Basic auth, and exactly seven allowlisted columns:
-Order_ID, Conversion_Time, Value, Currency, Email, Phone, Ad_User_Data.
-It never accepts a booking selector or a caller-provided row.
+Known OTA, marked extensions, test provenance and actual cancellations remain
+excluded from Purchase eligibility. Unresolved old direct-booking lineage alone
+is not a gate, per the owner; qualifying records are not called proven new guests.
+A malformed financial DTO on a known in-scope identity is recorded with null
+values and a reason. Identity, scope or pagination failures invalidate that read.
 
-The route returns404 before database access until
-`ADS_PAID_SOURCE_EXPORT_ENABLED=true` and a valid
-`ADS_PAID_SOURCE_PASSWORD_SHA256` are configured. Username is
-`google-paid-source`; the independent random password must be32+ characters and
-is not provisioned by this change. Only its SHA256 belongs in Site ENV; Google
-receives the password at the explicitly reviewed access step. Do not reuse any
-Google, SMA, n8n, database or payment credential.
+Contacts fall back independently from empty/invalid Site intent fields to the
+same identity-verified Hostaway document. Valid international +/00/calling-code
+forms are normalized; national numbers require a documented source region.
+No country is guessed from property, language or IP. Gmail/Googlemail dots and
+plus suffixes are normalized before SHA256. Raw contacts are never exported.
+The owner's measurement decision ADS03-OWNER-MEASUREMENT-CONSENT-20261206 supplies
+ad_user_data authority. Individual denial/withdrawal wins; ad_personalisation
+remains separately unknown. These signals do not activate Google access.
 
-The private `PaidPurchaseControl` must separately have `export_enabled=true` and
-an explicit `activation_start_at`; older financial events are not replayed.
-An errored/stale (>24h) or missing complete source returns503. Only current
-qualifying candidates enter the CSV; adjustment/withheld states are excluded.
-All responses are private/no-store and noindex. No reader role, external DB
-allowlist, secret, Google connection or source/export flag is changed here.
+## Credentials and identity release
 
-Local verification covers identities, partial/offline payments, contacts,
-withholding, Basic auth, minimal CSV, cutoff/freshness and the unchanged sender.
-Native PostgreSQL tests cover simultaneous workers, rollback after real inserts,
-and cancellation/pending-state retention. Provider responses are synthetic;
-there is no live payment, guest message or Google upload in these tests.
+The restricted role ads_booking_register_ingest may execute only the one batch
+function, with no table access or membership. Its independent credential is
+sealed locally in memory to the deployed worker's public X25519 key and stored
+as ADS_BOOKING_REGISTER_CREDENTIAL on the worker only. AES-GCM authenticates its
+scope. The receiver derives its key with a separate domain from the existing
+Django secret; rotating that secret requires resealing. No plaintext credential,
+SMA/n8n secret, new service, DB network opening or Google-reader role is used.
+The public CA is shipped; TLS hostname/certificate verification is mandatory.
+
+Storing history does not reserve an unpublished Purchase order. Existing original
+MarketingEventReceipt.object_reference_hash and PaidPurchaseIdentity take
+precedence. ADS_BOOKING_REGISTER_IDENTITY_RELEASE_ENABLED remains false. A
+future explicit release requires that switch AND the existing dated publication
+policy, uses freeze_source_identity under the same canonical purchase fence,
+and updates the same Supabase record from NULL to the canonical order. Site
+uses its existing sender's HMAC (including payment-link capture identity), while
+Hostaway-only uses its stable ha- identity. A later Site alias cannot rekey a
+feed-owned Purchase or enable a second sender. No receipt is created here.
+
+Cancellation/refund/loss of proof retains identity as retraction_pending; changed
+value becomes restatement_pending in Supabase. These are review states, not proof
+of a Google correction. Removing a CSV row does not retract a Google conversion.
+
+## Preserved closed legacy HTTPS source
+
+ADS_PAID_SOURCE_SYNC_ENABLED and ADS_PAID_SOURCE_EXPORT_ENABLED remain false.
+The old private Site snapshot path is not populated by register synchronization.
+`/integrations/google-ads/paid-purchases.csv` stays404 without its independent
+explicit enable/password configuration. Its eight allowlisted columns are
+Order_ID, Conversion_Time, Value, Currency, Email, Phone, Ad_User_Data,
+Ad_Personalisation. Google connection, external grants and conversion publishing
+are separate, unactivated steps. A private candidate is not Google acceptance.
+
+Disable ADS_BOOKING_REGISTER_ENABLED to pause ingestion; pending batches/cursors
+remain for exact recovery. Never reset them or delete identities as rollback.
+Tests use synthetic data, native PostgreSQL, and restricted RPC transactions
+that explicitly ROLLBACK; only subsequent authorized population proves durable
+production registration. No payment, message or Google test is part of release.

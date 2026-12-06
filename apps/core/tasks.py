@@ -20,6 +20,10 @@ logger = logging.getLogger(__name__)
 
 @shared_task(soft_time_limit=570, time_limit=600)
 def sync_paid_purchase_source():
+    if settings.ADS_BOOKING_REGISTER_ENABLED:
+        from .booking_register_sync import sync_booking_register
+
+        return sync_booking_register()
     from .paid_feed_sync import sync_site_paid_source
 
     return sync_site_paid_source()

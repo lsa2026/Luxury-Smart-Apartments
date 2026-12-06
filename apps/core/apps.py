@@ -8,4 +8,7 @@ class CoreConfig(AppConfig):
     verbose_name = _("Core")
 
     def ready(self) -> None:
-        from . import checks  # noqa: F401
+        from . import (
+            booking_register_signals,  # noqa: F401
+            checks,  # noqa: F401
+        )

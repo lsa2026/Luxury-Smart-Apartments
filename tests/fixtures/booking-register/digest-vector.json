@@ -1,0 +1,18 @@
+{
+  "purpose": "Serializer interoperability only; not an executable booking batch",
+  "unsigned_envelope": {
+    "batch_id": "10000000-0000-4000-8000-000000000001",
+    "idempotency_key": "836af080814fd5038761655f24d81bf13cfabad93a13b39f7007dddeadc334f2",
+    "source_revision": "contract-v1",
+    "listing_map_ids": [
+      315814
+    ],
+    "observed_at": "2026-12-06T10:00:00Z",
+    "source_complete": true,
+    "expected_count": 1,
+    "checkpoint_at": "2026-12-06T10:00:00Z",
+    "records": []
+  },
+  "canonical_utf8": "{\"batch_id\":\"10000000-0000-4000-8000-000000000001\",\"checkpoint_at\":\"2026-12-06T10:00:00Z\",\"expected_count\":1,\"idempotency_key\":\"836af080814fd5038761655f24d81bf13cfabad93a13b39f7007dddeadc334f2\",\"listing_map_ids\":[315814],\"observed_at\":\"2026-12-06T10:00:00Z\",\"records\":[],\"source_complete\":true,\"source_revision\":\"contract-v1\"}",
+  "sha256": "8657070a7b859caa77cc4b7a81693cb082a9001920ba1883a22433b42d1dc1b3"
+}

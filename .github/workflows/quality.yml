@@ -44,6 +44,9 @@ jobs:
       - name: Test booking writes on the production database engine
         run: >-
           pytest tests/test_contact_gemini.py
+          tests/test_booking_register_source.py
+          tests/test_booking_register_sync.py
+          tests/test_booking_register_credential.py
           tests/test_owner_modification_workflow.py
           tests/test_sama_booking_api.py
           tests/test_workgroup_queue_audit.py
