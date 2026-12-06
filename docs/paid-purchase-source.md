@@ -119,3 +119,12 @@ build; no history or dirty cursor advances. Success or unknown COMMIT retains
 the exact original outbox. There is no automatic reset, new booking identity,
 financial write or Google operation. Validate the affected fresh production
 batch against the real RPC in an explicit ROLLBACK before resuming ingestion.
+
+Hostaway live pagination qualification: afterId with explicit sortOrder=updatedOn
+returns HTTP403 for this account even though the same filter authenticates.
+Default ordering with the returned nextAfterId (equal to the last row ID) was
+verified with two actual disjoint20-row pages and the same filtered total153.
+The reader therefore omits sortOrder. A local pagination-version transition
+restarts remote property history only; the completed Site cursor and immutable
+aliases remain, existing rows upsert, and any durable RPC outbox replays first.
+No credentials, permissions, financial facts or transport scope are changed.

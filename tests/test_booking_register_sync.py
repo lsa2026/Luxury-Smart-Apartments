@@ -19,7 +19,7 @@ from apps.core.booking_register_payload import (
     site_alias,
 )
 from apps.core.booking_register_signals import mark_dirty
-from apps.core.booking_register_sync import sync_booking_register
+from apps.core.booking_register_sync import HOSTAWAY_PAGINATION, sync_booking_register
 from apps.core.booking_register_transport import RegisterTransportError, send_batch, validate_ack
 from apps.core.paid_feed_models import (
     CONTROL_KEY,
@@ -293,7 +293,7 @@ def test_hostaway_after_id_history_beyond_100_has_no_silent_cutoff(enabled):
     class Pages:
         def _get_json(self, endpoint, params):
             params = dict(params)
-            assert endpoint == "/reservations" and params["sortOrder"] == "updatedOn"
+            assert endpoint == "/reservations" and "sortOrder" not in params
             after = params.get("afterId", 99980000)
             rows = []
             for identity in range(after + 1, min(after + 21, 99980122)):
@@ -302,7 +302,10 @@ def test_hostaway_after_id_history_beyond_100_has_no_silent_cutoff(enabled):
                 rows.append(item)
             return {"status": "success", "count": 121, "result": rows}
 
-    state, written = {"history": {"site_complete": True}}, []
+    state, written = (
+        {"history": {"site_complete": True, "hostaway_pagination": HOSTAWAY_PAGINATION}},
+        [],
+    )
     with patch("apps.core.booking_register_sync.read_booking_charges", return_value=[]):
         for _ in range(8):
             records, progress = _next_batch(state, Pages(), REVISION, time.monotonic() + 60)
@@ -318,12 +321,20 @@ def test_remote_count_change_resets_only_unfinished_listing_without_claiming_com
     from apps.core.booking_register_sync import _next_batch
 
     state = {
-        "history": {"site_complete": True, "after_id": 99980001, "seen": [99980001], "expected": 1}
+        "history": {
+            "site_complete": True,
+            "hostaway_pagination": HOSTAWAY_PAGINATION,
+            "after_id": 99980001,
+            "seen": [99980001],
+            "expected": 1,
+        }
     }
     client = Mock()
     client._get_json.return_value = {"status": "success", "count": 2, "result": []}
     records, progress = _next_batch(state, client, REVISION, time.monotonic() + 60)
-    assert records == [] and progress == {"history": {"site_complete": True}}
+    assert records == [] and progress == {
+        "history": {"site_complete": True, "hostaway_pagination": HOSTAWAY_PAGINATION}
+    }
 
 
 @pytest.mark.parametrize("fault", ["identity", "scope", "truncated"])
@@ -340,13 +351,19 @@ def test_untrustworthy_remote_page_cannot_advance_or_write_any_batch(enabled, fa
         "result": [] if fault == "truncated" else [source],
     }
     PaidPurchaseControl.objects.create(
-        pk=CONTROL_KEY, register_state={"history": {"site_complete": True}}
+        pk=CONTROL_KEY,
+        register_state={
+            "history": {"site_complete": True, "hostaway_pagination": HOSTAWAY_PAGINATION}
+        },
     )
     writer = Mock()
     result = sync_booking_register(client=client, writer=writer, revision=REVISION)
     assert result["status"] == "deferred" and not writer.called
     state = PaidPurchaseControl.objects.get(pk=CONTROL_KEY).register_state
-    assert state["history"] == {"site_complete": True} and "outbox" not in state
+    assert (
+        state["history"] == {"site_complete": True, "hostaway_pagination": HOSTAWAY_PAGINATION}
+        and "outbox" not in state
+    )
 
 
 def test_bad_ack_leaves_exact_durable_batch_and_history_unadvanced(enabled):
@@ -445,3 +462,30 @@ def test_operator_rebuild_requires_pause_and_exact_atomic_rejection(settings, ou
     else:
         assert final["outbox"] == state["outbox"]
     assert control.lease is None
+
+
+def test_rejected_sort_cursor_restarts_remote_only_without_touching_site_or_durable_outbox():
+    import time
+
+    from apps.core.booking_register_sync import _next_batch
+
+    original = {
+        "history": {
+            "site_complete": True,
+            "site_after": ["2026-12-01T00:00:00+00:00", "synthetic-local-key"],
+            "listing_index": 0,
+            "after_id": 99980020,
+            "seen": [99980020],
+            "expected": 153,
+        },
+        "outbox": {"synthetic": "unchanged"},
+    }
+    state = deepcopy(original)
+    client = Mock()
+    records, progress = _next_batch(state, client, REVISION, time.monotonic() + 60)
+    assert records == [] and not client._get_json.called
+    history = progress["history"]
+    assert history["site_after"] == original["history"]["site_after"] and history["site_complete"]
+    assert history["hostaway_pagination"] == HOSTAWAY_PAGINATION
+    assert not set(history).intersection({"after_id", "seen", "expected"})
+    assert state["outbox"] == original["outbox"]

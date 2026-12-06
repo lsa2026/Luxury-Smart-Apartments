@@ -27,6 +27,7 @@ from .site_paid_purchase import RIYADH_LISTINGS
 logger = logging.getLogger(__name__)
 PAGE_SIZE = 20
 RECONCILE_SECONDS = 3600
+HOSTAWAY_PAGINATION = "default-after-id-1"
 
 
 def rebuild_rejected_outbox(*, batch_id, digest, authority_ref, writer=None):
@@ -210,6 +211,14 @@ def _next_batch(state, client, revision, deadline):
             return records, {"history": history}
         history["site_complete"] = True
         return [], {"history": history}
+    if history.get("hostaway_pagination") != HOSTAWAY_PAGINATION:
+        # Live Hostaway rejects afterId with an explicit sortOrder (HTTP403).
+        # Revisit remote history in its supported default order. This only
+        # resets the technical remote cursor, never identities or pending RPCs.
+        history.update(hostaway_pagination=HOSTAWAY_PAGINATION, listing_index=0)
+        for key in ("after_id", "seen", "expected"):
+            history.pop(key, None)
+        return [], {"history": history}
     index = history.get("listing_index", 0)
     listings = sorted(RIYADH_LISTINGS)
     if index >= len(listings):
@@ -222,7 +231,6 @@ def _next_batch(state, client, revision, deadline):
         ("channelId", 2000),
         ("limit", PAGE_SIZE),
         ("includeResources", 1),
-        ("sortOrder", "updatedOn"),
     ]
     if history.get("after_id"):
         params.append(("afterId", history["after_id"]))
