@@ -376,3 +376,72 @@ def test_existing_lease_excludes_another_collector(enabled):
         "status": "busy"
     }
     assert not writer.called
+
+
+def test_verified_site_capture_without_paid_hostaway_mirror_has_proven_zero_refunds():
+    from apps.core.models import MarketingEventReceipt
+    from tests.test_site_paid_purchase import document
+
+    local, _, attempt = stay()
+    original = MarketingEventReceipt.reference_hmac(f"payment-link-capture:{attempt.pk}")
+    MarketingEventReceipt.objects.create(
+        event_name="purchase", object_type="Reservation", object_reference_hash=original
+    )
+    value = build_record(local=local, document=document(local), charges=[], revision=REVISION)[
+        "booking"
+    ]
+    assert value["financial_verified"] and value["eligibility_status"] == "eligible"
+    assert value["order_id"] == original and value["refunded_total"] == "0"
+    attempt.status = "partially_refunded"
+    attempt.save()
+    changed = build_record(local=local, document=document(local), charges=[], revision=REVISION)[
+        "booking"
+    ]
+    assert not changed["financial_verified"] and changed["eligibility_status"] == "withheld"
+    assert changed["refunded_total"] is None
+
+
+@pytest.mark.parametrize("outcome", ["known_rejected", "unknown_commit", "success"])
+def test_operator_rebuild_requires_pause_and_exact_atomic_rejection(settings, outcome):
+    from apps.core.booking_register_sync import rebuild_rejected_outbox
+    from apps.core.booking_register_transport import RegisterRejectedError
+
+    payload = make_batch(
+        [build_record(document=raw(), charges=[charge()], revision=REVISION)], REVISION
+    )
+    state = {
+        "outbox": {"payload": payload, "progress": {"history": {"site_after": "never_applied"}}},
+        "history": {"site_complete": False},
+        "dirty": {"synthetic-key": 1},
+    }
+    control = PaidPurchaseControl.objects.create(pk=CONTROL_KEY, register_state=state)
+    settings.ADS_BOOKING_REGISTER_ENABLED = False
+    writer = Mock(return_value=ack(payload))
+    if outcome == "known_rejected":
+        writer.side_effect = RegisterRejectedError("INGEST_CONSTRAINT_OR_TYPE_REJECTED")
+    elif outcome == "unknown_commit":
+        writer.side_effect = RegisterTransportError("register_writer_unavailable")
+    args = {
+        "batch_id": payload["batch_id"],
+        "digest": payload["source_digest"],
+        "authority_ref": "site01-register-capture-fix-20261206",
+        "writer": writer,
+    }
+    settings.ADS_BOOKING_REGISTER_ENABLED = True
+    with pytest.raises(ValueError, match="register_repair_requires_pause"):
+        rebuild_rejected_outbox(**args)
+    settings.ADS_BOOKING_REGISTER_ENABLED = False
+    if outcome == "unknown_commit":
+        with pytest.raises(RegisterTransportError):
+            rebuild_rejected_outbox(**args)
+    else:
+        rebuild_rejected_outbox(**args)
+    control.refresh_from_db()
+    final = control.register_state
+    assert final["history"] == state["history"] and final["dirty"] == state["dirty"]
+    assert ("outbox" in final) == (outcome != "known_rejected")
+    if outcome == "known_rejected":
+        assert final["rejected_batches"][0]["source_digest"] == payload["source_digest"]
+    else:
+        assert final["outbox"] == state["outbox"]
+    assert control.lease is None

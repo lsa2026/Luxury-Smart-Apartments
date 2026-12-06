@@ -19,7 +19,7 @@ from apps.integrations.hostaway.identifiers import normalize_guest_charge
 from apps.reservations.models import Reservation
 
 from .booking_register_payload import build_record, make_batch
-from .booking_register_transport import RegisterTransportError, send_batch
+from .booking_register_transport import RegisterRejectedError, RegisterTransportError, send_batch
 from .hostaway_paid_reader import validate_source_envelope
 from .paid_feed_models import CONTROL_KEY, PaidPurchaseControl
 from .site_paid_purchase import RIYADH_LISTINGS
@@ -27,6 +27,66 @@ from .site_paid_purchase import RIYADH_LISTINGS
 logger = logging.getLogger(__name__)
 PAGE_SIZE = 20
 RECONCILE_SECONDS = 3600
+
+
+def rebuild_rejected_outbox(*, batch_id, digest, authority_ref, writer=None):
+    """Operator-only repair after a source fix, never automatic or HTTP exposed.
+
+    Requires a paused worker and an exact pending batch. Re-probe that same
+    batch: only an explicit atomic constraint rejection permits a fresh source
+    build. Success or unknown COMMIT retains it for ordinary exact replay.
+    No history/dirty cursor, booking, financial row or source identity changes.
+    """
+    if settings.ADS_BOOKING_REGISTER_ENABLED:
+        raise ValueError("register_repair_requires_pause")
+    if not re.fullmatch(r"[A-Za-z0-9._:/-]{1,180}", authority_ref):
+        raise ValueError("register_repair_authority")
+    lease = uuid.uuid4()
+    with transaction.atomic():
+        control = PaidPurchaseControl.objects.select_for_update().get(pk=CONTROL_KEY)
+        if control.lease_until and control.lease_until > timezone.now():
+            raise ValueError("register_repair_busy")
+        payload = control.register_state.get("outbox", {}).get("payload", {})
+        if payload.get("batch_id") != batch_id or payload.get("source_digest") != digest:
+            raise ValueError("register_repair_batch_mismatch")
+        control.lease, control.lease_until = lease, timezone.now() + timedelta(minutes=2)
+        control.save(update_fields=["lease", "lease_until"])
+    try:
+        try:
+            (writer or send_batch)(payload)
+            return {"status": "retained_for_exact_replay"}
+        except RegisterRejectedError as exc:
+            if exc.rejection_code != "INGEST_CONSTRAINT_OR_TYPE_REJECTED":
+                raise
+        with transaction.atomic():
+            control = PaidPurchaseControl.objects.select_for_update().get(pk=CONTROL_KEY)
+            state = dict(control.register_state)
+            current = state.get("outbox", {}).get("payload", {})
+            if (
+                control.lease != lease
+                or current.get("batch_id") != batch_id
+                or current.get("source_digest") != digest
+            ):
+                raise ValueError("register_repair_batch_mismatch")
+            state.setdefault("rejected_batches", []).append(
+                {
+                    "batch_id": batch_id,
+                    "source_digest": digest,
+                    "reason": "INGEST_CONSTRAINT_OR_TYPE_REJECTED",
+                    "authority_ref": authority_ref,
+                    "rejected_at": timezone.now().isoformat(),
+                }
+            )
+            for key in ("outbox", "retry_at"):
+                state.pop(key, None)
+            state.update(attempts=0, last_error="")
+            control.register_state = state
+            control.save(update_fields=["register_state"])
+        return {"status": "source_rebuild_pending"}
+    finally:
+        PaidPurchaseControl.objects.filter(pk=CONTROL_KEY, lease=lease).update(
+            lease=None, lease_until=None
+        )
 
 
 def _local_rows():

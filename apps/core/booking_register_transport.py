@@ -35,6 +35,14 @@ class RegisterTransportError(Exception):
     pass
 
 
+class RegisterRejectedError(RegisterTransportError):
+    """The atomic RPC explicitly rejected; this is not an unknown COMMIT."""
+
+    def __init__(self, code):
+        super().__init__("register_batch_rejected")
+        self.rejection_code = code
+
+
 @contextmanager
 def _ca_bundle():
     path = None
@@ -131,6 +139,13 @@ def send_batch(payload, *, connector=None):
             return ack
     except RegisterTransportError:
         raise
-    except Exception:
+    except Exception as exc:
+        primary = getattr(getattr(exc, "diag", None), "message_primary", "") or ""
+        if (
+            isinstance(exc, psycopg.Error)
+            and exc.sqlstate == "22023"
+            and re.fullmatch(r"INGEST_[A-Z_]+", primary)
+        ):
+            raise RegisterRejectedError(primary) from None
         # Password/connection details, data and provider error bodies stay private.
         raise RegisterTransportError("register_writer_unavailable") from None

@@ -101,3 +101,21 @@ remain for exact recovery. Never reset them or delete identities as rollback.
 Tests use synthetic data, native PostgreSQL, and restricted RPC transactions
 that explicitly ROLLBACK; only subsequent authorized population proves durable
 production registration. No payment, message or Google test is part of release.
+
+## Explicitly rejected batch repair
+
+A verified production Site capture already checks current attempts, refund
+obligations and the complete Hostaway charges collection. It therefore supplies
+zero refunded amount even when the separate paid-charge mirror is absent.
+Eligibility also requires complete payment metadata; incomplete records remain
+withheld rather than poisoning a batch.
+
+An atomic RPC22023/INGEST constraint rejection is distinct from unknown COMMIT.
+After a source correction, the operator-only rebuild_rejected_outbox helper
+requires ingestion paused, no current lease and the exact pending batch/digest.
+It probes that original batch again. Only the explicit atomic constraint
+rejection archives its ID/digest/reason/authority and permits a fresh source
+build; no history or dirty cursor advances. Success or unknown COMMIT retains
+the exact original outbox. There is no automatic reset, new booking identity,
+financial write or Google operation. Validate the affected fresh production
+batch against the real RPC in an explicit ROLLBACK before resuming ingestion.

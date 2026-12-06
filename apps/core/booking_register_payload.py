@@ -144,6 +144,11 @@ def build_record(*, revision, local=None, document=None, charges=None, observed=
                 paid_total=candidate.get("conversion_value"),
                 paid_at=candidate.get("conversion_time"),
             )
+            if candidate.get("financial_verified"):
+                # The Site proof has checked all current attempts, refund
+                # obligations and the complete Hostaway charge collection.
+                # A missing *paid mirror* is not missing refund evidence.
+                payment["refunded_total"] = Decimal(0)
     else:
         if local is None:
             raise ValueError("source_identity_mismatch")
@@ -241,7 +246,24 @@ def build_record(*, revision, local=None, document=None, charges=None, observed=
     if is_test:
         reasons.add("test_booking")
     financial = bool(candidate["financial_verified"])
-    eligible = bool(financial and order_id and not data_denied and (email_hash or phone_hash))
+    conversion = decimal_text(candidate.get("conversion_value"))
+    payment_complete = bool(
+        complete_payment
+        and paid_at
+        and refunded is not None
+        and Decimal(refunded) == 0
+        and conversion is not None
+        and Decimal(conversion) == Decimal(total)
+    )
+    if financial and not payment_complete:
+        reasons.add("source_financial_incomplete")
+    eligible = bool(
+        financial
+        and payment_complete
+        and order_id
+        and not data_denied
+        and (email_hash or phone_hash)
+    )
     aliases = []
     if local:
         aliases.append({"system": "site01", "alias_record_id": site_alias(local.pk)})
