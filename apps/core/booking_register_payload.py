@@ -224,9 +224,12 @@ def build_record(*, revision, local=None, document=None, charges=None, observed=
     if local and local.booking_intent_id:
         from .attribution_models import BookingAttribution
 
-        data_denied = data_denied or BookingAttribution.objects.filter(
-            quote_id=local.booking_intent.quote_id, revoked_at__isnull=False
-        ).exists()
+        data_denied = (
+            data_denied
+            or BookingAttribution.objects.filter(
+                quote_id=local.booking_intent.quote_id, revoked_at__isnull=False
+            ).exists()
+        )
     if data_denied:
         reasons.add("measurement_consent_denied")
     if not order_id:
