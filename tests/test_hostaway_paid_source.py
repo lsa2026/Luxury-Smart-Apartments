@@ -96,7 +96,9 @@ def test_extension_partial_refund_and_multiple_identity_remain_held():
         "refund_observed",
         "multiple_transactions_require_review",
     } <= set(candidate["reasons"])
-    assert "conversion_time" not in candidate and result["export_rows"] == []
+    assert candidate["conversion_time"] is None and result["export_rows"] == []
+    assert candidate["record_state"] == "withheld"
+    assert len(candidate["source_record_id"]) == 64
 
 
 def test_charge_for_another_reservation_is_rejected():

@@ -7,6 +7,8 @@ never substitute scheduledDate or updatedOn for a payment event.
 
 from datetime import UTC, datetime
 
+from django.utils.crypto import salted_hmac
+
 from .purchase_correlation import read_hostaway_purchase
 
 RIYADH_LISTINGS = frozenset({315814, 315815, 315816, 325961, 343666})
@@ -108,9 +110,20 @@ def read_paid_staging(client, listing_id):
             reasons.append("refund_observed")
         staged.append(
             {
+                "source_record_id": salted_hmac(
+                    "ads-hostaway-private-source.v1", str(identity), algorithm="sha256"
+                ).hexdigest(),
                 "hostaway_reservation_id": str(identity),
                 "listing_map_id": listing_id,
                 "source_updated_at": row.get("updatedOn"),
+                "order_id": correlation.get("website_transaction_id_exact"),
+                "conversion_time": None,
+                "conversion_value": None,
+                "currency_code": None,
+                "email_sha256": None,
+                "phone_sha256": None,
+                "ad_user_data": None,
+                "record_state": "withheld",
                 "charge_count": len(charges),
                 "correlation": correlation,
                 "state": "held",
