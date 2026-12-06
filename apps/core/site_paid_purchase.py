@@ -16,8 +16,9 @@ from apps.payments.models import OfflinePaymentReceipt, PaymentAttempt
 from apps.reservations.models import Reservation
 
 from .attribution_models import BookingAttribution
-from .hostaway_paid_source import RIYADH_LISTINGS
 from .models import MarketingEventReceipt
+
+RIYADH_LISTINGS = frozenset({315814, 315815, 315816, 325961, 343666})
 
 
 def digest(value):

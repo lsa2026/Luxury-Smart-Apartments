@@ -14,14 +14,13 @@ from django.utils import timezone
 from apps.integrations.hostaway.client import HostawayClient
 from apps.reservations.models import BookingIntent, Reservation
 
-from .hostaway_paid_source import RIYADH_LISTINGS
 from .paid_feed_models import (
     CONTROL_KEY,
     PaidPurchaseBatch,
     PaidPurchaseCandidate,
     PaidPurchaseControl,
 )
-from .site_paid_purchase import digest, evaluate_site_purchase
+from .site_paid_purchase import RIYADH_LISTINGS, digest, evaluate_site_purchase
 
 MAX_ROWS = 100
 

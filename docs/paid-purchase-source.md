@@ -3,7 +3,7 @@
 This supplements the existing Google Purchase action using the existing Site
 database, Celery worker, and HTTPS service. It never charges/refunds a payment,
 creates a marketing receipt, sends a conversion, or opens PostgreSQL externally.
-Supabase staging designs were superseded by this Site-database implementation.
+Source records remain in the Site database.
 
 The initial cohort is an original Site-owned Riyadh booking with a production
 HyperPay full capture (`verified_at`) or a full owner-recorded offline receipt
