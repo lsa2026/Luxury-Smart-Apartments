@@ -11,7 +11,7 @@ import pytest
 
 from apps.core.booking_register_credential import receiver_public_key, seal_credential
 from apps.core.booking_register_payload import build_record, canonical_json, make_batch
-from apps.core.booking_register_transport import send_batch, validate_ack
+from apps.core.booking_register_transport import RegisterRejectedError, send_batch, validate_ack
 from tests.test_hostaway_paid_source import charge, raw
 from tests.test_reservation_payment_links import isolated_settings  # noqa: F401
 from tests.test_site_paid_purchase import source_settings  # noqa: F401
@@ -27,7 +27,15 @@ pytestmark = [
 
 
 @pytest.mark.parametrize(
-    "case", ["record_only", "invalid_financial", "timestamp_format", "site_pending"]
+    "case",
+    [
+        "record_only",
+        "invalid_financial",
+        "timestamp_format",
+        "site_pending",
+        "site_capture",
+        "rejected_capture",
+    ],
 )
 def test_actual_restricted_rpc_accepts_source_payload_and_replay_then_rolls_back(settings, case):
     source = raw()
@@ -38,6 +46,23 @@ def test_actual_restricted_rpc_accepts_source_payload_and_replay_then_rolls_back
         from tests.test_booking_register_sync import local_only
 
         record = build_record(local=local_only(), revision="e" * 40)
+    if case in {"site_capture", "rejected_capture"}:
+        from apps.core.models import MarketingEventReceipt
+        from tests.test_site_paid_purchase import document, stay
+
+        local, _, attempt = stay()
+        MarketingEventReceipt.objects.create(
+            event_name="purchase",
+            object_type="Reservation",
+            object_reference_hash=MarketingEventReceipt.reference_hmac(
+                f"payment-link-capture:{attempt.pk}"
+            ),
+        )
+        record = build_record(local=local, document=document(local), charges=[], revision="e" * 40)
+        assert record["booking"]["eligibility_status"] == "eligible"
+        assert record["booking"]["refunded_total"] == "0"
+        if case == "rejected_capture":
+            record["booking"]["refunded_total"] = None
     payload = make_batch([record], "e" * 40)
     if case == "timestamp_format":
         payload["checkpoint_at"] = "2026-12-06T10:00:00.123450Z"
@@ -79,6 +104,12 @@ def test_actual_restricted_rpc_accepts_source_payload_and_replay_then_rolls_back
             finally:
                 self.connection.close()
 
+    if case == "rejected_capture":
+        with pytest.raises(RegisterRejectedError) as rejected:
+            send_batch(payload, connector=RollbackConnection)
+        assert rejected.value.rejection_code == "INGEST_CONSTRAINT_OR_TYPE_REJECTED"
+        assert observed["rolled_back"]
+        return
     result = send_batch(payload, connector=RollbackConnection)
     assert result["status"] == "committed" and not result["replayed"]
     assert observed == {"replay": True, "rolled_back": True}
