@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import re
+import unicodedata
 from decimal import Decimal
 
 import phonenumbers
@@ -28,7 +30,12 @@ def digest(value):
     ).hexdigest()
 
 
-def matching_hashes(email, phone):
+PAID_BOOKING_STATUSES = frozenset(
+    {"new", "modified", "confirmed", "checked_in", "completed", "checked_out"}
+)
+
+
+def matching_hashes(email, phone, *, phone_region=None):
     """Evaluate actual contacts privately, independently of a browser UPD cookie.
 
     Hash availability is not an ad_user_data consent grant. No country inferred.
@@ -54,15 +61,45 @@ def matching_hashes(email, phone):
             email_hash = hashlib.sha256(normalized.encode()).hexdigest()
     except (ValidationError, ValueError):
         pass
-    phone = str(phone or "").strip()
+    phone = unicodedata.normalize("NFKC", str(phone or "").strip())
+    phone = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in phone)
+    region = str(phone_region or "").upper()
+    region = region if region in phonenumbers.SUPPORTED_REGIONS else None
     try:
-        if phone.startswith("+"):
-            parsed = phonenumbers.parse(phone, None)
+        if len(phone) <= 80 and re.fullmatch(r"[+0-9\s().-]+", phone):
+            compact = re.sub(r"[\s().-]", "", phone)
+            if compact.startswith("00"):
+                compact = "+" + compact[2:]
+            # Complete calling-code-prefixed digits are international notation.
+            # Short national values require the source's explicit phone region.
+            if not compact.startswith(("+", "0")) and len(compact) > 10:
+                try:
+                    international = phonenumbers.parse("+" + compact, None)
+                    if phonenumbers.is_valid_number(international):
+                        compact = "+" + compact
+                except phonenumbers.NumberParseException:
+                    pass
+            parsed = phonenumbers.parse(compact, None if compact.startswith("+") else region)
             if phonenumbers.is_valid_number(parsed):
                 e164 = phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
                 phone_hash = hashlib.sha256(e164.encode()).hexdigest()
     except phonenumbers.NumberParseException:
         pass
+    return email_hash, phone_hash
+
+
+def booking_matching_hashes(reservation, source):
+    """Fallback only to contact fields on this identity-verified Hostaway booking."""
+    intent = reservation.booking_intent if reservation else None
+    candidates = []
+    if intent:
+        candidates.append((intent.guest_email, intent.guest_phone, intent.guest_country_code))
+    candidates.append((source.get("guestEmail"), source.get("phone"), source.get("guestCountry")))
+    email_hash = phone_hash = ""
+    for email, phone, region in candidates:
+        email_value, phone_value = matching_hashes(email, phone, phone_region=region)
+        email_hash = email_hash or email_value
+        phone_hash = phone_hash or phone_value
     return email_hash, phone_hash
 
 
@@ -117,7 +154,7 @@ def evaluate_site_purchase(reservation, hostaway_document, charges, *, previous=
         reasons.append("listing_identity_mismatch")
     if (
         reservation.normalized_status not in Reservation.ACTIVE_STATUSES
-        or snapshot.status.casefold() not in {"new", "modified", "confirmed"}
+        or snapshot.status.casefold() not in PAID_BOOKING_STATUSES
     ):
         reasons.append("reservation_not_active")
     if reservation.source_type not in {"direct_website", "hostaway_manual"}:
@@ -249,10 +286,7 @@ def evaluate_site_purchase(reservation, hostaway_document, charges, *, previous=
         row["financial_verified"] = False
 
     # Read and normalize contacts even when the older UI never stored UPD choice.
-    row["email_sha256"], row["phone_sha256"] = matching_hashes(
-        intent.guest_email if intent else source.get("guestEmail"),
-        intent.guest_phone if intent else source.get("phone"),
-    )
+    row["email_sha256"], row["phone_sha256"] = booking_matching_hashes(reservation, source)
     if not row["email_sha256"] and not row["phone_sha256"]:
         reasons.append("matching_contact_missing")
     # Existing marketing_consent covers marketing contact, not an invented Ads

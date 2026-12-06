@@ -15,10 +15,11 @@ from .hostaway_paid_reader import validate_source_envelope
 from .models import MarketingEventReceipt
 from .paid_source_identity import source_record_key
 from .site_paid_purchase import (
+    PAID_BOOKING_STATUSES,
     RIYADH_LISTINGS,
+    booking_matching_hashes,
     evaluate_site_purchase,
     finish_candidate,
-    matching_hashes,
 )
 
 
@@ -33,6 +34,47 @@ def paid_record_time(value):
         return stamp if stamp <= timezone.now() else None
     except ValueError:
         return None
+
+
+def paid_charge_summary(charges, currency):
+    """Distinct paid charge parents, not parent-plus-transaction double counting."""
+    paid = [c for c in charges if c.get("type") == "charge" and c.get("status") == "paid"]
+    issues, amounts, timestamps, refunded = [], [], [], []
+    if len({str(c.get("id")) for c in charges}) != len(charges):
+        raise ValueError("charge_collection_incomplete")
+    for charge in charges:
+        is_refund = charge.get("type") == "refund" or "refund" in str(charge.get("status", ""))
+        if is_refund:
+            issues.append("refund_observed")
+        elif charge.get("status") not in {"paid", "failed", "cancelled", "canceled", "expired"}:
+            issues.append("full_original_capture_not_verified")
+        if charge not in paid and not is_refund:
+            continue
+        try:
+            amount = Decimal(str(charge.get("amount")))
+            if not amount.is_finite() or (not is_refund and amount <= 0):
+                raise ValueError
+            if str(charge.get("currency", "")).upper() != currency.upper():
+                raise ValueError
+            (refunded if is_refund else amounts).append(abs(amount))
+        except (InvalidOperation, ValueError):
+            issues.append("full_original_capture_not_verified")
+        if charge in paid:
+            stamp = paid_record_time(charge.get("chargeDate"))
+            if stamp is None:
+                issues.append("paid_record_time_missing")
+            else:
+                timestamps.append(stamp)
+    if not paid:
+        issues.append("full_original_capture_not_verified")
+    return {
+        "paid_total": sum(amounts, Decimal(0)) if len(amounts) == len(paid) and paid else None,
+        "refunded_total": sum(refunded, Decimal(0))
+        if "full_original_capture_not_verified" not in issues
+        else None,
+        "paid_at": max(timestamps) if len(timestamps) == len(paid) and paid else None,
+        "issues": sorted(set(issues)),
+    }
 
 
 def financial_document_error(source):
@@ -83,17 +125,13 @@ def evaluate_source_record(identity, document, charges, *, reservation=None, pre
             "payment_basis": "hostaway_invalid_financial",
             "financial_verified": False,
         }
-        intent = reservation.booking_intent if reservation else None
-        row["email_sha256"], row["phone_sha256"] = matching_hashes(
-            intent.guest_email if intent else source.get("guestEmail"),
-            intent.guest_phone if intent else source.get("phone"),
-        )
+        row["email_sha256"], row["phone_sha256"] = booking_matching_hashes(reservation, source)
         reasons = [error]
         if str(source.get("channelId")) != "2000":
             reasons.append("origin_not_verified")
         if source.get("isTest") in (True, 1, "1") or (reservation and reservation.is_test):
             reasons.append("test_booking")
-        if str(source.get("status", "")).casefold() not in {"new", "modified", "confirmed"}:
+        if str(source.get("status", "")).casefold() not in PAID_BOOKING_STATUSES:
             reasons.append("reservation_not_active")
         if any(
             c.get("type") == "refund" or "refund" in str(c.get("status", "")).lower()
@@ -166,7 +204,7 @@ def evaluate_paid_booking(document, charges, *, reservation=None, previous=None)
     reasons = []
     if snapshot.listing_map_id not in RIYADH_LISTINGS:
         reasons.append("listing_identity_mismatch")
-    if snapshot.status.casefold() not in {"new", "modified", "confirmed"} or (
+    if snapshot.status.casefold() not in PAID_BOOKING_STATUSES or (
         reservation and reservation.normalized_status not in Reservation.ACTIVE_STATUSES
     ):
         reasons.append("reservation_not_active")
@@ -203,36 +241,16 @@ def evaluate_paid_booking(document, charges, *, reservation=None, previous=None)
         for c in charges
     ):
         reasons.append("refund_observed")
-    paid = [c for c in charges if c.get("type") == "charge" and c.get("status") == "paid"]
-    unsettled = [
-        c
-        for c in charges
-        if c.get("status") not in {"paid", "failed", "cancelled", "canceled", "expired"}
-    ]
-    if len(paid) != 1 or unsettled:
+    payment = paid_charge_summary(charges, snapshot.currency)
+    reasons.extend(payment["issues"])
+    if payment["paid_total"] != snapshot.total_price:
         reasons.append("full_original_capture_not_verified")
-    else:
-        charge = paid[0]
-        try:
-            amount = Decimal(str(charge.get("amount")))
-            if (
-                not amount.is_finite()
-                or amount <= 0
-                or amount != snapshot.total_price
-                or charge.get("currency") != snapshot.currency
-            ):
-                raise ValueError
-        except (InvalidOperation, ValueError):
-            reasons.append("full_original_capture_not_verified")
-        stamp = paid_record_time(charge.get("chargeDate"))
-        if stamp is None:
-            reasons.append("paid_record_time_missing")
-        else:
-            row.update(
-                conversion_time=stamp,
-                conversion_value=snapshot.total_price,
-                currency_code=snapshot.currency,
-            )
+    if payment["paid_at"]:
+        row.update(
+            conversion_time=payment["paid_at"],
+            conversion_value=snapshot.total_price,
+            currency_code=snapshot.currency,
+        )
     if reservation:
         known = {MarketingEventReceipt.reference_hmac(reservation.public_reference)}
         known.update(
@@ -252,10 +270,7 @@ def evaluate_paid_booking(document, charges, *, reservation=None, previous=None)
             reasons.append("multiple_or_conflicting_transactions")
     row["financial_verified"] = not reasons
     intent = reservation.booking_intent if reservation else None
-    row["email_sha256"], row["phone_sha256"] = matching_hashes(
-        intent.guest_email if intent else source.get("guestEmail"),
-        intent.guest_phone if intent else source.get("phone"),
-    )
+    row["email_sha256"], row["phone_sha256"] = booking_matching_hashes(reservation, source)
     if not row["email_sha256"] and not row["phone_sha256"]:
         reasons.append("matching_contact_missing")
     if intent:

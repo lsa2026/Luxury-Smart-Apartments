@@ -11,6 +11,7 @@ requires-python = ">=3.13,<3.14"
 dependencies = [
     "arabic-reshaper==3.0.1",
     "celery[redis]==5.5.3",
+    "cryptography==51.0.1",
     "Django==5.2.16",
     "django-allauth[socialaccount]==65.19.3",
     "django-environ==0.12.0",
@@ -38,7 +39,7 @@ include = ["apps*", "config*", "scheduler_runtime*"]
 
 [tool.setuptools.package-data]
 "apps.reservations" = ["morning_assets/*.png", "morning_assets/*.svg", "morning_assets/*.json", "template_v2_assets/*", "access-guide-fonts/*"]
-"apps.core" = ["guest_terms/*.txt"]
+"apps.core" = ["guest_terms/*.txt", "register_assets/*.crt"]
 "apps.notifications" = ["invoice_assets/*"]
 "apps.loyalty" = ["invitation_assets/*.png", "invitation_assets/*.json"]
 

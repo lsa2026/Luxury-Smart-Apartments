@@ -34,6 +34,8 @@ class PaidPurchaseControl(models.Model):
     data_use_authority_ref = models.CharField(max_length=100, blank=True)
     ad_user_data = models.CharField(max_length=10, default="unknown")
     ad_personalisation = models.CharField(max_length=10, default="unknown")
+    # Transport queue and technical cursors only; Supabase owns the register.
+    register_state = models.JSONField(default=dict, blank=True)
 
     class Meta:
         constraints = [
