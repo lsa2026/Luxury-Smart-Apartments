@@ -7,7 +7,11 @@ from unittest.mock import patch
 import pytest
 from django.db import DatabaseError, connection, connections, transaction
 
-from apps.core.hostaway_paid_purchase import apply_release_policy, evaluate_paid_booking
+from apps.core.hostaway_paid_purchase import (
+    apply_release_policy,
+    evaluate_paid_booking,
+    evaluate_source_record,
+)
 from apps.core.models import MarketingEventReceipt
 from apps.core.paid_feed_models import PaidPurchaseIdentity
 from apps.core.paid_feed_sync import sync_site_paid_source
@@ -123,7 +127,7 @@ def test_source_commit_does_not_wait_on_financial_fk_while_payment_waits_on_iden
     reservation, _, attempt = stay()
     release_control()
     financial_locked, source_fenced = Event(), Event()
-    evaluate = evaluate_paid_booking
+    evaluate = evaluate_source_record
 
     def observe(*args, **kwargs):
         source_fenced.set()
@@ -146,7 +150,7 @@ def test_source_commit_does_not_wait_on_financial_fk_while_payment_waits_on_iden
             connections.close_all()
 
     with (
-        patch("apps.core.paid_feed_sync.evaluate_paid_booking", side_effect=observe),
+        patch("apps.core.paid_feed_sync.evaluate_source_record", side_effect=observe),
         ThreadPoolExecutor(max_workers=2) as pool,
     ):
         payment_result = pool.submit(payment)

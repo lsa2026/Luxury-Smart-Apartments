@@ -1,5 +1,6 @@
-"""Hostaway recorded-paid originals, without inventing a Site booking or bank receipt."""
+"""Direct recorded-paid bookings; no assertion of new acquisition for unmarked stays."""
 
+import re
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
@@ -10,6 +11,7 @@ from apps.integrations.hostaway.reservation_validators import validate_reservati
 from apps.payments.models import PaymentAttempt
 from apps.reservations.models import Reservation
 
+from .hostaway_paid_reader import validate_source_envelope
 from .models import MarketingEventReceipt
 from .paid_source_identity import source_record_key
 from .site_paid_purchase import (
@@ -31,6 +33,84 @@ def paid_record_time(value):
         return stamp if stamp <= timezone.now() else None
     except ValueError:
         return None
+
+
+def financial_document_error(source):
+    try:
+        amount = Decimal(str(source.get("totalPrice")))
+        if (
+            not amount.is_finite()
+            or amount < 0
+            or amount > Decimal("9999999999.9999")
+            or amount != amount.quantize(Decimal("0.0001"))
+        ):
+            return "invalid_source_financial_value"
+    except (InvalidOperation, TypeError, ValueError):
+        return "invalid_source_financial_value"
+    currency = source.get("currency")
+    if not isinstance(currency, str) or not re.fullmatch(r"[A-Za-z]{3}", currency.strip()):
+        return "invalid_source_currency"
+    return ""
+
+
+def evaluate_source_record(identity, document, charges, *, reservation=None, previous=None):
+    source = validate_source_envelope(document, identity)
+    if reservation and reservation.hostaway_reservation_id != identity:
+        raise ValueError("source_identity_mismatch")
+    if any(str(c.get("reservationId")) != str(identity) for c in charges):
+        raise ValueError("charge_identity_mismatch")
+    error = financial_document_error(source)
+    if not error:
+        row = evaluate_paid_booking(document, charges, reservation=reservation, previous=previous)
+    else:
+        # No invented total/currency/date and no weakening of the normal DTO.
+        row = {
+            "reservation": reservation,
+            "hostaway_reservation_id": identity,
+            "_hostaway_id": identity,
+            "_identity_owner": "feed",
+            "_retain_order_id": bool(previous and previous.order_id),
+            "source_record_id": source_record_key(identity),
+            "order_id": previous.order_id if previous else "",
+            "record_state": "withheld",
+            "conversion_time": None,
+            "conversion_value": None,
+            "currency_code": "",
+            "email_sha256": "",
+            "phone_sha256": "",
+            "ad_user_data": "unknown",
+            "ad_personalisation": "unknown",
+            "payment_basis": "hostaway_invalid_financial",
+            "financial_verified": False,
+        }
+        intent = reservation.booking_intent if reservation else None
+        row["email_sha256"], row["phone_sha256"] = matching_hashes(
+            intent.guest_email if intent else source.get("guestEmail"),
+            intent.guest_phone if intent else source.get("phone"),
+        )
+        reasons = [error]
+        if str(source.get("channelId")) != "2000":
+            reasons.append("origin_not_verified")
+        if source.get("isTest") in (True, 1, "1") or (reservation and reservation.is_test):
+            reasons.append("test_booking")
+        if str(source.get("status", "")).casefold() not in {"new", "modified", "confirmed"}:
+            reasons.append("reservation_not_active")
+        if any(
+            c.get("type") == "refund" or "refund" in str(c.get("status", "")).lower()
+            for c in charges
+        ):
+            reasons.append("refund_observed")
+        if reservation and reservation.refund_obligations.exclude(status="cancelled").exists():
+            reasons.append("refund_obligation")
+        row = finish_candidate(row, reasons, previous)
+    # Audit classification only; neither grants authority nor asserts new origin.
+    row["_direct_hostaway_only"] = reservation is None and str(source.get("channelId")) == "2000"
+    row["_financial_value_valid"] = error != "invalid_source_financial_value"
+    row["_currency_valid"] = bool(
+        isinstance(source.get("currency"), str)
+        and re.fullmatch(r"[A-Za-z]{3}", source["currency"].strip())
+    )
+    return row
 
 
 def evaluate_paid_booking(document, charges, *, reservation=None, previous=None):
