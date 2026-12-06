@@ -157,6 +157,10 @@ def evaluate_paid_booking(document, charges, *, reservation=None, previous=None)
     identity = snapshot.reservation_id
     if reservation and reservation.hostaway_reservation_id != identity:
         raise ValueError("source_identity_mismatch")
+    if reservation and reservation.source_type == "direct_website":
+        from .website_paid_purchase import evaluate_website_purchase
+
+        return evaluate_website_purchase(reservation, document, charges, previous=previous)
     # A known card capture/unknown/refund always retains the existing Site rule.
     # Hostaway's paid summary must never turn an unresolved card into a purchase.
     attempts = (

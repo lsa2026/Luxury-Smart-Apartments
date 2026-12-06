@@ -15,6 +15,7 @@ from apps.core.booking_register_transport import RegisterRejectedError, send_bat
 from tests.test_hostaway_paid_source import charge, raw
 from tests.test_reservation_payment_links import isolated_settings  # noqa: F401
 from tests.test_site_paid_purchase import source_settings  # noqa: F401
+from tests.test_stay_extensions import setup_extension  # noqa: F401
 
 pytestmark = [
     pytest.mark.django_db,
@@ -35,9 +36,14 @@ pytestmark = [
         "site_pending",
         "site_capture",
         "rejected_capture",
+        "site_extension",
+        "site_value_update",
+        "site_offline_receipt",
     ],
 )
-def test_actual_restricted_rpc_accepts_source_payload_and_replay_then_rolls_back(settings, case):
+def test_actual_restricted_rpc_accepts_source_payload_and_replay_then_rolls_back(
+    settings, case, request, monkeypatch
+):
     source = raw()
     if case == "invalid_financial":
         source["result"]["totalPrice"] = "invalid"
@@ -63,6 +69,36 @@ def test_actual_restricted_rpc_accepts_source_payload_and_replay_then_rolls_back
         assert record["booking"]["refunded_total"] == "0"
         if case == "rejected_capture":
             record["booking"]["refunded_total"] = None
+    seed = None
+    if case in {"site_extension", "site_value_update", "site_offline_receipt"}:
+        from decimal import Decimal
+
+        from tests.test_hostaway_paid_source import release_control
+        from tests.test_site_paid_purchase import document, stay
+        from tests.test_website_paid_purchase import charges_for, extension_stay
+
+        if case == "site_extension":
+            local = extension_stay(request.getfixturevalue("setup_extension"), monkeypatch)
+        else:
+            local, _, _ = stay(offline=case == "site_offline_receipt")
+        settings.ADS_BOOKING_REGISTER_IDENTITY_RELEASE_ENABLED = True
+        release_control()
+        record = build_record(
+            local=local,
+            document=document(local),
+            charges=[] if case == "site_offline_receipt" else charges_for(local),
+            revision="e" * 40,
+        )
+        if case == "site_value_update":
+            seed = make_batch([record], "e" * 40)
+            local.total_price += Decimal(100)
+            local.save()
+            record = build_record(
+                local=local, document=document(local), charges=charges_for(local), revision="e" * 40
+            )
+            assert record["booking"]["order_id"] == seed["records"][0]["booking"]["order_id"]
+            assert record["booking"]["paid_at"] == seed["records"][0]["booking"]["paid_at"]
+        assert record["booking"]["eligibility_status"] == "eligible"
     payload = make_batch([record], "e" * 40)
     if case == "timestamp_format":
         payload["checkpoint_at"] = "2026-12-06T10:00:00.123450Z"
@@ -90,6 +126,10 @@ def test_actual_restricted_rpc_accepts_source_payload_and_replay_then_rolls_back
             return self
 
         def execute(self, statement, params):
+            if seed:
+                from psycopg.types.json import Jsonb
+
+                validate_ack(self.connection.execute(statement, [Jsonb(seed)]).fetchone()[0], seed)
             self.statement, self.params = statement, params
             return self.connection.execute(statement, params)
 

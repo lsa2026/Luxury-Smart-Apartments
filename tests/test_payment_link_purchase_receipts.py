@@ -203,13 +203,15 @@ def test_historical_or_inconsistent_payments_never_prepare_purchase(bad):
 
 def test_remaining_payment_has_its_own_transaction_not_the_booking_total():
     _, request, first = paid(amount="500")
-    # Another successful capture for the same booking has a distinct receipt,
-    # even if it collects the remaining amount rather than the full order.
+    # Another collection changes the same booking's value, not its order ID.
     second = collect(request.reservation, "750", request=request)
-    assert receipt_for(first).object_reference_hash != receipt_for(second).object_reference_hash
+    original = receipt_for(first)
+    assert receipt_for(second) is None
+    assert receipt_for(first).pk == original.pk
+    assert MarketingEventReceipt.objects.count() == 1
 
 
-def test_amended_remaining_balance_measures_capture_not_new_total(settings):
+def test_amended_remaining_balance_keeps_payment_but_does_not_mint_second_purchase(settings):
     from apps.payments.payment_link_revisions import prepare_preview
     from apps.payments.payment_links import complete_request_payment
     from tests.test_payment_link_revisions import activate, change
@@ -229,9 +231,10 @@ def test_amended_remaining_balance_measures_capture_not_new_total(settings):
     assert request.status == "paid"
     client = Client()
     response = callback(client, attempt)
-    page = client.get(response.url, secure=True)
-    assert page.context["purchase_event"]["value"] == 1642
-    assert page.context["purchase_event"]["value"] != float(modification.new_total)
+    assert response.status_code == 200
+    assert receipt_for(attempt) is None
+    assert not MarketingEventReceipt.objects.exists()
+    assert request.status == "paid" and attempt.status == "succeeded"
 
 
 def test_secondary_measurement_failure_keeps_private_paid_result_available():

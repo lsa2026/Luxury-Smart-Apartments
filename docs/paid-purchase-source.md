@@ -1,4 +1,4 @@
-# Private booking register and closed Purchase source
+# Private booking register and Purchase source
 
 The existing Site worker reads the five Riyadh properties and writes the minimal
 booking register to `ads_customer_data.google_ads_booking_purchases` in the
@@ -46,8 +46,13 @@ mismatches remain withheld. A difference between charge sum and booking total
 alone is saved as unknown/booking_value_mismatch, not an assertion of guest debt.
 An explicit payment-state source can establish partially_paid/unpaid.
 
-Known OTA, marked extensions, test provenance and actual cancellations remain
-excluded from Purchase eligibility. Unresolved old direct-booking lineage alone
+Known OTA, test provenance and actual cancellations remain excluded from
+Purchase eligibility. Under ADS03-OWNER-ALL-SITE-BOOKINGS-20261206, a genuine
+independent Site StayExtension can qualify using only its own paid added-night
+price: child identity/dates/price must match the authoritative extension draft
+and start at the parent's departure. The parent price is never added again.
+Direct-admin/Hostaway-only marked extensions retain their previous exclusion.
+Unresolved old direct-booking lineage alone
 is not a gate, per the owner; qualifying records are not called proven new guests.
 A malformed financial DTO on a known in-scope identity is recorded with null
 values and a reason. Identity, scope or pagination failures invalidate that read.
@@ -74,8 +79,8 @@ The public CA is shipped; TLS hostname/certificate verification is mandatory.
 
 Storing history does not reserve an unpublished Purchase order. Existing original
 MarketingEventReceipt.object_reference_hash and PaidPurchaseIdentity take
-precedence. ADS_BOOKING_REGISTER_IDENTITY_RELEASE_ENABLED remains false. A
-future explicit release requires that switch AND the existing dated publication
+precedence. Explicit release requires ADS_BOOKING_REGISTER_IDENTITY_RELEASE_ENABLED
+AND the existing dated publication
 policy, uses freeze_source_identity under the same canonical purchase fence,
 and updates the same Supabase record from NULL to the canonical order. Site
 uses its existing sender's HMAC (including payment-link capture identity), while
@@ -85,6 +90,18 @@ feed-owned Purchase or enable a second sender. No receipt is created here.
 Cancellation/refund/loss of proof retains identity as retraction_pending; changed
 value becomes restatement_pending in Supabase. These are review states, not proof
 of a Google correction. Removing a CSV row does not retract a Google conversion.
+For Site bookings, full current Hostaway paid charges can verify the current
+value when an old intent/capture still describes the earlier price. An actual
+unresolved/refunded Site attempt, cancellation/test, conflicting original
+transaction, invalid currency/value or incomplete paid time remains withheld.
+Use original Site verified payment time when available, otherwise actual
+Hostaway chargeDate; never scheduledDate or collector time. The RPC preserves
+the existing order's original paid_at/time authority on value updates.
+A same-booking modification no longer creates a second browser Purchase receipt:
+the same canonical Order_ID carries its true cumulative received value. Historical
+receipts and the already imported identifiers are immutable. Verified Site value
+restatements may be read through the existing Supabase view only under the
+03/42 contract, with pending obligations retained; Google outcome is separate.
 
 ## Preserved closed legacy HTTPS source
 
@@ -93,8 +110,10 @@ The old private Site snapshot path is not populated by register synchronization.
 `/integrations/google-ads/paid-purchases.csv` stays404 without its independent
 explicit enable/password configuration. Its eight allowlisted columns are
 Order_ID, Conversion_Time, Value, Currency, Email, Phone, Ad_User_Data,
-Ad_Personalisation. Google connection, external grants and conversion publishing
-are separate, unactivated steps. A private candidate is not Google acceptance.
+Ad_Personalisation. The separately authorized Google connection now reads the
+Supabase eight-column view (ISO UTC seconds) on its existing daily schedule;
+Site does not trigger Google runs. A private candidate is not Google acceptance,
+matching, attribution or evidence that the value adjustment was applied.
 
 Disable ADS_BOOKING_REGISTER_ENABLED to pause ingestion; pending batches/cursors
 remain for exact recovery. Never reset them or delete identities as rollback.
