@@ -372,17 +372,24 @@ def prepare_purchase_event(
         if not eligible(payment_attempt):
             return None, None
         receipt = receipt_for(payment_attempt)
+        if receipt is None:
+            return None, None
         reference_hash = receipt.object_reference_hash
     else:
         reference_hash = MarketingEventReceipt.reference_hmac(reservation.public_reference)
-        receipt, _ = MarketingEventReceipt.objects.get_or_create(
-            event_name="purchase",
-            object_reference_hash=reference_hash,
-            defaults={
-                "object_type": "Reservation",
-                "status": MarketingEventReceipt.Status.PREPARED,
-            },
-        )
+        from .paid_source_identity import canonical_purchase_fence, website_identity_allowed
+
+        with canonical_purchase_fence(reservation.hostaway_reservation_id) as key:
+            if not website_identity_allowed(key, reference_hash):
+                return None, None
+            receipt, _ = MarketingEventReceipt.objects.get_or_create(
+                event_name="purchase",
+                object_reference_hash=reference_hash,
+                defaults={
+                    "object_type": "Reservation",
+                    "status": MarketingEventReceipt.Status.PREPARED,
+                },
+            )
     if receipt.status != MarketingEventReceipt.Status.PREPARED:
         return None, receipt
     property_obj = (

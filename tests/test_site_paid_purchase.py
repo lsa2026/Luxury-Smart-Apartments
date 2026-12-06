@@ -88,6 +88,7 @@ def document(reservation, **changes):
 def client_for(reservation):
     client = Mock()
     client.get_reservation_invoice_data.return_value = document(reservation)
+    client._get_json.return_value = {"status": "success", "count": 0, "result": []}
     client.get_guest_charges.return_value = []
     return client
 
@@ -228,7 +229,7 @@ def test_daily_batch_commits_once_and_has_no_raw_contact_replica():
     result = sync_site_paid_source(client=client, source_revision="c" * 40)
     assert result["status"] == "complete" and result["summary"]["financial_verified"] == 1
     again = sync_site_paid_source(client=client, source_revision="c" * 40)
-    assert again["status"] == "already_current" and client.get_guest_charges.call_count == 1
+    assert again["status"] == "already_current" and client._get_json.call_count == 1
     assert PaidPurchaseBatch.objects.count() == PaidPurchaseCandidate.objects.count() == 1
     assert not MarketingEventReceipt.objects.exists()
     row = PaidPurchaseCandidate.objects.get()
@@ -242,7 +243,7 @@ def test_failed_refresh_preserves_last_success_checkpoint():
     prior = PaidPurchaseBatch.objects.get()
     prior.observed_at -= timedelta(days=1)
     prior.save()
-    client.get_guest_charges.side_effect = RuntimeError("private-provider-body-never-log")
+    client._get_json.side_effect = RuntimeError("private-provider-body-never-log")
     failed = sync_site_paid_source(client=client, source_revision="c" * 40)
     control = PaidPurchaseControl.objects.get()
     assert failed == {"status": "failed", "code": "source_read_or_validation_failed"}
@@ -276,7 +277,14 @@ def test_basic_auth_rejected_before_database_read(settings, django_assert_num_qu
     assert response.status_code == 401
 
 
-def test_csv_has_only_current_minimal_fields_and_unknown_is_not_granted(settings):
+def test_csv_has_only_current_minimal_fields_and_independent_personalisation(settings):
+    PaidPurchaseControl.objects.create(
+        key="site-paid-purchase-v1",
+        data_use_authority_ref="synthetic-owner-authority",
+        ad_user_data="granted",
+        export_enabled=True,
+        activation_start_at=timezone.now() - timedelta(days=1),
+    )
     reservation, _, _ = stay()
     assert (
         sync_site_paid_source(client=client_for(reservation), source_revision="c" * 40)["status"]
@@ -298,8 +306,10 @@ def test_csv_has_only_current_minimal_fields_and_unknown_is_not_granted(settings
         "Email",
         "Phone",
         "Ad_User_Data",
+        "Ad_Personalisation",
     }
-    assert rows[0]["Ad_User_Data"] == "" and rows[0]["Value"] == "1250.0000"
+    assert rows[0]["Ad_User_Data"] == "GRANTED" and rows[0]["Ad_Personalisation"] == ""
+    assert rows[0]["Value"] == "1250.0000"
     head = Client().head(reverse("paid_purchase_csv"), secure=True, HTTP_AUTHORIZATION=auth())
     assert head.status_code == 200 and head.content == b""
     assert int(head["Content-Length"]) == len(response.content)

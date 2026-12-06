@@ -8,6 +8,7 @@ import phonenumbers
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
+from django.db.models import F, Q
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
@@ -104,6 +105,7 @@ def evaluate_site_purchase(reservation, hostaway_document, charges, *, previous=
         "email_sha256": "",
         "phone_sha256": "",
         "ad_user_data": "unknown",
+        "ad_personalisation": "unknown",
         "payment_basis": "",
         "financial_verified": False,
     }
@@ -137,7 +139,11 @@ def evaluate_site_purchase(reservation, hostaway_document, charges, *, previous=
         reasons.append("refund_observed")
     if reservation.refund_obligations.exclude(status="cancelled").exists():
         reasons.append("refund_obligation")
-    if reservation.modification_requests.filter(status="completed").exists():
+    if (
+        reservation.modification_requests.filter(status="completed")
+        .filter(Q(new_total__isnull=False) & ~Q(new_total=F("old_total")))
+        .exists()
+    ):
         reasons.append("modified_original_requires_review")
 
     intent = reservation.booking_intent
@@ -263,6 +269,10 @@ def evaluate_site_purchase(reservation, hostaway_document, charges, *, previous=
         # A private purchase candidate is not an upload/consent assertion. Unknown
         # consent stays unknown for03's final Data Manager mapping/release review.
         row["record_state"] = "purchase"
+    return finish_candidate(row, reasons, previous)
+
+
+def finish_candidate(row, reasons, previous):
     if previous and previous.record_state in {
         "purchase",
         "restatement_pending",
@@ -314,5 +324,7 @@ def evaluate_site_purchase(reservation, hostaway_document, charges, *, previous=
                 conversion_time=previous.conversion_time,
             )
     row["withheld_reasons"] = sorted(set(reasons))
-    row["source_digest"] = digest({k: v for k, v in row.items() if k != "reservation"})
+    row["source_digest"] = digest(
+        {k: v for k, v in row.items() if k != "reservation" and not k.startswith("_")}
+    )
     return row

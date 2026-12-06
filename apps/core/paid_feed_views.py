@@ -15,7 +15,16 @@ from django.utils import timezone
 
 from .paid_feed_models import CONTROL_KEY, PaidPurchaseControl
 
-COLUMNS = ("Order_ID", "Conversion_Time", "Value", "Currency", "Email", "Phone", "Ad_User_Data")
+COLUMNS = (
+    "Order_ID",
+    "Conversion_Time",
+    "Value",
+    "Currency",
+    "Email",
+    "Phone",
+    "Ad_User_Data",
+    "Ad_Personalisation",
+)
 USERNAME = "google-paid-source"
 
 
@@ -70,6 +79,7 @@ def paid_purchase_csv(request):
         not control
         or not control.export_enabled
         or not control.activation_start_at
+        or not control.data_use_authority_ref
         or not control.current_batch
         or not timezone.is_aware(control.activation_start_at)
         or not now - timedelta(hours=24) <= control.current_batch.observed_at <= now
@@ -82,6 +92,7 @@ def paid_purchase_csv(request):
             financial_verified=True,
             conversion_time__gte=control.activation_start_at,
             conversion_value__gt=0,
+            ad_user_data="granted",
         )
         .exclude(ad_user_data="denied")
         .order_by("source_record_id")
@@ -102,6 +113,7 @@ def paid_purchase_csv(request):
                 row.email_sha256,
                 row.phone_sha256,
                 consent,
+                row.ad_personalisation.upper() if row.ad_personalisation != "unknown" else "",
             )
         )
     response = _response(output.getvalue(), csv_file=True)

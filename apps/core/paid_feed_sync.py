@@ -2,8 +2,9 @@
 
 import os
 import re
+import time
 import uuid
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import timedelta
 
 from django.conf import settings
@@ -12,17 +13,20 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.integrations.hostaway.client import HostawayClient
-from apps.reservations.models import BookingIntent, Reservation
+from apps.reservations.models import Reservation
 
+from .hostaway_paid_purchase import apply_release_policy, evaluate_paid_booking
+from .hostaway_paid_reader import read_riyadh_charges
 from .paid_feed_models import (
     CONTROL_KEY,
     PaidPurchaseBatch,
     PaidPurchaseCandidate,
     PaidPurchaseControl,
 )
-from .site_paid_purchase import RIYADH_LISTINGS, digest, evaluate_site_purchase
+from .paid_source_identity import canonical_purchase_fence, freeze_source_identity
+from .site_paid_purchase import RIYADH_LISTINGS, digest
 
-MAX_ROWS = 100
+MAX_ROWS = 500
 
 
 def sync_site_paid_source(*, client=None, source_revision=None):
@@ -47,64 +51,85 @@ def sync_site_paid_source(*, client=None, source_revision=None):
         control.last_error_code = ""
         control.save(update_fields=["lease", "lease_until", "last_attempt_at", "last_error_code"])
     try:
-        old = {c.reservation_id: c for c in prior_batch.candidates.all()} if prior_batch else {}
-        reservations = list(
+        old = {c.source_record_id: c for c in prior_batch.candidates.all()} if prior_batch else {}
+        # Keep technical locators privately so removed charges/cancellations are
+        # rechecked; no synthetic Reservation is made for Hostaway-only records.
+        prior_ids = {c.hostaway_reservation_id for c in old.values() if c.hostaway_reservation_id}
+        site_ids = set(
             Reservation.objects.filter(
                 Q(hostaway_listing_map_id__in=RIYADH_LISTINGS)
-                | Q(property__hostaway_listing_map_id__in=RIYADH_LISTINGS)
-                | Q(pk__in=old),
+                | Q(property__hostaway_listing_map_id__in=RIYADH_LISTINGS),
+                hostaway_reservation_id__isnull=False,
             )
-            .filter(hostaway_reservation_id__isnull=False)
             .filter(
                 Q(booking_intent__payment_attempts__verified_at__isnull=False)
                 | Q(offline_payment_receipt__isnull=False)
-                | Q(pk__in=old),
             )
-            .distinct()
-            .order_by("pk")[: MAX_ROWS + 1]
+            .values_list("hostaway_reservation_id", flat=True)
         )
-        if len(reservations) > MAX_ROWS:
-            raise ValueError("source_batch_limit")
-        documents = []
+
+        def collect(live):
+            deadline = time.monotonic() + 480
+            charges = read_riyadh_charges(live)
+            grouped = defaultdict(list)
+            for charge in charges:
+                value = str(charge["reservationId"])
+                if not value.isascii() or not value.isdecimal() or int(value) <= 0:
+                    raise ValueError("charge_identity_mismatch")
+                grouped[int(value)].append(charge)
+            identities = sorted(set(grouped) | prior_ids | site_ids)
+            if len(identities) > MAX_ROWS:
+                raise ValueError("source_batch_limit")
+            documents = []
+            for identity in identities:
+                if time.monotonic() >= deadline:
+                    raise ValueError("source_batch_limit")
+                documents.append(
+                    (identity, live.get_reservation_invoice_data(identity), grouped[identity])
+                )
+            return documents
+
         if client is None:
             with HostawayClient(max_get_attempts=1, timeout=5) as live:
-                for reservation in reservations:
-                    documents.append(
-                        (
-                            reservation.pk,
-                            live.get_reservation_invoice_data(reservation.hostaway_reservation_id),
-                            live.get_guest_charges(reservation.hostaway_reservation_id),
-                        )
-                    )
+                documents = collect(live)
         else:
-            for reservation in reservations:
-                documents.append(
-                    (
-                        reservation.pk,
-                        client.get_reservation_invoice_data(reservation.hostaway_reservation_id),
-                        client.get_guest_charges(reservation.hostaway_reservation_id),
-                    )
-                )
+            documents = collect(client)
         with transaction.atomic():
             control = PaidPurchaseControl.objects.select_for_update().get(pk=CONTROL_KEY)
             if control.lease != lease:
                 return {"status": "stale"}
             rows = []
-            for reservation_id, document, charges in documents:
-                current = (
-                    Reservation.objects.select_for_update(of=("self",))
-                    .select_related("property")
-                    .get(pk=reservation_id)
-                )
-                if current.booking_intent_id:
-                    current.booking_intent = BookingIntent.objects.select_for_update().get(
-                        pk=current.booking_intent_id
+            for identity, document, charges in documents:
+                with canonical_purchase_fence(identity) as key:
+                    matches = list(
+                        Reservation.objects.filter(hostaway_reservation_id=identity).select_related(
+                            "property", "booking_intent"
+                        )[:2]
                     )
-                rows.append(
-                    evaluate_site_purchase(
-                        current, document, charges, previous=old.get(reservation_id), lock=True
+                    if len(matches) > 1:
+                        raise ValueError("source_identity_mismatch")
+                    # Nonlocking measurement reads avoid lock-order cycles with
+                    # financial callbacks; only the canonical identity is fenced.
+                    row = evaluate_paid_booking(
+                        document,
+                        charges,
+                        reservation=matches[0] if matches else None,
+                        previous=old.get(key),
                     )
-                )
+                    apply_release_policy(row, control)
+                    freeze_source_identity(row, control)
+                    # Store the private Hostaway locator, not a live financial
+                    # row FK. FK validation could wait on a payment's FOR UPDATE
+                    # while that payment waits on this canonical fence.
+                    row["reservation"] = None
+                    row["source_digest"] = digest(
+                        {
+                            k: v
+                            for k, v in row.items()
+                            if k not in {"reservation", "hostaway_reservation_id"}
+                        }
+                    )
+                    rows.append(row)
             summary = {
                 "financial_verified": sum(row["financial_verified"] for row in rows),
                 "matching_contact_present": sum(
@@ -119,7 +144,14 @@ def sync_site_paid_source(*, client=None, source_revision=None):
                 observed_at=now,
                 source_revision=revision,
                 checksum=digest(
-                    [{k: v for k, v in row.items() if k != "reservation"} for row in rows]
+                    [
+                        {
+                            k: v
+                            for k, v in row.items()
+                            if k not in {"reservation", "hostaway_reservation_id"}
+                        }
+                        for row in rows
+                    ]
                 ),
                 candidate_count=len(rows),
                 summary=summary,

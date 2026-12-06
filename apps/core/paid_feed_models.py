@@ -31,6 +31,26 @@ class PaidPurchaseControl(models.Model):
     # Release controls only, never populated from contact/booking/HTTP input.
     export_enabled = models.BooleanField(default=False)
     activation_start_at = models.DateTimeField(null=True)
+    data_use_authority_ref = models.CharField(max_length=100, blank=True)
+    ad_user_data = models.CharField(max_length=10, default="unknown")
+    ad_personalisation = models.CharField(max_length=10, default="unknown")
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(ad_user_data__in=["unknown", "granted", "denied"]),
+                name="paid_control_data_state",
+            ),
+            models.CheckConstraint(
+                condition=Q(ad_personalisation__in=["unknown", "granted", "denied"]),
+                name="paid_control_personalisation_state",
+            ),
+            models.CheckConstraint(
+                condition=(~Q(ad_user_data="granted") & ~Q(ad_personalisation="granted"))
+                | ~Q(data_use_authority_ref=""),
+                name="paid_control_grant_authority",
+            ),
+        ]
 
     def __str__(self):
         return "Private paid-source release control"
@@ -40,7 +60,10 @@ class PaidPurchaseCandidate(models.Model):
     batch = models.ForeignKey(
         PaidPurchaseBatch, on_delete=models.PROTECT, related_name="candidates"
     )
-    reservation = models.ForeignKey("reservations.Reservation", on_delete=models.PROTECT)
+    reservation = models.ForeignKey("reservations.Reservation", on_delete=models.PROTECT, null=True)
+    # Private technical locator permits rechecking cancelled/deleted charge rows.
+    # Never included in the HTTPS export or its batch summary.
+    hostaway_reservation_id = models.PositiveBigIntegerField(null=True)
     source_record_id = models.CharField(max_length=64)
     order_id = models.CharField(max_length=80, blank=True)
     record_state = models.CharField(max_length=24, default="withheld")
@@ -50,6 +73,7 @@ class PaidPurchaseCandidate(models.Model):
     email_sha256 = models.CharField(max_length=64, blank=True)
     phone_sha256 = models.CharField(max_length=64, blank=True)
     ad_user_data = models.CharField(max_length=10, default="unknown")
+    ad_personalisation = models.CharField(max_length=10, default="unknown")
     payment_basis = models.CharField(max_length=32, blank=True)
     financial_verified = models.BooleanField(default=False)
     withheld_reasons = models.JSONField(default=list)
@@ -66,6 +90,10 @@ class PaidPurchaseCandidate(models.Model):
             models.CheckConstraint(
                 condition=Q(ad_user_data__in=["unknown", "granted", "denied"]),
                 name="paid_source_consent_state",
+            ),
+            models.CheckConstraint(
+                condition=Q(ad_personalisation__in=["unknown", "granted", "denied"]),
+                name="paid_source_personalisation_state",
             ),
             models.CheckConstraint(
                 condition=Q(
@@ -95,3 +123,25 @@ class PaidPurchaseCandidate(models.Model):
 
     def __str__(self):
         return "Private paid-booking source candidate"
+
+
+class PaidPurchaseIdentity(models.Model):
+    """Append-only canonical key; never a Google acceptance/delivery receipt."""
+
+    source_record_id = models.CharField(max_length=64, primary_key=True)
+    order_id = models.CharField(max_length=80)
+    owner = models.CharField(max_length=8, choices=[("website", "Website"), ("feed", "Feed")])
+    source_basis = models.CharField(max_length=32)
+    policy_reference = models.CharField(max_length=100)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(owner__in=["website", "feed"]), name="paid_identity_owner"
+            ),
+            models.UniqueConstraint(fields=["order_id"], name="paid_identity_order_unique"),
+        ]
+
+    def __str__(self):
+        return "Canonical paid-booking measurement identity"
