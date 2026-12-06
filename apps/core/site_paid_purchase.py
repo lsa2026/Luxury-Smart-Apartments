@@ -109,6 +109,10 @@ def _time_valid(value):
 
 def _order_for(reservation, attempt):
     """Mirror the current sender identity selection without receipt_for/creation."""
+    from .hostaway_purchase_identity import pinned_order
+
+    if pinned := pinned_order(reservation):
+        return pinned
     original = MarketingEventReceipt.reference_hmac(reservation.public_reference)
     existing = list(
         MarketingEventReceipt.objects.filter(

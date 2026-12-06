@@ -58,7 +58,13 @@ def mark_dirty(identities, *, deleted=None):
 @receiver(post_save)
 @receiver(post_delete)
 def changed(sender, instance, signal, raw=False, **kwargs):
-    if raw or not settings.ADS_BOOKING_REGISTER_ENABLED or sender._meta.label_lower not in SOURCES:
+    if (
+        raw
+        or not (
+            settings.ADS_BOOKING_REGISTER_ENABLED or settings.HOSTAWAY_BUSINESS_METADATA_ENABLED
+        )
+        or sender._meta.label_lower not in SOURCES
+    ):
         return
     label = sender._meta.label_lower
     identity = (
@@ -107,5 +113,9 @@ def changed(sender, instance, signal, raw=False, **kwargs):
         )
         if identities:
             mark_dirty(identities)
+            if settings.HOSTAWAY_BUSINESS_METADATA_ENABLED:
+                from .hostaway_business_metadata import queue_business_metadata
+
+                queue_business_metadata(identities)
 
     transaction.on_commit(after_commit, robust=True)

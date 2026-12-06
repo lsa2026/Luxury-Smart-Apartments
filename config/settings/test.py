@@ -11,6 +11,10 @@ os.environ["ADS_BOOKING_REGISTER_ENABLED"] = "false"
 os.environ["ADS_BOOKING_REGISTER_IDENTITY_RELEASE_ENABLED"] = "false"
 os.environ["ADS_BOOKING_REGISTER_PASSWORD"] = ""
 os.environ["ADS_BOOKING_REGISTER_CREDENTIAL"] = ""
+os.environ["ADS_HOSTAWAY_IDENTITY_ENABLED"] = "false"
+os.environ["HOSTAWAY_BUSINESS_METADATA_ENABLED"] = "false"
+os.environ["HOSTAWAY_BUSINESS_METADATA_FIELD_ID"] = "0"
+os.environ["HOSTAWAY_BUSINESS_METADATA_MERGE_VERIFIED"] = "false"
 
 os.environ.setdefault("DJANGO_SECRET_KEY", "test-only-secret-key-not-for-production")
 os.environ.setdefault("DJANGO_DEBUG", "False")

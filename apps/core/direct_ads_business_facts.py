@@ -1,4 +1,4 @@
-"""Unwired reviewed-wire candidate. No API, business mutation or publisher."""
+"""Minimal signed business evidence; no API or financial mutation."""
 
 import base64
 import hashlib
@@ -102,7 +102,13 @@ def validate_facts(value):
         or f["state"] not in {"unknown", "verified", "unresolved", "refunded"}
         or any(not _amount(f[key]) for key in ("booking_total", "paid_total", "refunded_total"))
         or (f["currency"] is not None and not re.fullmatch(r"[A-Z]{3}", f["currency"]))
-        or f["basis"] not in {"unknown", "site_verified", "site_offline_received"}
+        or f["basis"]
+        not in {
+            "unknown",
+            "site_verified",
+            "site_offline_received",
+            "hostaway_paid_registration_utc",
+        }
         or (
             f["authority_ref"] is not None
             and not re.fullmatch(r"[A-Za-z0-9._:/-]{1,180}", f["authority_ref"])

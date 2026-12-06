@@ -376,7 +376,11 @@ def prepare_purchase_event(
             return None, None
         reference_hash = receipt.object_reference_hash
     else:
-        reference_hash = MarketingEventReceipt.reference_hmac(reservation.public_reference)
+        from .hostaway_purchase_identity import pinned_order
+
+        reference_hash = pinned_order(reservation) or MarketingEventReceipt.reference_hmac(
+            reservation.public_reference
+        )
         from .paid_source_identity import canonical_purchase_fence, website_identity_allowed
 
         with canonical_purchase_fence(reservation.hostaway_reservation_id) as key:

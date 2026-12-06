@@ -4,6 +4,28 @@ from celery import shared_task
 @shared_task(
     bind=True,
     ignore_result=True,
+    max_retries=3,
+    soft_time_limit=85,
+    time_limit=90,
+    acks_late=True,
+    reject_on_worker_lost=True,
+)
+def publish_hostaway_business_metadata(self, operation_id):
+    from apps.core.hostaway_business_metadata import deliver_business_metadata
+
+    result = deliver_business_metadata(operation_id)
+    if (
+        result["status"] in {"pending", "busy", "unknown"}
+        and self.request.retries < self.max_retries
+    ):
+        # Unknown is GET-only reconciliation: the durable pending body cannot be replayed.
+        raise self.retry(countdown=45 * (self.request.retries + 1))
+    return result
+
+
+@shared_task(
+    bind=True,
+    ignore_result=True,
     max_retries=12,
     soft_time_limit=30,
     time_limit=35,

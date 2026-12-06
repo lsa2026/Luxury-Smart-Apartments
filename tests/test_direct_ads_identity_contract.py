@@ -21,8 +21,6 @@ def pin():
         "contract_version": VERSION,
         "site_alias": "a" * 64,
         "order_id": "b" * 40,
-        "is_test": False,
-        "denied": False,
     }
 
 
@@ -85,7 +83,7 @@ def test_pin_never_changes_after_first_prepared_post_or_root_rotation():
 
 
 @pytest.mark.parametrize(
-    "key,value", [("is_test", 1), ("denied", 0), ("order_id", "ha-" + "a" * 64)]
+    "key,value", [("is_test", True), ("denied", True), ("order_id", "ha-" + "a" * 64)]
 )
 def test_marker_cannot_supply_financial_values_authority_or_untyped_flags(key, value):
     changed = pin()

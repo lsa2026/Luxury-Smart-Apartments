@@ -97,7 +97,12 @@ def receipt_for(attempt):
                     # the register; they cannot mint another browser order.
                     return None
             reference = MarketingEventReceipt.reference_hmac(reservation.public_reference)
-            if not MarketingEventReceipt.objects.filter(
+            from apps.core.hostaway_purchase_identity import pinned_order
+
+            pinned = pinned_order(reservation)
+            if pinned:
+                reference = pinned
+            elif not MarketingEventReceipt.objects.filter(
                 event_name="purchase", object_reference_hash=reference
             ).exists():
                 reference = MarketingEventReceipt.reference_hmac(
@@ -110,6 +115,18 @@ def receipt_for(attempt):
 
 
 def _receipt_for(attempt):
+    from apps.core.hostaway_purchase_identity import pinned_order
+
+    pinned = (
+        pinned_order(attempt.payment_request.reservation) if attempt.payment_request_id else None
+    )
+    if pinned:
+        receipt, _ = MarketingEventReceipt.objects.get_or_create(
+            event_name="purchase",
+            object_reference_hash=pinned,
+            defaults={"object_type": "Reservation", "status": "prepared"},
+        )
+        return receipt
     if attempt.payment_request_id and not attempt.payment_request.modification_request_id:
         # An original stay may already have the older reservation-scoped receipt.
         # Reuse its opaque identity/status rather than minting a historical purchase.

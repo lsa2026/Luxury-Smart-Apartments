@@ -1,4 +1,4 @@
-"""Unwired candidate: portable Ads identity, never a financial authority or sender."""
+"""Portable Ads identity, never a financial authority or sender."""
 
 import hashlib
 import hmac
@@ -6,8 +6,8 @@ import re
 
 DOMAIN = b"ads-hostaway-private-source.v1"
 VERSION = "site01-hostaway-purchase-identity-1"
-PIN_KEYS = frozenset({"contract_version", "site_alias", "order_id", "is_test", "denied"})
-MARKER = re.compile(r"ADS01:v1:([0-9a-f]{64}):([0-9a-f]{40}):T([01]):D([01])")
+PIN_KEYS = frozenset({"contract_version", "site_alias", "order_id"})
+MARKER = re.compile(r"ADS01:v1:([0-9a-f]{64}):([0-9a-f]{40})")
 
 
 def derived_hostaway_alias_key(site_secret):
@@ -44,8 +44,6 @@ def validate_pin(pin):
         or not re.fullmatch(r"[0-9a-f]{64}", pin["site_alias"])
         or not isinstance(pin.get("order_id"), str)
         or not re.fullmatch(r"[0-9a-f]{40}", pin["order_id"])
-        or type(pin.get("is_test")) is not bool
-        or type(pin.get("denied")) is not bool
     ):
         raise ValueError("ads_identity_invalid_pin")
     return dict(pin)
@@ -60,10 +58,7 @@ def append_marker(host_note, pin):
         if existing != pin:
             raise ValueError("ads_identity_marker_conflict")
         return host_note
-    marker = (
-        f"ADS01:v1:{pin['site_alias']}:{pin['order_id']}:"
-        f"T{int(pin['is_test'])}:D{int(pin['denied'])}"
-    )
+    marker = f"ADS01:v1:{pin['site_alias']}:{pin['order_id']}"
     return host_note + ("\n" if host_note else "") + marker
 
 
@@ -75,14 +70,12 @@ def parse_marker(host_note):
         return None
     if len(lines) != 1 or not (match := MARKER.fullmatch(lines[0])):
         raise ValueError("ads_identity_invalid_marker")
-    site_alias, order_id, is_test, denied = match.groups()
+    site_alias, order_id = match.groups()
     return validate_pin(
         {
             "contract_version": VERSION,
             "site_alias": site_alias,
             "order_id": order_id,
-            "is_test": is_test == "1",
-            "denied": denied == "1",
         }
     )
 

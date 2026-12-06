@@ -694,6 +694,7 @@ class HostawayReservationOperation(models.Model):
         CREATE_RESERVATION = "create_reservation", _("Create booking")
         RETRIEVE_RESERVATION = "retrieve_reservation", _("Fetch booking")
         RECONCILE_CREATION = "reconcile_creation", _("Creation reconciliation")
+        BUSINESS_METADATA = "business_metadata", _("Business metadata")
 
     class Status(models.TextChoices):
         PREPARED = "prepared", pgettext_lazy("HostawayReservationOperation", "Prepared")
@@ -712,6 +713,7 @@ class HostawayReservationOperation(models.Model):
     operation_type = models.CharField(max_length=30, choices=OperationType.choices)
     idempotency_key = models.CharField(max_length=64, unique=True, editable=False)
     request_fingerprint = models.CharField(max_length=64, editable=False)
+    ads_context = models.JSONField(default=dict, db_default={}, blank=True, editable=False)
     status = models.CharField(
         max_length=20,
         choices=Status.choices,
@@ -737,6 +739,11 @@ class HostawayReservationOperation(models.Model):
                 fields=["reservation"],
                 condition=Q(operation_type="create_reservation"),
                 name="one_create_operation_per_reservation",
+            ),
+            models.UniqueConstraint(
+                fields=["reservation"],
+                condition=Q(operation_type="business_metadata"),
+                name="one_business_metadata_operation_per_reservation",
             ),
         ]
         verbose_name = _("Hostaway booking operation")

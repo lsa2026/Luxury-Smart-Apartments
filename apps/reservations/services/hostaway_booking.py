@@ -1,8 +1,10 @@
 """Future Hostaway booking orchestration, disabled by default and payment-gated."""
 
+import hashlib
+import json
 import logging
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from time import monotonic
 from typing import Any
 
@@ -233,6 +235,16 @@ class HostawayBookingService:
                 reservation,
                 operation,
             )
+        if operation.ads_context.get("identity"):
+            from apps.core.direct_ads_identity_contract import append_marker
+
+            request = replace(
+                request,
+                host_note=append_marker(
+                    request.host_note,
+                    operation.ads_context["identity"],
+                ),
+            )
 
         request_started = monotonic()
         try:
@@ -393,6 +405,17 @@ class HostawayBookingService:
                 return operation, False
             if not created and operation.attempt_count > 0:
                 return operation, False
+            from apps.core.hostaway_purchase_identity import pin_creation_locked
+
+            pin = pin_creation_locked(operation, locked, created=created)
+            if pin:
+                fingerprint = hashlib.sha256(
+                    json.dumps(
+                        [fingerprint, pin],
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ).encode()
+                ).hexdigest()
             if overnight_conflicts(locked.property, locked.check_in, locked.check_out):
                 operation.status = HostawayReservationOperation.Status.BLOCKED
                 operation.error_code = "morning_stay_conflict"
