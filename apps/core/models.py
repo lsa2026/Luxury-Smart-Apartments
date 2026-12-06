@@ -18,6 +18,7 @@ from .paid_feed_models import (  # noqa: F401
     PaidPurchaseBatch,
     PaidPurchaseCandidate,
     PaidPurchaseControl,
+    PaidPurchaseIdentity,
 )
 from .uploads import site_interface_image_upload_to, validate_site_interface_image
 

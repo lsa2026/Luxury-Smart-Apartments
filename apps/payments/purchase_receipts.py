@@ -61,6 +61,34 @@ def eligible(attempt):
 
 def receipt_for(attempt):
     """Reuse the financial receipt/HMAC/ack ledger, scoped to the actual capture."""
+    from apps.core.paid_source_identity import canonical_purchase_fence, website_identity_allowed
+
+    original = not attempt.modification_request_id and not (
+        attempt.payment_request_id and attempt.payment_request.modification_request_id
+    )
+    reservation = (
+        Reservation.objects.only("hostaway_reservation_id", "public_reference").get(
+            pk=attempt.payment_request.reservation_id
+        )
+        if attempt.payment_request_id
+        else None
+    )
+    if original and reservation and reservation.hostaway_reservation_id:
+        with canonical_purchase_fence(reservation.hostaway_reservation_id) as key:
+            reference = MarketingEventReceipt.reference_hmac(reservation.public_reference)
+            if not MarketingEventReceipt.objects.filter(
+                event_name="purchase", object_reference_hash=reference
+            ).exists():
+                reference = MarketingEventReceipt.reference_hmac(
+                    f"payment-link-capture:{attempt.pk}"
+                )
+            if not website_identity_allowed(key, reference):
+                return None
+            return _receipt_for(attempt)
+    return _receipt_for(attempt)
+
+
+def _receipt_for(attempt):
     if attempt.payment_request_id and not attempt.payment_request.modification_request_id:
         # An original stay may already have the older reservation-scoped receipt.
         # Reuse its opaque identity/status rather than minting a historical purchase.
@@ -102,7 +130,7 @@ def redirect_verified_purchase(request, attempt):
         # Measurement is secondary to an already durable successful payment.
         logger.warning("Payment-link purchase receipt could not be prepared")
         return None
-    if receipt.status != "prepared":
+    if receipt is None or receipt.status != "prepared":
         return None
     request.session[SESSION_KEY] = {
         "attempt": str(attempt.pk),
@@ -135,8 +163,10 @@ def payment_link_receipt(request):
     language = attempt.payment_request.language
     language = language if language in {"ar", "en", "fr"} else "ar"
     event = None
-    if receipt.status == "prepared" and not getattr(
-        getattr(request, "user", None), "is_staff", False
+    if (
+        receipt is not None
+        and receipt.status == "prepared"
+        and not getattr(getattr(request, "user", None), "is_staff", False)
     ):
         from apps.core.assisted_attribution import purchase_fields
 
@@ -158,8 +188,10 @@ def payment_link_receipt(request):
                 **purchase_fields(request, attempt, attempt.payment_request.reservation),
             },
         )
-    elif receipt.status != "emitted" and not getattr(
-        getattr(request, "user", None), "is_staff", False
+    elif (
+        receipt is not None
+        and receipt.status != "emitted"
+        and not getattr(getattr(request, "user", None), "is_staff", False)
     ):
         raise Http404
     request._disable_google_integrations = event is None
