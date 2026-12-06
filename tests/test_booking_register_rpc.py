@@ -38,6 +38,7 @@ pytestmark = [
         "rejected_capture",
         "site_extension",
         "site_value_update",
+        "site_offline_receipt",
     ],
 )
 def test_actual_restricted_rpc_accepts_source_payload_and_replay_then_rolls_back(
@@ -69,7 +70,7 @@ def test_actual_restricted_rpc_accepts_source_payload_and_replay_then_rolls_back
         if case == "rejected_capture":
             record["booking"]["refunded_total"] = None
     seed = None
-    if case in {"site_extension", "site_value_update"}:
+    if case in {"site_extension", "site_value_update", "site_offline_receipt"}:
         from decimal import Decimal
 
         from tests.test_hostaway_paid_source import release_control
@@ -79,11 +80,14 @@ def test_actual_restricted_rpc_accepts_source_payload_and_replay_then_rolls_back
         if case == "site_extension":
             local = extension_stay(request.getfixturevalue("setup_extension"), monkeypatch)
         else:
-            local, _, _ = stay()
+            local, _, _ = stay(offline=case == "site_offline_receipt")
         settings.ADS_BOOKING_REGISTER_IDENTITY_RELEASE_ENABLED = True
         release_control()
         record = build_record(
-            local=local, document=document(local), charges=charges_for(local), revision="e" * 40
+            local=local,
+            document=document(local),
+            charges=[] if case == "site_offline_receipt" else charges_for(local),
+            revision="e" * 40,
         )
         if case == "site_value_update":
             seed = make_batch([record], "e" * 40)

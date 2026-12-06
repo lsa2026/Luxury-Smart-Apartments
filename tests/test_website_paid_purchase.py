@@ -67,6 +67,21 @@ def test_no_receipt_or_successful_site_attempt_can_use_actual_hostaway_payment(s
     assert not MarketingEventReceipt.objects.exists()
 
 
+def test_real_site_offline_receipt_projects_amount_received_time_and_known_zero_refunds(settings):
+    local, _, _ = stay(offline=True)
+    receipt = local.offline_payment_receipt
+    settings.ADS_BOOKING_REGISTER_IDENTITY_RELEASE_ENABLED = True
+    release_control()
+    result = record(local, [])
+    assert result["eligibility_status"] == "eligible"
+    assert result["paid_total"] == str(receipt.amount)
+    assert result["paid_at"] == receipt.received_at.isoformat()
+    assert result["paid_time_basis"] == "site_offline_received"
+    assert result["refunded_total"] == "0"
+    assert result["order_id"] == MarketingEventReceipt.reference_hmac(local.public_reference)
+    assert not MarketingEventReceipt.objects.exists()
+
+
 @pytest.mark.parametrize(
     "state", ["pending", "unknown", "review", "refunded", "partially_refunded"]
 )

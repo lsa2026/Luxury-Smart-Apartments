@@ -140,7 +140,10 @@ def build_record(*, revision, local=None, document=None, charges=None, observed=
         channel = int(source.get("channelId") or 0) or None
         status = booking_status(source.get("status"))
         # A verified Site capture is authoritative even before its charge mirror.
-        if candidate.get("payment_basis") == "site_hyperpay_verified_at":
+        if candidate.get("payment_basis") in {
+            "site_hyperpay_verified_at",
+            "owner_recorded_received_at",
+        }:
             payment.update(
                 paid_total=candidate.get("conversion_value"),
                 paid_at=candidate.get("conversion_time"),
@@ -210,6 +213,8 @@ def build_record(*, revision, local=None, document=None, charges=None, observed=
         basis = (
             "site_verified"
             if candidate.get("payment_basis") == "site_hyperpay_verified_at"
+            else "site_offline_received"
+            if candidate.get("payment_basis") == "owner_recorded_received_at"
             else "hostaway_paid_registration_utc"
         )
     email_hash, phone_hash = booking_matching_hashes(local, source)
