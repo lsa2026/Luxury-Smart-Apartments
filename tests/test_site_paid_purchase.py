@@ -88,6 +88,9 @@ def document(reservation, **changes):
 def client_for(reservation):
     client = Mock()
     client.get_reservation_invoice_data.return_value = document(reservation)
+    client.get_paid_source_document.side_effect = (
+        lambda identity: client.get_reservation_invoice_data(identity)
+    )
     client._get_json.return_value = {"status": "success", "count": 0, "result": []}
     client.get_guest_charges.return_value = []
     return client

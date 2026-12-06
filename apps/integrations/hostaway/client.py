@@ -390,6 +390,14 @@ class HostawayClient:
         validate_reservation_response(payload)
         return payload
 
+    def get_paid_source_document(self, reservation_id: int) -> dict:
+        """Read only: paid-source validates identity/scope before isolating bad money data.
+
+        Other invoice/booking consumers keep their existing strict DTO boundary.
+        """
+        _validate_reservation_id(reservation_id)
+        return self._get_json(f"/reservations/{reservation_id}", params=[])
+
     def invoice_search_page(self, *, after_id=None):
         """Bounded owner lookup; phone matching stays in memory, not in URL logs."""
         params = [("limit", 50), ("includeResources", 0)]

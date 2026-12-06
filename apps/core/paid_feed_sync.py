@@ -15,7 +15,7 @@ from django.utils import timezone
 from apps.integrations.hostaway.client import HostawayClient
 from apps.reservations.models import Reservation
 
-from .hostaway_paid_purchase import apply_release_policy, evaluate_paid_booking
+from .hostaway_paid_purchase import apply_release_policy, evaluate_source_record
 from .hostaway_paid_reader import read_riyadh_charges
 from .paid_feed_models import (
     CONTROL_KEY,
@@ -85,7 +85,7 @@ def sync_site_paid_source(*, client=None, source_revision=None):
                 if time.monotonic() >= deadline:
                     raise ValueError("source_batch_limit")
                 documents.append(
-                    (identity, live.get_reservation_invoice_data(identity), grouped[identity])
+                    (identity, live.get_paid_source_document(identity), grouped[identity])
                 )
             return documents
 
@@ -110,7 +110,8 @@ def sync_site_paid_source(*, client=None, source_revision=None):
                         raise ValueError("source_identity_mismatch")
                     # Nonlocking measurement reads avoid lock-order cycles with
                     # financial callbacks; only the canonical identity is fenced.
-                    row = evaluate_paid_booking(
+                    row = evaluate_source_record(
+                        identity,
                         document,
                         charges,
                         reservation=matches[0] if matches else None,
@@ -127,19 +128,14 @@ def sync_site_paid_source(*, client=None, source_revision=None):
                             k: v
                             for k, v in row.items()
                             if k not in {"reservation", "hostaway_reservation_id"}
+                            and not k.startswith("_")
                         }
                     )
                     rows.append(row)
-            summary = {
-                "financial_verified": sum(row["financial_verified"] for row in rows),
-                "matching_contact_present": sum(
-                    bool(row["email_sha256"] or row["phone_sha256"]) for row in rows
-                ),
-                "consent_known": sum(row["ad_user_data"] != "unknown" for row in rows),
-                "withheld_reasons": dict(
-                    Counter(reason for row in rows for reason in row["withheld_reasons"])
-                ),
-            }
+            summary = summarize_rows(rows)
+            for row in rows:
+                for private in [key for key in row if key.startswith("_")]:
+                    row.pop(private)
             batch = PaidPurchaseBatch.objects.create(
                 observed_at=now,
                 source_revision=revision,
@@ -149,6 +145,7 @@ def sync_site_paid_source(*, client=None, source_revision=None):
                             k: v
                             for k, v in row.items()
                             if k not in {"reservation", "hostaway_reservation_id"}
+                            and not k.startswith("_")
                         }
                         for row in rows
                     ]
@@ -175,10 +172,42 @@ def sync_site_paid_source(*, client=None, source_revision=None):
             str(exc)
             if type(exc) is ValueError
             and str(exc)
-            in {"source_batch_limit", "source_identity_mismatch", "charge_identity_mismatch"}
+            in {
+                "source_batch_limit",
+                "source_identity_mismatch",
+                "charge_identity_mismatch",
+                "source_scope_mismatch",
+                "charge_collection_incomplete",
+                "charge_listing_scope_mismatch",
+            }
             else "source_read_or_validation_failed"
         )
         PaidPurchaseControl.objects.filter(pk=CONTROL_KEY, lease=lease).update(
             lease=None, lease_until=None, last_error_code=code
         )
         return {"status": "failed", "code": code}
+
+
+def summarize_rows(rows):
+    direct = [row for row in rows if row.get("_direct_hostaway_only")]
+
+    def counters(group):
+        return {
+            "count": len(group),
+            "financial_verified": sum(row["financial_verified"] for row in group),
+            "matching_contact_present": sum(
+                bool(row["email_sha256"] or row["phone_sha256"]) for row in group
+            ),
+            "financial_value_valid": sum(row.get("_financial_value_valid", False) for row in group),
+            "currency_valid": sum(row.get("_currency_valid", False) for row in group),
+            "purchase_candidates": sum(row["record_state"] == "purchase" for row in group),
+            "state_counts": dict(Counter(row["record_state"] for row in group)),
+            "withheld_reasons": dict(
+                Counter(reason for row in group for reason in row["withheld_reasons"])
+            ),
+        }
+
+    summary = counters(rows)
+    summary["consent_known"] = sum(row["ad_user_data"] != "unknown" for row in rows)
+    summary["direct_hostaway_only"] = counters(direct)
+    return summary

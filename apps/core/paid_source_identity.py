@@ -62,6 +62,7 @@ def freeze_source_identity(row, control):
     """Inside source atomic commit. No publication ownership before release."""
     with canonical_purchase_fence(row.pop("_hostaway_id")) as key:
         owner = row.pop("_identity_owner", "feed")
+        retain_order = row.pop("_retain_order_id", False)
         if key != row["source_record_id"]:
             raise ValueError("source_identity_mismatch")
         prior = PaidPurchaseIdentity.objects.filter(pk=key).first()
@@ -85,7 +86,15 @@ def freeze_source_identity(row, control):
         ):
             # Website keys already belong to its unchanged sender. A Hostaway-only
             # proposed key is not frozen/stored before publication ownership exists.
-            if owner == "feed":
+            if (
+                owner == "feed"
+                and not retain_order
+                and row["record_state"]
+                not in {
+                    "retraction_pending",
+                    "restatement_pending",
+                }
+            ):
                 row["order_id"] = ""
             if row["record_state"] == "purchase" and owner == "feed":
                 row["record_state"] = "withheld"

@@ -229,6 +229,9 @@ def test_hostaway_only_sync_and_removed_charge_recheck_without_fake_booking():
         {"status": "success", "count": 1, "result": []},
     ]
     client.get_reservation_invoice_data.return_value = raw()
+    client.get_paid_source_document.side_effect = (
+        lambda identity: client.get_reservation_invoice_data(identity)
+    )
     release_control()
     result = sync_site_paid_source(client=client, source_revision="b" * 40)
     assert result["status"] == "complete"
@@ -243,6 +246,9 @@ def test_hostaway_only_sync_and_removed_charge_recheck_without_fake_booking():
     changed = deepcopy(raw())
     changed["result"]["status"] = "cancelled"
     client.get_reservation_invoice_data.return_value = changed
+    client.get_paid_source_document.side_effect = (
+        lambda identity: client.get_reservation_invoice_data(identity)
+    )
     assert sync_site_paid_source(client=client, source_revision="b" * 40)["status"] == "complete"
     current = PaidPurchaseControl.objects.get().current_batch.candidates.get()
     assert current.record_state == "retraction_pending" and current.order_id == previous.order_id

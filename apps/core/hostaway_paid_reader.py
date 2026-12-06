@@ -7,6 +7,27 @@ from .site_paid_purchase import RIYADH_LISTINGS
 MAX_CHARGES = 2000
 
 
+def validate_source_envelope(document, expected_identity):
+    """Identity/scope errors are batch-fatal, never a recoverable money error."""
+    if not isinstance(document, dict) or document.get("status") != "success":
+        raise ValueError("source_identity_mismatch")
+    source = document.get("result")
+    if not isinstance(source, dict):
+        raise ValueError("source_identity_mismatch")
+    identities = [source[k] for k in ("id", "hostawayReservationId") if source.get(k) is not None]
+    if not identities or any(
+        type(value) not in {int, str}
+        or not str(value).isascii()
+        or not str(value).isdecimal()
+        or int(value) != expected_identity
+        for value in identities
+    ):
+        raise ValueError("source_identity_mismatch")
+    if str(source.get("listingMapId")) not in {str(x) for x in RIYADH_LISTINGS}:
+        raise ValueError("source_scope_mismatch")
+    return source
+
+
 def read_riyadh_charges(client):
     result, seen, expected, offset = [], set(), None, 0
     while True:

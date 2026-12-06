@@ -115,6 +115,7 @@ jobs:
           tests/test_contact_draft_api.py
           tests/test_site_paid_purchase_postgres.py
           tests/test_hostaway_paid_source_postgres.py
+          tests/test_paid_source_financial_isolation.py
           tests/test_contact_translation.py
           tests/test_contact_turnstile.py
           tests/test_contact_inbox_navigation.py
