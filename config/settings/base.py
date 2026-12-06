@@ -896,6 +896,10 @@ if DAY_USE08_ENABLED:
         if actual != f"https://lsa25.app.n8n.cloud/webhook/lsa08-day-use-{suffix}-v1":
             raise ImproperlyConfigured("Scenario 08 requires its dedicated webhook URLs.")
 
+ADS_PAID_SOURCE_SYNC_ENABLED = strict_bool("ADS_PAID_SOURCE_SYNC_ENABLED")
+ADS_PAID_SOURCE_EXPORT_ENABLED = strict_bool("ADS_PAID_SOURCE_EXPORT_ENABLED")
+ADS_PAID_SOURCE_PASSWORD_SHA256 = env("ADS_PAID_SOURCE_PASSWORD_SHA256", default="").strip()
+
 CELERY_BEAT_SCHEDULE = build_beat_schedule(globals())
 
 LOGGING = {

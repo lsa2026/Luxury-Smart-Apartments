@@ -18,6 +18,13 @@ from .models import ContactAIDraft
 logger = logging.getLogger(__name__)
 
 
+@shared_task(soft_time_limit=570, time_limit=600)
+def sync_paid_purchase_source():
+    from .paid_feed_sync import sync_site_paid_source
+
+    return sync_site_paid_source()
+
+
 @shared_task(soft_time_limit=55, time_limit=65)
 def generate_contact_draft(job_id):
     if settings.CONTACT_AI_PROVIDER != "gemini":

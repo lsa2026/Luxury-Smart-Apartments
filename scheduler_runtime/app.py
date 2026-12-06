@@ -56,6 +56,7 @@ schedule_settings = {
         "LOYALTY_WHATSAPP_NOTICES_ENABLED",
         "MESSAGE_SOURCE_RELAY_ENABLED",
         "TELEGRAM_STAY_MESSAGES_ENABLED",
+        "ADS_PAID_SOURCE_SYNC_ENABLED",
     )
 }
 schedule_settings["CONTACT_AI_PROVIDER"] = os.environ.get("CONTACT_AI_PROVIDER", "sma").strip()

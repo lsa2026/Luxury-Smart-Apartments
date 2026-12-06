@@ -113,6 +113,7 @@ jobs:
           tests/test_day_use_readiness.py
           tests/test_contact_workspace.py
           tests/test_contact_draft_api.py
+          tests/test_site_paid_purchase_postgres.py
           tests/test_contact_translation.py
           tests/test_contact_turnstile.py
           tests/test_contact_inbox_navigation.py
