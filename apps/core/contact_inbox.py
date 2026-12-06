@@ -11,7 +11,7 @@ from django.core import signing
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db import DatabaseError, transaction
-from django.db.models import Q
+from django.db.models import Max, Q
 from django.http import Http404, HttpResponseNotAllowed
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -22,6 +22,7 @@ from apps.notifications.models import EmailDelivery
 from apps.notifications.services.audit import record_audit
 from apps.notifications.services.email import queue_email, recipient_hmac
 
+from .contact_bulk import handle_bulk, selection_token
 from .contact_jobs import enqueue, new_provider, state_message
 from .contact_translation import source_hash, translation_response, translations_for
 from .models import ContactAIDraft, ContactMessage, ContactReply
@@ -110,10 +111,16 @@ def _context(request, model_admin, params):
 
 def inbox(request, model_admin):
     require_operations_owner(request.user)
-    if request.method != "GET":
-        return HttpResponseNotAllowed(["GET"])
+    if request.method not in {"GET", "POST"}:
+        return HttpResponseNotAllowed(["GET", "POST"])
     params = _params(request)
-    page = Paginator(_queryset(params), 25).get_page(params.get("page"))
+    rows_query = _queryset(params)
+    if request.method == "POST":
+        return handle_bulk(
+            request, model_admin, params, rows_query, _context(request, model_admin, params)
+        )
+    maximum_pk = rows_query.aggregate(value=Max("pk"))["value"] or 0
+    page = Paginator(rows_query.filter(pk__lte=maximum_pk), 25).get_page(params.get("page"))
     translations = translations_for(page.object_list, request.user)
     if request.GET.get("translation_status") == "1":
         return translation_response(translations)
@@ -131,6 +138,8 @@ def inbox(request, model_admin):
         {
             "rows": rows,
             "page_obj": page,
+            "selection_token": selection_token(request.user, params, maximum_pk),
+            "can_bulk_delete": model_admin.has_delete_permission(request),
             "new_count": ContactMessage.objects.filter(status=ContactMessage.Status.NEW).count(),
             "previous_page_url": (
                 _suffix({**params, "page": page.previous_page_number()})

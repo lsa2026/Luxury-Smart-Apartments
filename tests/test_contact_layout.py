@@ -78,3 +78,20 @@ def test_render_contact_layout(client, owner, tmp_path, settings):
         html = _standalone(response.content.decode())
         assert "<script" not in html
         (output / f"{name}.html").write_text(html)
+        if name == "list":
+            script = Path(finders.find("js/admin-contact-bulk.js")).read_text(encoding="utf8")
+            (output / "bulk.html").write_text(
+                html + "<script>" + script + "</script>", encoding="utf8"
+            )
+            confirmation = client.post(
+                url,
+                {
+                    "scope": "all",
+                    "action": "delete",
+                    "selection_token": response.context["selection_token"],
+                },
+            )
+            assert confirmation.status_code == 200 and confirmation.context["target_count"] == 3
+            (output / "bulk-confirm.html").write_text(
+                _standalone(confirmation.content.decode()), encoding="utf8"
+            )

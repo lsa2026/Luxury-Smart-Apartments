@@ -1,0 +1,17 @@
+{% extends "admin/core/contact_base.html" %}
+{% block content %}
+<main class="lsa-contact" dir="rtl">
+  <section class="lsa-contact__paper">
+    <p class="lsa-contact__eyebrow">رسائل التواصل</p>
+    <h1>تأكيد حذف {{ target_count }} رسالة</h1>
+    <p>سيُحذف نص الرسائل المحددة وترجماتها ومسوداتها وسجل الردود المرتبط بها من صندوق التواصل. لا يمكن التراجع عن الحذف.</p>
+    {% if scope == 'all' %}<p>يشمل التحديد جميع نتائج البحث والحالة المختارة عند فتح القائمة، عبر كل الصفحات. الرسائل الجديدة بعد فتح القائمة غير مشمولة.</p>{% endif %}
+    <form method="post" action="{{ inbox_url }}">
+      {% csrf_token %}<input type="hidden" name="action" value="delete"><input type="hidden" name="scope" value="{{ scope }}">
+      <input type="hidden" name="selection_token" value="{{ selection_token }}"><input type="hidden" name="delete_confirmation" value="{{ delete_confirmation }}">
+      {% for identity in selected %}<input type="hidden" name="selected" value="{{ identity }}">{% endfor %}
+      <div class="lsa-contact__actions"><button type="submit" class="lsa-contact__button lsa-contact__button--danger">حذف {{ target_count }} رسالة نهائيًا</button><a href="{{ inbox_url }}" class="lsa-contact__button lsa-contact__button--secondary">إلغاء والعودة للقائمة</a></div>
+    </form>
+  </section>
+</main>
+{% endblock %}
