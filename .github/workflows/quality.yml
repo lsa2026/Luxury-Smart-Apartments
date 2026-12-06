@@ -45,6 +45,7 @@ jobs:
         run: >-
           pytest tests/test_contact_gemini.py
           tests/test_booking_register_source.py
+          tests/test_website_paid_purchase.py
           tests/test_booking_register_sync.py
           tests/test_booking_register_credential.py
           tests/test_owner_modification_workflow.py

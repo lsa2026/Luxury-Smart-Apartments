@@ -35,7 +35,8 @@ REASONS = frozenset(
     "measurement_consent_denied identity_transition_requires_review publication_not_authorized "
     "adjustment_review_pending paid_record_time_missing listing_identity_mismatch "
     "source_financial_incomplete payment_revision_or_partial review_required "
-    "partial_source_coverage payment_basis_unknown currency_unverified missing_order_id".split()
+    "partial_source_coverage payment_basis_unknown currency_unverified missing_order_id "
+    "site_payment_environment_unverified".split()
 )
 
 
@@ -241,7 +242,7 @@ def build_record(*, revision, local=None, document=None, charges=None, observed=
         reasons.add("missing_order_id")
     if not email_hash and not phone_hash:
         reasons.add("matching_contact_missing")
-    if extension:
+    if extension and origin != "site":
         reasons.add("extension_not_new_booking")
     if is_test:
         reasons.add("test_booking")

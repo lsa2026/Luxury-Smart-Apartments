@@ -73,8 +73,29 @@ def receipt_for(attempt):
         if attempt.payment_request_id
         else None
     )
+    if not original and reservation and reservation.source_type == "direct_website":
+        # A value increase belongs to this booking's existing Purchase/order.
+        # The source register reconciles its current total as a value update;
+        # emitting another incremental purchase would create a second identity.
+        return None
     if original and reservation and reservation.hostaway_reservation_id:
         with canonical_purchase_fence(reservation.hostaway_reservation_id) as key:
+            if reservation.source_type == "direct_website":
+                first = (
+                    PaymentAttempt.objects.filter(
+                        booking_intent_id=attempt.booking_intent_id,
+                        provider="hyperpay",
+                        status="succeeded",
+                        modification_request__isnull=True,
+                        payment_request__modification_request__isnull=True,
+                    )
+                    .order_by("created_at", "pk")
+                    .first()
+                )
+                if first and first.pk != attempt.pk:
+                    # Later collections update the existing booking value in
+                    # the register; they cannot mint another browser order.
+                    return None
             reference = MarketingEventReceipt.reference_hmac(reservation.public_reference)
             if not MarketingEventReceipt.objects.filter(
                 event_name="purchase", object_reference_hash=reference
