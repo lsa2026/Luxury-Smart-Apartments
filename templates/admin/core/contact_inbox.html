@@ -1,7 +1,7 @@
 {% extends "admin/core/contact_base.html" %}
 {% load tz %}
 {% load static %}
-{% block extrahead %}{{ block.super }}<script src="{% static 'js/admin-contact-draft.js' %}" defer></script>{% endblock %}
+{% block extrahead %}{{ block.super }}<script src="{% static 'js/admin-contact-draft.js' %}" defer></script><script src="{% static 'js/admin-contact-bulk.js' %}" defer></script>{% endblock %}
 {% block content %}
 <main class="lsa-contact" dir="rtl">
   <header class="lsa-contact__header"><div><p class="lsa-contact__eyebrow">تواصل معنا</p><h1>رسائل التواصل</h1><p>رسائل زوار الموقع ومتابعة الردود، في مكان واحد.</p></div><span class="lsa-contact__badge">{{ new_count }} رسالة جديدة</span></header>
@@ -11,8 +11,23 @@
     <button type="submit" class="lsa-contact__button">بحث</button><a href="{% url 'admin:core_contactmessage_changelist' %}" class="lsa-contact__link">عرض الكل</a>
   </form>
   <p class="lsa-contact__muted">{{ page_obj.paginator.count }} رسالة تطابق العرض الحالي</p>
+  {% if rows %}<form method="post" action="{{ inbox_url }}" data-contact-bulk data-result-count="{{ page_obj.paginator.count }}">
+    {% csrf_token %}<input type="hidden" name="selection_token" value="{{ selection_token }}">
+    <section class="lsa-contact__bulk" aria-label="إجراءات جماعية للرسائل">
+      <div class="lsa-contact__bulk-heading"><h2>إدارة الرسائل المحددة</h2><span class="lsa-contact__muted" data-selection-count aria-live="polite">اختر الرسائل المراد إدارتها</span></div>
+      <div class="lsa-contact__bulk-controls">
+        <label>نطاق التحديد<select name="scope" data-selection-scope><option value="selected">الرسائل المحددة يدويًا</option><option value="all">كل نتائج العرض الحالي ({{ page_obj.paginator.count }})</option></select></label>
+        <label>الإجراء<select name="action" required><option value="">اختر الإجراء</option><option value="read">تحويل إلى مقروءة</option><option value="unread">تحويل إلى غير مقروءة</option>{% if can_bulk_delete %}<option value="delete">حذف الرسائل</option>{% endif %}</select></label>
+        <button type="submit" class="lsa-contact__button" data-bulk-apply>تطبيق على الرسائل المحددة</button>
+      </div>
+      <label class="lsa-contact__check" data-page-selector hidden><input type="checkbox" data-select-page>تحديد رسائل هذه الصفحة</label>
+      <p class="lsa-contact__muted">«كل نتائج العرض الحالي» يشمل جميع الصفحات حسب البحث والحالة المختارة. لعرض جميع الرسائل، اختر «عرض الكل» أولًا. الحذف يتطلب تأكيدًا قبل تنفيذه.</p>
+    </section>
+  {% endif %}
   <section class="lsa-contact__list" aria-label="الرسائل">
-    {% for row in rows %}<a class="lsa-contact__row" href="{{ row.url }}">
+    {% for row in rows %}<article class="lsa-contact__selectable">
+      <label class="lsa-contact__check lsa-contact__select-row"><input type="checkbox" name="selected" value="{{ row.item.pk }}" data-select-contact><span>تحديد الرسالة: <bdi>{{ row.item.subject }}</bdi></span></label>
+      <a class="lsa-contact__row" href="{{ row.url }}">
       <div class="lsa-contact__row-head"><strong dir="auto">{{ row.item.subject }}</strong><span class="lsa-contact__status lsa-contact__status--{{ row.item.status }}">{{ row.status_label }}</span></div>
       <p class="lsa-contact__sender"><span dir="auto">{{ row.item.name }}</span><bdi>{{ row.item.email }}</bdi></p>
       <div class="lsa-contact__translation" lang="ar" dir="rtl" data-contact-translation="{{ row.item.pk }}" data-translation-state="{{ row.translation.status }}" data-translation-preview>
@@ -23,8 +38,9 @@
       </div>
       <p class="lsa-contact__snippet" dir="auto" aria-label="النص الأصلي">{{ row.item.message|truncatechars:180 }}</p>
       <div class="lsa-contact__row-foot"><time>{% timezone "Asia/Riyadh" %}{{ row.item.created_at|date:"Y/m/d H:i" }}{% endtimezone %} · الرياض</time><span>فتح الرسالة ←</span></div>
-    </a>{% empty %}<div class="lsa-contact__empty"><h2>لا توجد رسائل في هذا العرض</h2><p>جرّب بحثًا آخر أو اختر «كل الحالات».</p></div>{% endfor %}
+    </a></article>{% empty %}<div class="lsa-contact__empty"><h2>لا توجد رسائل في هذا العرض</h2><p>جرّب بحثًا آخر أو اختر «كل الحالات».</p></div>{% endfor %}
   </section>
+  {% if rows %}</form>{% endif %}
   {% if page_obj.has_other_pages %}<nav class="lsa-contact__pagination" aria-label="صفحات الرسائل">{% if previous_page_url %}<a class="lsa-contact__button lsa-contact__button--secondary" href="{{ previous_page_url }}">الصفحة السابقة</a>{% endif %}<span>صفحة {{ page_obj.number }} من {{ page_obj.paginator.num_pages }}</span>{% if next_page_url %}<a class="lsa-contact__button lsa-contact__button--secondary" href="{{ next_page_url }}">الصفحة التالية</a>{% endif %}</nav>{% endif %}
 </main>
 {% endblock %}

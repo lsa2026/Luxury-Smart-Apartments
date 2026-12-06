@@ -112,6 +112,7 @@ jobs:
           tests/test_day_use_loyalty.py
           tests/test_day_use_readiness.py
           tests/test_contact_workspace.py
+          tests/test_contact_bulk.py
           tests/test_contact_draft_api.py
           tests/test_site_paid_purchase_postgres.py
           tests/test_hostaway_paid_source_postgres.py
@@ -335,6 +336,7 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/lsa-contact-browser" --no-save playwright@1.62.1
           NODE_PATH="$RUNNER_TEMP/lsa-contact-browser/node_modules" node scripts/check-contact-layout.cjs
+          NODE_PATH="$RUNNER_TEMP/lsa-contact-browser/node_modules" node scripts/check-contact-bulk.cjs
           NODE_PATH="$RUNNER_TEMP/lsa-contact-browser/node_modules" node scripts/check-guest-classification-layout.cjs
           NODE_PATH="$RUNNER_TEMP/lsa-contact-browser/node_modules" node scripts/check-guest-prefill-layout.cjs
           NODE_PATH="$RUNNER_TEMP/lsa-contact-browser/node_modules" node scripts/check-unified-phone-layout.cjs
