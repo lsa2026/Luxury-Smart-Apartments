@@ -58,6 +58,7 @@ schedule_settings = {
         "TELEGRAM_STAY_MESSAGES_ENABLED",
     )
 }
+schedule_settings["CONTACT_AI_PROVIDER"] = os.environ.get("CONTACT_AI_PROVIDER", "sma").strip()
 schedule_settings.update(
     {
         key: positive_minutes(key, default)

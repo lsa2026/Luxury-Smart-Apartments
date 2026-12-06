@@ -16,10 +16,10 @@
       <div class="lsa-contact__row-head"><strong dir="auto">{{ row.item.subject }}</strong><span class="lsa-contact__status lsa-contact__status--{{ row.item.status }}">{{ row.status_label }}</span></div>
       <p class="lsa-contact__sender"><span dir="auto">{{ row.item.name }}</span><bdi>{{ row.item.email }}</bdi></p>
       <div class="lsa-contact__translation" lang="ar" dir="rtl" data-contact-translation="{{ row.item.pk }}" data-translation-state="{{ row.translation.status }}" data-translation-preview>
-        <p class="lsa-contact__eyebrow">ترجمة سما إلى العربية</p>
+        <p class="lsa-contact__eyebrow">ترجمة السؤال إلى العربية</p>
         <strong data-translation-subject{% if row.translation.status != 'ready' %} hidden{% endif %}>{{ row.translation.translated_subject }}</strong>
         <p class="lsa-contact__snippet" data-translation-body{% if row.translation.status != 'ready' %} hidden{% endif %}>{{ row.translation.body|truncatechars:220 }}</p>
-        <p class="lsa-contact__muted" data-translation-status{% if row.translation.status == 'ready' %} hidden{% endif %}>{% if row.translation.status == 'failed' %}تعذرت الترجمة؛ افتح الرسالة لإعادة المحاولة.{% else %}سما تترجم السؤال إلى العربية…{% endif %}</p>
+        <p class="lsa-contact__muted" data-translation-status{% if row.translation.status == 'ready' %} hidden{% endif %}>{{ row.translation.state_message }}</p>
       </div>
       <p class="lsa-contact__snippet" dir="auto" aria-label="النص الأصلي">{{ row.item.message|truncatechars:180 }}</p>
       <div class="lsa-contact__row-foot"><time>{% timezone "Asia/Riyadh" %}{{ row.item.created_at|date:"Y/m/d H:i" }}{% endtimezone %} · الرياض</time><span>فتح الرسالة ←</span></div>

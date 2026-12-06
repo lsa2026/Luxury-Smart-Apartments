@@ -20,6 +20,11 @@ def build_beat_schedule(settings: Mapping[str, Any]) -> dict[str, dict[str, Any]
             "schedule": 60,
         },
     }
+    if settings.get("CONTACT_AI_PROVIDER") == "gemini":
+        schedule["contact-draft-recovery"] = {
+            "task": "apps.core.tasks.recover_contact_drafts",
+            "schedule": 60,
+        }
     if settings.get("MESSAGE_SOURCE_RELAY_ENABLED", False) or settings.get(
         "TELEGRAM_STAY_MESSAGES_ENABLED", False
     ):

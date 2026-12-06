@@ -1,9 +1,10 @@
-"""Owner-visible Arabic translations through the existing draft-only SMA queue."""
+"""Owner-visible translations cached against the original message, draft only."""
 
 import hashlib
 
 from django.http import JsonResponse
 
+from .contact_jobs import enqueue, new_provider, state_message
 from .models import ContactAIDraft
 
 
@@ -26,19 +27,22 @@ def translations_for(contacts, owner):
                 contact=contact,
                 source_hash=digest,
                 purpose="translation",
-                defaults={"requested_by": owner, "language": "ar"},
+                defaults={"requested_by": owner, "language": "ar", "provider": new_provider()},
             )
+            enqueue(job)
+        job.state_message = state_message(job)
         result[contact.pk] = job
     return result
 
 
-def translation_response(jobs):
+def translation_response(jobs, reply=None):
     response = JsonResponse(
         {
             "translations": [
                 {
                     "contact_id": job.contact_id,
                     "status": job.status,
+                    "status_message": state_message(job),
                     "body": job.body if job.status == "ready" else "",
                     "subject": job.translated_subject if job.status == "ready" else "",
                     "language_name_ar": job.detected_language_name_ar
@@ -46,7 +50,19 @@ def translation_response(jobs):
                     else "",
                 }
                 for job in jobs.values()
-            ]
+            ],
+            "draft": (
+                {
+                    "id": str(reply.pk),
+                    "status": reply.status,
+                    "status_message": state_message(reply),
+                    "body": reply.body if reply.status == "ready" else "",
+                    "language": reply.detected_language,
+                    "language_name_ar": reply.detected_language_name_ar,
+                }
+                if reply
+                else None
+            ),
         }
     )
     response["Cache-Control"] = "private, no-store"

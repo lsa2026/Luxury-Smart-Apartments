@@ -1,19 +1,13 @@
-/* Refresh only an untouched composer while a requested SMA draft is pending. */
-if (document.querySelector('[data-contact-draft-pending]')) {
-  let edited = false;
-  document.addEventListener("input", () => { edited = true; }, {once:true});
-  document.addEventListener("change", () => { edited = true; }, {once:true});
-  setTimeout(() => {
-    const body = document.querySelector('#id_body');
-    const notes = document.querySelector('#draft-instructions');
-    if (!edited && (!body || !body.value.trim()) && (!notes || !notes.value.trim())) window.location.reload();
-  }, 8000);
-}
-
-/* Translation updates never reload or alter the owner's reply/instructions. */
+/* Read-only updates: never reload, submit or overwrite a manager's typed reply. */
 (() => {
   const roots = Array.from(document.querySelectorAll('[data-contact-translation]'));
-  const pending = () => roots.some(root => ['pending', 'processing'].includes(root.dataset.translationState));
+  const draft = document.querySelector('[data-contact-draft]');
+  const composer = document.querySelector('#id_body');
+  let edited = Boolean(composer && composer.value.trim());
+  if (draft && composer) composer.addEventListener('input', () => { edited = true; });
+  const waiting = state => ['pending', 'processing'].includes(state);
+  const pending = () => roots.some(root => waiting(root.dataset.translationState)) ||
+    Boolean(draft && waiting(draft.dataset.draftState));
   if (!pending()) return;
   const url = new URL(window.location.href);
   url.hash = '';
@@ -37,15 +31,30 @@ if (document.querySelector('[data-contact-draft-pending]')) {
           subject.textContent = ready ? item.subject : '';
           body.textContent = ready ? ('translationPreview' in root.dataset ? Array.from(item.body).slice(0, 220).join('') : item.body) : '';
           status.hidden = ready;
-          status.textContent = item.status === 'failed' ? 'تعذر تجهيز الترجمة؛ يمكنك إعادة المحاولة من داخل الرسالة.' : 'سما تترجم السؤال إلى العربية…';
+          status.textContent = item.status_message || (item.status === 'failed' ?
+            'تعذر تجهيز الترجمة؛ يمكنك إعادة المحاولة من داخل الرسالة.' : 'الطلب قيد المعالجة…');
           const retry = root.querySelector('[data-translation-retry]');
           if (retry) retry.hidden = item.status !== 'failed';
           const language = document.querySelector('[data-contact-language]');
           if (ready && language) language.textContent = item.language_name_ar;
         }
+        const item = data.draft;
+        if (draft && item && item.id === draft.dataset.contactDraft &&
+            ['pending', 'processing', 'ready', 'failed'].includes(item.status)) {
+          draft.dataset.draftState = item.status;
+          draft.querySelector('[data-draft-status]').textContent = item.status_message;
+          const preview = draft.querySelector('[data-draft-preview]');
+          preview.hidden = item.status !== 'ready';
+          preview.textContent = item.status === 'ready' ? item.body : '';
+          if (item.status === 'ready' && composer && !edited) composer.value = item.body;
+          const language = document.querySelector('#id_language');
+          if (item.status === 'ready' && !edited && language) {
+            language.value = ['ar', 'fr'].includes(item.language) ? item.language : 'en';
+          }
+        }
       }
-    } catch (_) { /* Preserve the original and any typed owner content. */ }
+    } catch (_) { /* Preserve original text, notes and any typed reply. */ }
     if (pending() && ++polls < 75) setTimeout(refresh, 8000);
   }
-  setTimeout(refresh, 3000);
+  setTimeout(refresh, 1000);
 })();
