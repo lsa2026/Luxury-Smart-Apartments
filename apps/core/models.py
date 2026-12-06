@@ -14,6 +14,11 @@ from django.utils.translation import pgettext_lazy
 
 from .attribution_models import AttributionHandoff, BookingAttribution  # noqa: F401
 from .branding import BRAND_NAME
+from .paid_feed_models import (  # noqa: F401
+    PaidPurchaseBatch,
+    PaidPurchaseCandidate,
+    PaidPurchaseControl,
+)
 from .uploads import site_interface_image_upload_to, validate_site_interface_image
 
 

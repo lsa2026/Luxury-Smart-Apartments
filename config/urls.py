@@ -8,6 +8,7 @@ from django.urls import include, path
 
 from apps.accounts.views import LoginView
 from apps.core.admin_views import customer_overview
+from apps.core.paid_feed_views import paid_purchase_csv
 from apps.core.seo import robots_txt, sitemap_xml
 from apps.core.views import service_worker
 from apps.loyalty.invitation_links import invitation_shortlink
@@ -17,6 +18,7 @@ from apps.properties.short_links import catalogue_short_link
 from apps.reservations.views import AvailabilitySearchView
 
 urlpatterns = [
+    path("integrations/google-ads/paid-purchases.csv", paid_purchase_csv, name="paid_purchase_csv"),
     path("i/<slug:code>/", invitation_shortlink, name="loyalty_invite_short"),
     # Some providers and old links use allauth's conventional login URL.
     # Route it to our branded customer view rather than allauth's plain page.

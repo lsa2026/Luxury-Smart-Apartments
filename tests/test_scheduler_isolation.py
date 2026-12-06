@@ -82,6 +82,23 @@ print('isolated dispatch verified')
     assert "isolated dispatch verified" in result.stdout
 
 
+def test_paid_source_daily_dispatch_does_not_import_financial_worker():
+    result = run_isolated(
+        """
+import sys
+from scheduler_runtime.app import app
+entry = app.conf.beat_schedule['site-paid-purchase-source']
+assert entry['task'] == 'apps.core.tasks.sync_paid_purchase_source'
+assert entry['schedule'].hour == {5}
+assert entry['schedule'].minute == {15}
+assert 'apps.core.paid_feed_sync' not in sys.modules
+assert 'config.settings.production' not in sys.modules
+""",
+        {"ADS_PAID_SOURCE_SYNC_ENABLED": "true"},
+    )
+    assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.parametrize(
     ("overrides", "error"),
     [

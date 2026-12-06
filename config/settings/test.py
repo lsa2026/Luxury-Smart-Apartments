@@ -4,6 +4,9 @@ import os
 
 os.environ["CONTACT_AI_PROVIDER"] = "sma"
 os.environ["CONTACT_GEMINI_API_KEY"] = ""
+os.environ["ADS_PAID_SOURCE_SYNC_ENABLED"] = "false"
+os.environ["ADS_PAID_SOURCE_EXPORT_ENABLED"] = "false"
+os.environ["ADS_PAID_SOURCE_PASSWORD_SHA256"] = ""
 
 os.environ.setdefault("DJANGO_SECRET_KEY", "test-only-secret-key-not-for-production")
 os.environ.setdefault("DJANGO_DEBUG", "False")
