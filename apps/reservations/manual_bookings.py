@@ -133,9 +133,13 @@ def recheck_manual_booking_draft(
         return ManualBookingDraftRecheck("not_found", unavailable)
     from .models import StayExtension
 
-    if StayExtension.objects.filter(draft=draft, reservation__isnull=False).exists():
+    extension = StayExtension.objects.filter(draft=draft).first()
+    if extension and extension.reservation_id:
         unavailable = AvailabilityResult(False, "unavailable_dates", "", "", draft.nights)
         return ManualBookingDraftRecheck("not_recheckable", unavailable, draft)
+    if not extension and _draft_intent(draft) is not None:
+        unavailable = AvailabilityResult(False, "unavailable_dates", "", "", draft.nights)
+        return ManualBookingDraftRecheck("creation_requires_review", unavailable, draft)
     if draft.status in {
         ManualBookingDraft.Status.CANCELLED,
         ManualBookingDraft.Status.BOOKED_AWAITING_PAYMENT,
@@ -172,6 +176,8 @@ def recheck_manual_booking_draft(
                 ManualBookingDraft.Status.BOOKED_AWAITING_PAYMENT,
             }:
                 return ManualBookingDraftRecheck("not_recheckable", availability, locked)
+            if not extension and _draft_intent(locked) is not None:
+                return ManualBookingDraftRecheck("creation_requires_review", availability, locked)
             previous_quote = locked.quote
             quote = create_quote_for_property(
                 availability,
@@ -346,12 +352,48 @@ def create_manual_booking_in_hostaway(
         if draft.status != ManualBookingDraft.Status.READY_FOR_PAYMENT:
             return ManualBookingHostawayCreation("not_ready", draft)
         extension = StayExtension.objects.filter(draft=draft).first()
-        existing_intent = BookingIntent.objects.filter(quote=draft.quote).first()
+        existing_intent = _draft_intent(draft)
+        quoted_intent = BookingIntent.objects.filter(quote=draft.quote).first()
+        if existing_intent and quoted_intent and existing_intent.pk != quoted_intent.pk:
+            return ManualBookingHostawayCreation("creation_requires_review", draft)
+        existing_intent = existing_intent or quoted_intent
+        resumable_manual = False
+        if existing_intent and not extension:
+            reservation = Reservation.objects.filter(booking_intent=existing_intent).first()
+            if reservation and reservation.hostaway_reservation_id:
+                if reservation.normalized_status != Reservation.Status.CONFIRMED:
+                    return ManualBookingHostawayCreation(
+                        "creation_requires_review", draft, reservation
+                    )
+                draft.status = ManualBookingDraft.Status.BOOKED_AWAITING_PAYMENT
+                draft.save(update_fields=["status", "updated_at"])
+                return ManualBookingHostawayCreation("already_created", draft, reservation)
+            operation = (
+                reservation.hostaway_operations.filter(operation_type="create_reservation").first()
+                if reservation
+                else None
+            )
+            resumable_manual = bool(
+                reservation
+                and existing_intent.quote_id == draft.quote_id
+                and (
+                    operation is None
+                    or (
+                        operation.attempt_count == 0 and operation.status in {"prepared", "blocked"}
+                    )
+                )
+            )
+            if not resumable_manual:
+                return ManualBookingHostawayCreation("creation_requires_review", draft, reservation)
         resumable_extension = bool(
             extension and existing_intent and draft.quote.status == BookingQuote.Status.CONSUMED
         )
         if (
-            (draft.quote.status != BookingQuote.Status.ACTIVE and not resumable_extension)
+            (
+                draft.quote.status != BookingQuote.Status.ACTIVE
+                and not resumable_extension
+                and not (resumable_manual and draft.quote.status == BookingQuote.Status.CONSUMED)
+            )
             or draft.quote.is_expired
             or not verify_quote_fingerprint(draft.quote)
         ):
@@ -455,6 +497,13 @@ def create_manual_booking_in_hostaway(
 
 def _manual_intent_idempotency_key(draft: ManualBookingDraft) -> str:
     return salted_hmac("manual-booking-intent.v1", str(draft.pk)).hexdigest()
+
+
+def _draft_intent(draft):
+    # Rechecking can replace quote_id; the draft's creation identity never changes.
+    return BookingIntent.objects.filter(
+        idempotency_key=_manual_intent_idempotency_key(draft)
+    ).first()
 
 
 def _guest_country_code(phone: str) -> str:

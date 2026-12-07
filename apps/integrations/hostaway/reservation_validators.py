@@ -140,7 +140,9 @@ class HostawayReservationCreateRequest:
             if value:
                 payload[key] = value
         if self.host_note:
-            if not re.fullmatch(r"EXT01:[0-9a-f-]{36}", self.host_note):
+            extension = r"EXT01:[0-9a-f-]{36}"
+            identity = r"ADS01:v1:[0-9a-f]{64}:[0-9a-f]{40}"
+            if not re.fullmatch(rf"(?:{extension}(?:\n{identity})?|{identity})", self.host_note):
                 raise ValueError("extension_marker_invalid")
             payload["hostNote"] = self.host_note
         return payload
