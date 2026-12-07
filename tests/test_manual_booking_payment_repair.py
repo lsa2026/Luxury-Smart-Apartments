@@ -232,7 +232,10 @@ def test_pre_send_validation_records_zero_attempt_and_can_resume_same_intent(set
     assert len(posts) == 1 and BookingIntent.objects.count() == 1
 
 
-def test_uncertain_creation_and_historical_recheck_never_create_second_intent_or_post(settings):
+@pytest.mark.parametrize("with_remote_id", [False, True])
+def test_uncertain_creation_and_historical_recheck_never_create_second_intent_or_post(
+    settings, with_remote_id
+):
     draft, browser, url = ready_draft(settings)
     posts = []
 
@@ -249,6 +252,12 @@ def test_uncertain_creation_and_historical_recheck_never_create_second_intent_or
             create_manual_booking_in_hostaway(draft_id=draft.pk, booking_service=service).code
             == "hostaway_create_uncertain"
         )
+        if with_remote_id:
+            # An identifier alone must not turn an unresolved/mismatched create
+            # response into a confirmed stay.
+            reservation = Reservation.objects.get()
+            reservation.hostaway_reservation_id = 77001
+            reservation.save(update_fields=["hostaway_reservation_id"])
         availability = FakeAvailabilityService(make_availability(draft.property))
         assert (
             recheck_manual_booking_draft(

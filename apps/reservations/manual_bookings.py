@@ -361,6 +361,10 @@ def create_manual_booking_in_hostaway(
         if existing_intent and not extension:
             reservation = Reservation.objects.filter(booking_intent=existing_intent).first()
             if reservation and reservation.hostaway_reservation_id:
+                if reservation.normalized_status != Reservation.Status.CONFIRMED:
+                    return ManualBookingHostawayCreation(
+                        "creation_requires_review", draft, reservation
+                    )
                 draft.status = ManualBookingDraft.Status.BOOKED_AWAITING_PAYMENT
                 draft.save(update_fields=["status", "updated_at"])
                 return ManualBookingHostawayCreation("already_created", draft, reservation)
