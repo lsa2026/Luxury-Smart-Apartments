@@ -70,7 +70,9 @@ parity, and obtain the 03/42 release/fence review. Production is unchanged until
 that review and the coordinated single-producer handoff.
 
 Deploy compatible code with the new flags closed. Configure only the fixed URL;
-verify all three existing services use the intended head. In the agreed window,
+verify all three existing services use the intended head. The existing worker
+build schema gate waits for migration0049 before starting the replacement; beat
+remains dispatch-only. In the agreed window,
 pause the Ads-only collector and resolve its exact durable outbox, acquire the
 receiver producer fence, then enable business publication and the new-create pin
 under that fence. Explicitly seed the reviewed cohort only as agreed; do not

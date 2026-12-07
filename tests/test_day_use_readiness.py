@@ -43,6 +43,7 @@ def test_worker_schema_check_accepts_committed_migrations(settings):
         ("reservations", "0032_manualbookingdraft_billing_address"),
         ("payments", "0022_channel_card_collection"),
         ("reservations", "0048_websitemessagerelay_direct_transport"),
+        ("reservations", "0049_hostaway_business_metadata_context"),
     ],
 )
 def test_worker_waits_for_required_additive_migration(settings, monkeypatch, required):
