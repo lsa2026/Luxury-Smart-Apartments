@@ -270,3 +270,81 @@ def test_recovery_does_not_claim_cursor_progress_when_its_publication_fails(sett
     op.refresh_from_db()
     assert op.status == "prepared" and op.attempt_count == 0
     assert not op.ads_context.get("acked_hint")
+
+
+@pytest.mark.parametrize("lost_response", [False, True])
+def test_real_create_completion_wakes_bound_event_after_preha_ack_without_later_save(
+    settings, lost_response
+):
+    from unittest.mock import Mock
+
+    from apps.integrations.hostaway.exceptions import HostawayTimeoutError
+    from apps.reservations.services.hostaway_booking import (
+        HostawayBookingService,
+        prepare_local_reservation,
+    )
+    from tests.test_hostaway_booking_phase5 import (
+        AvailabilityStub,
+        complete_availability,
+        create_result,
+        make_intent,
+        successful_payment,
+    )
+
+    enabled(settings)
+    settings.ADS_HOSTAWAY_IDENTITY_ENABLED = True
+    settings.HOSTAWAY_LIVE_BOOKING_ENABLED = True
+    settings.HOSTAWAY_DIRECT_CHANNEL_ID = 2000
+    with patch.object(events, "_wake"):
+        intent = make_intent(listing_map_id=315814)
+        local = prepare_local_reservation(intent)
+        payment = successful_payment(intent)
+        payment.provider = "hyperpay"
+        payment.provider_payment_id = "synthetic-completed-create"
+        from django.utils import timezone
+
+        payment.verified_at = timezone.now()
+        payment.save()
+    op = local.hostaway_operations.get(operation_type="business_metadata")
+    received = []
+
+    def receiver(request):
+        env = json.loads(request.content)
+        received.append(env)
+        return httpx.Response(200, json=ack_for(env))
+
+    provider = Mock()
+    provider.create_reservation_with_price_details.side_effect = (
+        HostawayTimeoutError("synthetic lost CREATE response")
+        if lost_response
+        else [create_result(local)]
+    )
+    service = HostawayBookingService(
+        client=provider,
+        availability_service=AvailabilityStub(complete_availability(intent)),
+    )
+    with ReceiverClient(transport=httpx.MockTransport(receiver)) as client:
+        assert events.deliver_site_event(op.pk, client=client)["status"] == "succeeded"
+        assert received[0]["payload"]["hostaway_id"] is None
+        before = received[0]["payload"]
+        with patch.object(events, "_wake"):
+            outcome = service.create_hostaway_reservation(local)
+        # No Reservation/Payment save or fabricated operation transition follows.
+        op.refresh_from_db()
+        if lost_response:
+            assert outcome.code == "hostaway_create_uncertain"
+            assert op.ads_context["acked_hint"] == op.ads_context["hint_generation"]
+            assert events.deliver_site_event(op.pk, client=client)["status"] == "succeeded"
+            assert len(received) == 1  # Unknown CREATE was never adopted/replayed.
+        else:
+            assert outcome.code == "confirmed"
+            assert op.ads_context["hint_generation"] > op.ads_context["acked_hint"]
+            assert events.deliver_site_event(op.pk, client=client)["status"] == "succeeded"
+            bound = received[1]["payload"]
+            assert bound["hostaway_id"] == str(outcome.reservation.hostaway_reservation_id)
+            assert bound["revision"] > before["revision"]
+            assert bound["site_alias"] == before["site_alias"]
+            assert bound["order_id"] == before["order_id"]
+            assert bound["financial"]["state"] == "verified"
+        assert provider.create_reservation_with_price_details.call_count == 1
+    assert not MarketingEventReceipt.objects.exists()

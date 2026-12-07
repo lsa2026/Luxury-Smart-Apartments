@@ -36,7 +36,11 @@ must be checked against the receiver's protected cohort before activation.
 ## Durability and recovery
 
 Business saves persist a hint in the existing operation within the business
-transaction. Rollback removes that hint; after commit, a bounded broker publish
+transaction. A narrowly scoped operation-save hook records the bound hint only
+after a matching genuine CREATE/reconciliation operation becomes succeeded; the
+earlier Reservation save while CREATE is in progress cannot be the final trigger.
+Unknown CREATE and metadata-operation saves never enter that hook.
+Rollback removes that hint; after commit, a bounded broker publish
 wakes the existing worker. The full signed envelope/revision/digest/observation
 time is persisted before HTTP and is reused exactly after timeout or lost ACK.
 Newer business changes wait behind the pending envelope and then use a higher

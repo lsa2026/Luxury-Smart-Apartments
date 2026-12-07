@@ -9,7 +9,7 @@ from django.db.models import Q
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
-from apps.reservations.models import Reservation
+from apps.reservations.models import HostawayReservationOperation, Reservation
 
 from .paid_feed_models import CONTROL_KEY, PaidPurchaseControl
 from .site_paid_purchase import RIYADH_LISTINGS
@@ -160,3 +160,34 @@ from celery.signals import after_task_publish, worker_ready  # noqa: E402
 
 after_task_publish.connect(recover_on_broker_activity, weak=False)
 worker_ready.connect(recover_on_worker_ready, weak=False)
+
+
+@receiver(post_save, sender=HostawayReservationOperation)
+def creation_resolved(sender, instance, raw=False, **kwargs):
+    """The Reservation save precedes the final CREATE status in the same TX.
+
+    Publish a binding hint only after the genuine operation is resolved. The
+    metadata operation's own saves never enter this handler, and an unresolved
+    CREATE remains guarded by metadata_operation_locked.
+    """
+    if (
+        raw
+        or not settings.ADS_SITE_FACTS_ENABLED
+        or instance.operation_type
+        not in {
+            HostawayReservationOperation.OperationType.CREATE_RESERVATION,
+            HostawayReservationOperation.OperationType.RECONCILE_CREATION,
+        }
+        or instance.status != HostawayReservationOperation.Status.SUCCEEDED
+        or not instance.hostaway_reservation_id
+    ):
+        return
+    from .site_business_events import mark_site_events
+
+    identities = list(
+        Reservation.objects.filter(
+            pk=instance.reservation_id,
+            hostaway_reservation_id=instance.hostaway_reservation_id,
+        ).values_list("pk", flat=True)
+    )
+    mark_site_events(identities)
