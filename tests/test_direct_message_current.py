@@ -80,8 +80,27 @@ def test_payment_current_actual_endpoint_without_root_or_caps(
     assert len(value) == 13
     assert value["context"]["language"] == language
     assert value["facts"]["financial_conditions_verified"] is True
+    assert value["facts"]["recipient_generation"] == 1
     assert "receipt_expectation" not in value["facts"]
     assert value["source_locator"]["source_ref"] == row.job_sha256
+
+
+def test_payment_recipient_generation_cannot_mask_a_changed_contact(fresh, direct_enabled):
+    reservation, request = fresh
+    row = journal(request)
+    with transaction.atomic():
+        mark_new_relay(row, "payment_request", created=True)
+    original = read(row).json()
+    assert original["state"] == "ready"
+    assert original["facts"]["recipient_generation"] == 1
+    reservation.booking_intent.guest_phone = "+966500000999"
+    reservation.booking_intent.save(update_fields=["guest_phone"])
+    changed = read(row).json()
+    assert changed["state"] == "source_changed"
+    assert changed["facts"].get("recipient_generation") is None
+    row.refresh_from_db()
+    assert row.state == "pending" and row.request_id == ""
+    assert not request.deliveries.exclude(pk=row.payment_request_delivery_id).exists()
 
 
 def test_current_refuses_old_owner_and_pause_without_adopting(fresh, direct_enabled, settings):

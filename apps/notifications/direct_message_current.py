@@ -125,6 +125,12 @@ def current(source, business_id):
             from apps.payments.payment_request_source import facts_for_row
 
             _, facts = facts_for_row(row, direct=True)
+            # This payment-request slot has one immutable recipient binding.
+            # facts_for_row rechecks the financial fingerprint and pinned
+            # recipient hash; a contact change invalidates this slot instead
+            # of advancing its recipient in place. Delivery sequence/retries
+            # therefore do not create another recipient generation.
+            facts["recipient_generation"] = 1
             context = facts.get("template_context", {})
         elif source == "extension_checkout":
             from apps.reservations.extension_checkout_source_v2 import facts_for_row
