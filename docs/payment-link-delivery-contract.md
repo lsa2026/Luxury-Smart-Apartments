@@ -1,7 +1,7 @@
 # Existing-booking payment link and delivery
 
 The Site owns the reservation, approved amount, currency, payment request and
-recipient binding. Project 09 reviews payment-provider compatibility. Project 20
+recipient binding. Project 08 reviews payment-provider compatibility. Project 20
 owns WhatsApp transport and independently verified provider receipts.
 
 The administration chooses one action:
