@@ -1,6 +1,7 @@
 """After-commit hints; durable source history remains the recovery fallback."""
 
 import logging
+import time
 
 from django.conf import settings
 from django.db import transaction
@@ -8,7 +9,7 @@ from django.db.models import Q
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
-from apps.reservations.models import Reservation
+from apps.reservations.models import HostawayReservationOperation, Reservation
 
 from .paid_feed_models import CONTROL_KEY, PaidPurchaseControl
 from .site_paid_purchase import RIYADH_LISTINGS
@@ -58,7 +59,11 @@ def mark_dirty(identities, *, deleted=None):
 @receiver(post_save)
 @receiver(post_delete)
 def changed(sender, instance, signal, raw=False, **kwargs):
-    if raw or not settings.ADS_BOOKING_REGISTER_ENABLED or sender._meta.label_lower not in SOURCES:
+    if (
+        raw
+        or not (settings.ADS_BOOKING_REGISTER_ENABLED or settings.ADS_SITE_FACTS_ENABLED)
+        or sender._meta.label_lower not in SOURCES
+    ):
         return
     label = sender._meta.label_lower
     identity = (
@@ -88,16 +93,13 @@ def changed(sender, instance, signal, raw=False, **kwargs):
             }
         }
 
-    def after_commit():
-        if deleted:
-            mark_dirty([identity], deleted=deleted)
-            return
+    def affected():
         filters = Q(pk=identity) if identity else Q(pk__in=[])
         if intent:
             filters |= Q(booking_intent_id=intent)
         if quote:
             filters |= Q(booking_intent__quote_id=quote)
-        identities = list(
+        return list(
             Reservation.objects.filter(filters)
             .filter(
                 Q(hostaway_listing_map_id__in=RIYADH_LISTINGS)
@@ -105,7 +107,87 @@ def changed(sender, instance, signal, raw=False, **kwargs):
             )
             .values_list("pk", flat=True)
         )
-        if identities:
-            mark_dirty(identities)
+
+    if settings.ADS_SITE_FACTS_ENABLED and not deleted:
+        from .site_business_events import mark_site_events
+
+        mark_site_events(affected())
+
+    def after_commit():
+        if deleted:
+            mark_dirty([identity], deleted=deleted)
+            return
+        if settings.ADS_BOOKING_REGISTER_ENABLED:
+            mark_dirty(affected())
 
     transaction.on_commit(after_commit, robust=True)
+
+
+_last_recovery_kick = 0.0
+
+
+def recover_on_broker_activity(sender=None, **kwargs):
+    """A successful ordinary publication can repair an earlier failed wake.
+
+    This is an existing broker lifecycle event, not a timer/source scanner.
+    Never inspect task arguments; don't recurse on these recovery/delivery tasks.
+    """
+    global _last_recovery_kick
+    if (
+        not settings.ADS_SITE_FACTS_ENABLED
+        or sender
+        in {
+            "apps.reservations.tasks.publish_site_business_facts",
+            "apps.reservations.tasks.recover_site_business_facts",
+        }
+        or time.monotonic() - _last_recovery_kick < 60
+    ):
+        return
+    _last_recovery_kick = time.monotonic()
+    from .site_business_events import _wake
+
+    _wake()
+
+
+def recover_on_worker_ready(**kwargs):
+    if settings.ADS_SITE_FACTS_ENABLED:
+        from .site_business_events import _wake
+
+        _wake()
+
+
+from celery.signals import after_task_publish, worker_ready  # noqa: E402
+
+after_task_publish.connect(recover_on_broker_activity, weak=False)
+worker_ready.connect(recover_on_worker_ready, weak=False)
+
+
+@receiver(post_save, sender=HostawayReservationOperation)
+def creation_resolved(sender, instance, raw=False, **kwargs):
+    """The Reservation save precedes the final CREATE status in the same TX.
+
+    Publish a binding hint only after the genuine operation is resolved. The
+    metadata operation's own saves never enter this handler, and an unresolved
+    CREATE remains guarded by metadata_operation_locked.
+    """
+    if (
+        raw
+        or not settings.ADS_SITE_FACTS_ENABLED
+        or instance.operation_type
+        not in {
+            HostawayReservationOperation.OperationType.CREATE_RESERVATION,
+            HostawayReservationOperation.OperationType.RECONCILE_CREATION,
+        }
+        or instance.status != HostawayReservationOperation.Status.SUCCEEDED
+        or not instance.hostaway_reservation_id
+    ):
+        return
+    from .site_business_events import mark_site_events
+
+    identities = list(
+        Reservation.objects.filter(
+            pk=instance.reservation_id,
+            hostaway_reservation_id=instance.hostaway_reservation_id,
+        ).values_list("pk", flat=True)
+    )
+    mark_site_events(identities)

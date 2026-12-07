@@ -18,6 +18,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
+      event-broker:
+        image: redis:7.4.0
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
       postgres:
         image: postgres:17
         env:
@@ -34,6 +43,7 @@ jobs:
     env:
       DJANGO_SETTINGS_MODULE: config.settings.test
       DATABASE_URL: postgresql://lsa_test:ci-test-only@127.0.0.1:5432/lsa_test
+      LSA_TEST_REDIS_URL: redis://127.0.0.1:6379/13
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -43,7 +53,13 @@ jobs:
       - run: python -m pip install ".[dev]"
       - name: Test booking writes on the production database engine
         run: >-
-          pytest tests/test_contact_gemini.py
+          pytest tests/test_hostaway_business_metadata.py
+          tests/test_site_business_events.py
+          tests/test_site_business_facts.py
+          tests/test_site_event_broker_reconnect.py
+          tests/test_direct_ads_identity_contract.py
+          tests/test_direct_ads_business_facts.py
+          tests/test_contact_gemini.py
           tests/test_booking_register_source.py
           tests/test_website_paid_purchase.py
           tests/test_booking_register_sync.py

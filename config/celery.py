@@ -11,6 +11,10 @@ app = Celery("luxury_smart_apartments")
 app.config_from_object("django.conf:settings", namespace="CELERY")
 app.autodiscover_tasks()
 
+from apps.core.site_event_recovery import SiteEventRecovery  # noqa: E402
+
+app.steps["consumer"].add(SiteEventRecovery)
+
 
 @worker_ready.connect
 def log_source_purpose_configuration(**kwargs):
