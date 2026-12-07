@@ -54,6 +54,7 @@ jobs:
       - name: Test booking writes on the production database engine
         run: >-
           pytest tests/test_hostaway_business_metadata.py
+          tests/test_manual_booking_payment_repair.py
           tests/test_site_business_events.py
           tests/test_site_business_facts.py
           tests/test_site_event_broker_reconnect.py

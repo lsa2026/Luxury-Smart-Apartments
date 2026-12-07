@@ -190,6 +190,7 @@ _MANUAL_DRAFT_AUDIT_LABELS = {
     "manual_booking.rechecked": "أُعيد فحص التوفر والسعر من Hostaway لهذا الحجز.",
     "manual_booking.ready_for_payment": "تم اعتماد بيانات الضيف والسعر النهائي.",
     "manual_booking.hostaway_created": "أُنشئ الحجز في Hostaway وهو بانتظار الدفع.",
+    "manual_booking.payment_deferred": "أُنشئ الحجز بانتظار الدفع دون إرسال رابط أو طلب للمحاسبة.",
     "manual_booking.accounting_whatsapp_sent": (
         "أُرسل طلب رابط الدفع تلقائيًا إلى المحاسبة عبر WhatsApp."
     ),
@@ -1020,11 +1021,16 @@ def manual_booking_detail(request: HttpRequest, draft_id: str) -> HttpResponse:
                 )
             elif result.code == "currency_unavailable":
                 messages.error(request, "التوفر موجود لكن تعذر تثبيت السعر بالعملة المطلوبة الآن.")
+            elif result.code == "creation_requires_review":
+                messages.error(
+                    request, "توجد محاولة إنشاء سابقة لهذا الحجز تحتاج مراجعة؛ لم يُنشأ حجز آخر."
+                )
             else:
                 messages.error(request, "لا يمكن إعادة فحص الحجز في حالته الحالية.")
         elif action in {
             "create_hostaway_and_request_payment",
             "create_hostaway_and_request_accounting_link",
+            "create_hostaway_only",
         }:
             created = create_manual_booking_in_hostaway(draft_id=draft.pk)
             if created.code in {"created", "already_created"} and created.reservation is not None:
@@ -1038,6 +1044,26 @@ def manual_booking_detail(request: HttpRequest, draft_id: str) -> HttpResponse:
                             "Owner-approved manual booking was created in Hostaway before payment."
                         ),
                         metadata={"status": "awaiting_payment"},
+                    )
+                if action == "create_hostaway_only":
+                    record_audit(
+                        request=request,
+                        action="manual_booking.payment_deferred",
+                        object_type="ManualBookingDraft",
+                        object_reference=draft.public_reference,
+                        summary=(
+                            "Booking created awaiting payment; "
+                            "no payment link or accounting request."
+                        ),
+                        metadata={"status": "awaiting_payment"},
+                    )
+                    messages.success(
+                        request,
+                        "تم إنشاء الحجز في هوستاوي بانتظار الدفع. لم يُجهز أو يُرسل رابط دفع؛ "
+                        "يمكن متابعة الدفع لاحقًا من صفحة الحجز.",
+                    )
+                    return redirect(
+                        "notifications:booking_detail", reservation_id=created.reservation.pk
                     )
                 try:
                     if action == "create_hostaway_and_request_accounting_link":
@@ -1102,7 +1128,17 @@ def manual_booking_detail(request: HttpRequest, draft_id: str) -> HttpResponse:
                         "لم يُعد الإرسال تلقائيًا.",
                     )
                 return redirect("notifications:booking_list")
-            if created.code == "quote_expired":
+            if created.code == "creation_requires_review":
+                messages.error(
+                    request,
+                    "توجد محاولة إنشاء سابقة لهذا الحجز تحتاج مراجعة قبل المتابعة؛ "
+                    "لم يُنشأ حجز مكرر أو رابط دفع.",
+                )
+                if created.reservation is not None:
+                    return redirect(
+                        "notifications:booking_detail", reservation_id=created.reservation.pk
+                    )
+            elif created.code == "quote_expired":
                 messages.error(
                     request, "انتهت صلاحية السعر. أعد فحص التوفر والسعر قبل إنشاء الحجز."
                 )

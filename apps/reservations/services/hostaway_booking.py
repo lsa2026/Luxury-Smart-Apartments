@@ -24,6 +24,7 @@ from apps.integrations.hostaway.exceptions import (
     HostawayServerError,
 )
 from apps.integrations.hostaway.reservation_validators import (
+    HostawayReservationCreateRequest,
     merge_hostaway_payment_status,
     normalize_hostaway_reservation_status,
 )
@@ -228,23 +229,14 @@ class HostawayBookingService:
         if not prepare_ownership(reservation, client=self.client, root_read=extension_root_read):
             return self._block(reservation, "extension_ownership_requires_review")
 
-        operation, can_send = self._prepare_operation(reservation, availability)
+        operation, can_send = self._prepare_operation(reservation, availability, request)
         if not can_send:
             return ReservationCreationOutcome(
                 operation.error_code or operation.status,
                 reservation,
                 operation,
             )
-        if operation.ads_context.get("identity"):
-            from apps.core.direct_ads_identity_contract import append_marker
-
-            request = replace(
-                request,
-                host_note=append_marker(
-                    request.host_note,
-                    operation.ads_context["identity"],
-                ),
-            )
+        request = _request_with_identity(request, operation)
 
         request_started = monotonic()
         try:
@@ -376,6 +368,7 @@ class HostawayBookingService:
     def _prepare_operation(
         reservation: Reservation,
         availability: AvailabilityResult,
+        request: HostawayReservationCreateRequest,
     ) -> tuple[HostawayReservationOperation, bool]:
         assert availability.quote is not None
         fingerprint = _request_fingerprint(reservation, availability)
@@ -408,6 +401,17 @@ class HostawayBookingService:
             from apps.core.hostaway_purchase_identity import pin_creation_locked
 
             pin = pin_creation_locked(operation, locked, created=created)
+            # Validate the final wire body, including its immutable identity,
+            # before recording a network attempt. No provider call occurs here.
+            try:
+                _request_with_identity(request, operation).to_payload()
+            except ValueError:
+                operation.status = HostawayReservationOperation.Status.BLOCKED
+                operation.error_code = "hostaway_payload_invalid"
+                operation.save()
+                locked.normalized_status = Reservation.Status.CREATE_FAILED
+                locked.save(update_fields=["normalized_status", "updated_at"])
+                return operation, False
             if pin:
                 fingerprint = hashlib.sha256(
                     json.dumps(
@@ -461,6 +465,16 @@ class HostawayBookingService:
             operation_status=HostawayReservationOperation.Status.FAILED,
             reservation_status=Reservation.Status.CREATE_FAILED,
         )
+
+
+def _request_with_identity(request, operation):
+    if not operation.ads_context.get("identity"):
+        return request
+    from apps.core.direct_ads_identity_contract import append_marker
+
+    return replace(
+        request, host_note=append_marker(request.host_note, operation.ads_context["identity"])
+    )
 
 
 def _ensure_blocked_operation(
