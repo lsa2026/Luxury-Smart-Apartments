@@ -57,6 +57,22 @@ def test_known_problem_keeps_its_distinct_state_and_cannot_be_relabelled_absent(
         sign_facts(facts, key)
 
 
+@pytest.mark.parametrize("change", ["verified", "paid_total", "refunded_total", "paid_at", "basis"])
+def test_null_ha_profile_cannot_claim_payment(change):
+    from apps.core.direct_ads_business_facts import UNBOUND_VERSION
+
+    facts = example()
+    facts.update(contract_version=UNBOUND_VERSION, hostaway_id=None)
+    f = facts["financial"]
+    f.update(state="unknown", paid_total=None, refunded_total=None, paid_at=None, basis="unknown")
+    if change == "verified":
+        f["state"] = "verified"
+    else:
+        f[change] = example()["financial"][change]
+    with pytest.raises(ValueError, match="unbound_cannot_be_payment"):
+        sign_facts(facts, signing_key("synthetic"))
+
+
 @pytest.mark.parametrize("change", ["amount", "time", "identity", "denial"])
 def test_modified_or_moved_fact_is_rejected_without_any_financial_side_effect(change):
     key = signing_key("synthetic-root-not-production")

@@ -27,6 +27,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    "fakeredis[lua]==2.41.0",
     "pypdf==6.20.0",
     "pytest==8.4.2",
     "pytest-django==4.11.1",

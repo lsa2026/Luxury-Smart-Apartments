@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 VERSION = "site01-hostaway-business-facts-1"
+UNBOUND_VERSION = "site01-hostaway-business-facts-2"
 KEYS = frozenset(
     {
         "contract_version",
@@ -65,8 +66,9 @@ def validate_facts(value):
     if not isinstance(value, dict) or set(value) != KEYS:
         raise ValueError("ads_facts_fields")
     if (
-        value["contract_version"] != VERSION
-        or not _identity(value["hostaway_id"])
+        value["contract_version"] not in {VERSION, UNBOUND_VERSION}
+        or (value["contract_version"] == VERSION and not _identity(value["hostaway_id"]))
+        or (value["contract_version"] == UNBOUND_VERSION and value["hostaway_id"] is not None)
         or type(value["site_alias"]) is not str
         or not re.fullmatch(r"[0-9a-f]{64}", value["site_alias"])
         or type(value["order_id"]) is not str
@@ -119,6 +121,12 @@ def validate_facts(value):
     paid_at = _stamp(f["paid_at"]) if f["paid_at"] is not None else None
     if paid_at and paid_at > observed:
         raise ValueError("ads_facts_future_paid_time")
+    if value["contract_version"] == UNBOUND_VERSION and (
+        f["state"] == "verified"
+        or any(f[k] is not None for k in ("paid_total", "refunded_total", "paid_at"))
+        or f["basis"] != "unknown"
+    ):
+        raise ValueError("ads_facts_unbound_cannot_be_payment")
     if f["state"] == "unknown" and (
         any(f[k] is not None for k in ("paid_total", "refunded_total", "paid_at"))
         or f["basis"] != "unknown"
@@ -156,7 +164,7 @@ def sign_facts(value, private_key):
         "payload": json.loads(payload),
         "key_id": hashlib.sha256(public).hexdigest()[:16],
         "signature_b64": base64.b64encode(
-            private_key.sign(VERSION.encode() + b"\n" + payload)
+            private_key.sign(value["contract_version"].encode() + b"\n" + payload)
         ).decode(),
     }
 
@@ -170,7 +178,9 @@ def verify_facts(envelope, trusted_public_key):
     try:
         Ed25519PublicKey.from_public_bytes(trusted_public_key).verify(
             base64.b64decode(envelope["signature_b64"], validate=True),
-            VERSION.encode() + b"\n" + canonical_facts(envelope["payload"]),
+            envelope["payload"]["contract_version"].encode()
+            + b"\n"
+            + canonical_facts(envelope["payload"]),
         )
     except (InvalidSignature, TypeError, ValueError) as exc:
         raise ValueError("ads_facts_unverified") from exc

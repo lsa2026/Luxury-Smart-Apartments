@@ -1,6 +1,7 @@
 """After-commit hints; durable source history remains the recovery fallback."""
 
 import logging
+import time
 
 from django.conf import settings
 from django.db import transaction
@@ -60,9 +61,7 @@ def mark_dirty(identities, *, deleted=None):
 def changed(sender, instance, signal, raw=False, **kwargs):
     if (
         raw
-        or not (
-            settings.ADS_BOOKING_REGISTER_ENABLED or settings.HOSTAWAY_BUSINESS_METADATA_ENABLED
-        )
+        or not (settings.ADS_BOOKING_REGISTER_ENABLED or settings.ADS_SITE_FACTS_ENABLED)
         or sender._meta.label_lower not in SOURCES
     ):
         return
@@ -94,16 +93,13 @@ def changed(sender, instance, signal, raw=False, **kwargs):
             }
         }
 
-    def after_commit():
-        if deleted:
-            mark_dirty([identity], deleted=deleted)
-            return
+    def affected():
         filters = Q(pk=identity) if identity else Q(pk__in=[])
         if intent:
             filters |= Q(booking_intent_id=intent)
         if quote:
             filters |= Q(booking_intent__quote_id=quote)
-        identities = list(
+        return list(
             Reservation.objects.filter(filters)
             .filter(
                 Q(hostaway_listing_map_id__in=RIYADH_LISTINGS)
@@ -111,11 +107,56 @@ def changed(sender, instance, signal, raw=False, **kwargs):
             )
             .values_list("pk", flat=True)
         )
-        if identities:
-            mark_dirty(identities)
-            if settings.HOSTAWAY_BUSINESS_METADATA_ENABLED:
-                from .hostaway_business_metadata import queue_business_metadata
 
-                queue_business_metadata(identities)
+    if settings.ADS_SITE_FACTS_ENABLED and not deleted:
+        from .site_business_events import mark_site_events
+
+        mark_site_events(affected())
+
+    def after_commit():
+        if deleted:
+            mark_dirty([identity], deleted=deleted)
+            return
+        if settings.ADS_BOOKING_REGISTER_ENABLED:
+            mark_dirty(affected())
 
     transaction.on_commit(after_commit, robust=True)
+
+
+_last_recovery_kick = 0.0
+
+
+def recover_on_broker_activity(sender=None, **kwargs):
+    """A successful ordinary publication can repair an earlier failed wake.
+
+    This is an existing broker lifecycle event, not a timer/source scanner.
+    Never inspect task arguments; don't recurse on these recovery/delivery tasks.
+    """
+    global _last_recovery_kick
+    if (
+        not settings.ADS_SITE_FACTS_ENABLED
+        or sender
+        in {
+            "apps.reservations.tasks.publish_site_business_facts",
+            "apps.reservations.tasks.recover_site_business_facts",
+        }
+        or time.monotonic() - _last_recovery_kick < 60
+    ):
+        return
+    _last_recovery_kick = time.monotonic()
+    from .site_business_events import _wake
+
+    _wake()
+
+
+def recover_on_worker_ready(**kwargs):
+    if settings.ADS_SITE_FACTS_ENABLED:
+        from .site_business_events import _wake
+
+        _wake()
+
+
+from celery.signals import after_task_publish, worker_ready  # noqa: E402
+
+after_task_publish.connect(recover_on_broker_activity, weak=False)
+worker_ready.connect(recover_on_worker_ready, weak=False)

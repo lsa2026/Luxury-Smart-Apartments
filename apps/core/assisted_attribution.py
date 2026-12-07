@@ -177,12 +177,28 @@ def withdraw(request):
     journey = data.get("journey_hash") if isinstance(data, dict) else ""
     if journey:
         now = timezone.now()
-        AttributionHandoff.objects.filter(journey_hash=journey, revoked_at=None).update(
-            revoked_at=now
-        )
-        BookingAttribution.objects.filter(journey_hash=journey, revoked_at=None).update(
-            revoked_at=now
-        )
+        with transaction.atomic():
+            quotes = list(
+                BookingAttribution.objects.filter(
+                    journey_hash=journey, revoked_at=None
+                ).values_list("quote_id", flat=True)
+            )
+            AttributionHandoff.objects.filter(journey_hash=journey, revoked_at=None).update(
+                revoked_at=now
+            )
+            BookingAttribution.objects.filter(journey_hash=journey, revoked_at=None).update(
+                revoked_at=now
+            )
+            if settings.ADS_SITE_FACTS_ENABLED and quotes:
+                from apps.reservations.models import Reservation
+
+                from .site_business_events import mark_site_events
+
+                mark_site_events(
+                    Reservation.objects.filter(booking_intent__quote_id__in=quotes).values_list(
+                        "pk", flat=True
+                    )
+                )
 
 
 def handoff(request):

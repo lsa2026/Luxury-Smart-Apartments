@@ -1,25 +1,48 @@
 from celery import shared_task
+from celery.exceptions import SoftTimeLimitExceeded
+from django.db import DatabaseError
+from kombu.exceptions import OperationalError as BrokerOperationalError
 
 
 @shared_task(
     bind=True,
     ignore_result=True,
-    max_retries=3,
-    soft_time_limit=85,
-    time_limit=90,
+    max_retries=None,
+    soft_time_limit=35,
+    time_limit=40,
     acks_late=True,
     reject_on_worker_lost=True,
+    autoretry_for=(DatabaseError, SoftTimeLimitExceeded),
+    retry_backoff=True,
+    retry_backoff_max=3600,
 )
-def publish_hostaway_business_metadata(self, operation_id):
-    from apps.core.hostaway_business_metadata import deliver_business_metadata
+def publish_site_business_facts(self, operation_id):
+    from apps.core.site_business_events import deliver_site_event
 
-    result = deliver_business_metadata(operation_id)
-    if (
-        result["status"] in {"pending", "busy", "unknown"}
-        and self.request.retries < self.max_retries
-    ):
-        # Unknown is GET-only reconciliation: the durable pending body cannot be replayed.
-        raise self.retry(countdown=45 * (self.request.retries + 1))
+    result = deliver_site_event(operation_id)
+    if result["status"] in {"pending", "busy"}:
+        delay = min(3600, 30 * 2 ** min(self.request.retries, 7)) if result.get("code") else 1
+        raise self.retry(countdown=delay)
+    return result
+
+
+@shared_task(
+    ignore_result=True,
+    soft_time_limit=55,
+    time_limit=60,
+    acks_late=True,
+    reject_on_worker_lost=True,
+    max_retries=None,
+    autoretry_for=(DatabaseError, ConnectionError, BrokerOperationalError, SoftTimeLimitExceeded),
+    retry_backoff=True,
+    retry_backoff_max=3600,
+)
+def recover_site_business_facts(after=None):
+    from apps.core.site_business_events import recover_site_events
+
+    result = recover_site_events(after=after)
+    if result.get("after"):
+        recover_site_business_facts.delay(result["after"])
     return result
 
 
