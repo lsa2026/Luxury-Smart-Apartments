@@ -47,6 +47,30 @@ TICKET_SALT = "reservations.extension-source.v1"
 CURSOR_SALT = "reservations.extension-selector.v1"
 
 
+class ExtensionPriceForm(forms.Form):
+    reviewed_quote_id = forms.UUIDField(widget=forms.HiddenInput)
+    previous_total = forms.DecimalField(max_digits=14, decimal_places=4, widget=forms.HiddenInput)
+    final_total_price = forms.DecimalField(
+        label="السعر النهائي للتمديد",
+        max_digits=12,
+        decimal_places=2,
+        min_value=Decimal("0.01"),
+        widget=forms.NumberInput(attrs={"step": "0.01", "min": "0.01", "inputmode": "decimal"}),
+    )
+
+    def __init__(self, *args, draft, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.initial.update(
+            reviewed_quote_id=draft.quote_id,
+            previous_total=draft.final_total_price,
+            final_total_price=draft.final_total_price.quantize(Decimal("0.01")),
+        )
+        self.fields["final_total_price"].help_text = (
+            f"الإجمالي لكل ليالي التمديد بعملة {draft.currency}. "
+            "يمكنك اعتماد سعر أقل أو أعلى من سعر النظام؛ يُستخدم للحجز ورابط الدفع."
+        )
+
+
 class ExtensionGuestForm(ManualBookingFinalizeForm):
     extension_contact_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
     final_total_price = forms.DecimalField(
@@ -326,6 +350,7 @@ def detail(request, extension_id):
     )
     draft = extension.draft
     form = ExtensionGuestForm(draft=draft, require_address=True)
+    price_form = ExtensionPriceForm(draft=draft)
     if request.method == "POST":
         action = request.POST.get("action")
         if action == "recheck":
@@ -344,23 +369,36 @@ def detail(request, extension_id):
             if request.POST.get("confirm_independent_booking") != "yes":
                 messages.error(request, "أكد مراجعة الحجز المستقل قبل إنشائه.")
             else:
-                reviewed_quote_id = request.POST.get("reviewed_quote_id")
-                if extension.reservation_id and str(draft.quote_id) != reviewed_quote_id:
-                    messages.error(request, "تغير العرض المعروض. راجع السعر الحالي قبل الاستكمال.")
+                price_form = ExtensionPriceForm(request.POST, draft=draft)
+                if not price_form.is_valid():
+                    messages.error(request, "راجع السعر النهائي وأعد تأكيد العرض الحالي.")
                     return redirect(
                         "notifications:stay_extension_detail", extension_id=extension.pk
                     )
-                if extension.reservation_id and draft.status == "quoted":
-                    if not approve_reprice(extension.pk, reviewed_quote_id=reviewed_quote_id):
-                        messages.error(
-                            request,
-                            "تغيرت حالة العملية أو انتهى السعر. أعد مراجعتها دون إنشاء حجز بديل.",
-                        )
-                        return redirect(
-                            "notifications:stay_extension_detail", extension_id=extension.pk
-                        )
+                reviewed_quote_id = price_form.cleaned_data["reviewed_quote_id"]
+                if not approve_reprice(extension.pk, **price_form.cleaned_data):
+                    messages.error(
+                        request,
+                        "تغير السعر أو حالة العملية، أو انتهت صلاحية العرض. "
+                        "راجع الصفحة والسعر الحالي قبل الاستكمال.",
+                    )
+                    return redirect(
+                        "notifications:stay_extension_detail", extension_id=extension.pk
+                    )
+                record_audit(
+                    request=request,
+                    action="stay_extension.price_approved",
+                    object_type="StayExtension",
+                    object_reference=str(extension.pk),
+                    summary=(
+                        f"اعتماد سعر التمديد: {price_form.cleaned_data['previous_total']} "
+                        f"← {price_form.cleaned_data['final_total_price']} {draft.currency}"
+                    ),
+                )
                 result = create_manual_booking_in_hostaway(
-                    draft_id=draft.pk, reviewed_quote_id=reviewed_quote_id
+                    draft_id=draft.pk,
+                    reviewed_quote_id=reviewed_quote_id,
+                    reviewed_total_price=price_form.cleaned_data["final_total_price"],
                 )
                 if result.code in {"created", "already_created"} and result.reservation:
                     from apps.payments.payment_link_tasks import queue_delivery
@@ -435,6 +473,7 @@ def detail(request, extension_id):
             "extension": extension,
             "draft": draft,
             "form": form,
+            "price_form": price_form,
             "chain": context(extension),
             "can_reprice": can_reprice(extension),
             "quote_expired": draft.quote.is_expired,

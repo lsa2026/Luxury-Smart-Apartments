@@ -45,6 +45,7 @@ def build_hostaway_reservation_request(
         ReservationFinanceField.from_price_component(component)
         for component in current_quote.components
     )
+    extension = StayExtension.objects.filter(reservation=reservation).first()
     if current_quote.total_price != reservation.total_price:
         if not allow_manual_price_override:
             raise ValueError("revalidated_price_changed")
@@ -52,8 +53,8 @@ def build_hostaway_reservation_request(
             finance_fields=finance_fields,
             current_total=current_quote.total_price,
             final_total=reservation.total_price,
+            allow_component_reduction=extension is not None,
         )
-    extension = StayExtension.objects.filter(reservation=reservation).first()
     address = _guest_address_fields(intent)
     return HostawayReservationCreateRequest(
         listing_map_id=listing_map_id,
@@ -110,6 +111,7 @@ def _override_price_details(
     finance_fields: tuple[ReservationFinanceField, ...],
     current_total: Decimal,
     final_total: Decimal,
+    allow_component_reduction: bool = False,
 ) -> tuple[ReservationFinanceField, ...]:
     """Apply the owner's approved price to one included Hostaway rate field.
 
@@ -141,4 +143,24 @@ def _override_price_details(
             adjusted if candidate_index == index else candidate
             for candidate_index, candidate in enumerate(finance_fields)
         )
+    if allow_component_reduction and 0 < final_total < current_total:
+        # A manager may discount an extension below the combined quoted fees.
+        # Reduce only real included components, keeping all excluded fields and
+        # preventing negative rates. Never invent an undocumented finance field.
+        remaining = current_total - final_total
+        adjusted = list(finance_fields)
+        for index, field in preferred:
+            if not field.is_included_in_total_price or field.is_deleted or field.total <= 0:
+                continue
+            reduction = min(field.total, remaining)
+            total = field.total - reduction
+            adjusted[index] = replace(
+                field,
+                total=total,
+                value=total / Decimal(field.quantity or 1),
+                is_overridden_by_user=True,
+            )
+            remaining -= reduction
+            if remaining == 0:
+                return tuple(adjusted)
     raise ValueError("manual_price_cannot_be_applied")

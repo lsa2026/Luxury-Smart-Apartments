@@ -1,0 +1,8 @@
+{{ price_form.reviewed_quote_id }}{{ price_form.previous_total }}
+{{ price_form.non_field_errors }}
+<div class="form-row lsa-extension__price">
+  {{ price_form.final_total_price.label_tag }}
+  {{ price_form.final_total_price }}
+  {{ price_form.final_total_price.errors }}
+  <small class="help">{{ price_form.final_total_price.help_text }}</small>
+</div>
