@@ -74,11 +74,13 @@ def get(case, event):
 
 
 @pytest.mark.parametrize("language", ["ar", "en", "fr"])
+@pytest.mark.parametrize("provider_time", ["2026-11-28T08:00:00Z", "2026-11-28 08:00:00"])
 def test_existing_get_has_verified_created_child_values_without_payment(
-    setup_extension, monkeypatch, language
+    setup_extension, monkeypatch, language, provider_time
 ):
     case = setup_extension
     event, child, reader = setup(case, monkeypatch, language)
+    child["updatedOn"] = provider_time
     with CaptureQueriesContext(connection) as queries:
         response = get(case, event)
     assert response.status_code == 200
@@ -101,6 +103,12 @@ def test_existing_get_has_verified_created_child_values_without_payment(
     assert basis["values"]["check_in_time"] == "15:00"
     assert basis["values"]["check_out_time"] == "12:00"
     assert data["booking_verified"] is True and data["payment_verified"] is False
+    assert data["chain_state"] == "original" and data["active_linkage_verified"] is False
+    assert "extension_schedule_v1" not in data
+    assert (
+        data["provider_context_v2"]["child"]["provider_updated_at"] == "2026-11-28T08:00:00+00:00"
+    )
+    assert data["provider_context_v2"]["child"]["provider_updated_at_raw"] == provider_time
     assert str(data["terminal_hostaway_reservation_id"]) != str(data["new_hostaway_reservation_id"])
     assert data["provider_context_v2"]["child"]["contact"]["guest_phone"] == child["phone"]
     assert "recipient_generation" not in json.dumps(basis)
