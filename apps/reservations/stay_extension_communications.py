@@ -114,6 +114,8 @@ def acknowledge_ownership(extension_id, *, transport=None):
         return True
     revision = extension.chain.revision
     reviewed_quote_id = extension.draft.quote_id
+    reviewed_total = extension.draft.final_total_price
+    reviewed_payment_amount = extension.draft.payment_amount_sar
 
     def post(client):
         response = client.post(WEBHOOK, json=_envelope(extension, phase="ownership"))
@@ -150,6 +152,8 @@ def acknowledge_ownership(extension_id, *, transport=None):
             if (
                 extension.chain.revision != revision
                 or extension.draft.quote_id != reviewed_quote_id
+                or extension.draft.final_total_price != reviewed_total
+                or extension.draft.payment_amount_sar != reviewed_payment_amount
                 or (
                     extension.reservation_id
                     and not creation_snapshot_current(extension.reservation)

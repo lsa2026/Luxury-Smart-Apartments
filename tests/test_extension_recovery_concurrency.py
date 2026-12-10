@@ -1,6 +1,7 @@
 """Committed callback visibility and repricing/create races on native PostgreSQL."""
 
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 from threading import Event
 
 import pytest
@@ -104,8 +105,9 @@ def test_two_confirmed_creates_have_one_physical_provider_attempt(setup_extensio
     )
 
 
-def test_late_ack_cannot_accept_quote_replaced_during_network_callback(
-    setup_extension, monkeypatch
+@pytest.mark.parametrize("change_kind", ["quote", "manager_price"])
+def test_late_ack_cannot_accept_quote_or_price_replaced_during_network_callback(
+    setup_extension, monkeypatch, change_kind
 ):
     from apps.reservations.stay_extension_communications import acknowledge_ownership
 
@@ -132,12 +134,23 @@ def test_late_ack_cannot_accept_quote_replaced_during_network_callback(
             def second_session():
                 close_old_connections()
                 try:
-                    return refresh(case).code
+                    if change_kind == "quote":
+                        return refresh(case).code
+                    current = fresh(case)
+                    assert approve_reprice(
+                        current.pk,
+                        reviewed_quote_id=current.draft.quote_id,
+                        previous_total=current.draft.final_total_price,
+                        final_total_price=Decimal("123.45"),
+                    )
+                    return "price_approved"
                 finally:
                     close_old_connections()
 
             with ThreadPoolExecutor(max_workers=1) as pool:
-                assert pool.submit(second_session).result(timeout=15) == "rechecked"
+                assert pool.submit(second_session).result(timeout=15) == (
+                    "rechecked" if change_kind == "quote" else "price_approved"
+                )
             return Response(
                 {
                     "contract_version": 1,
@@ -149,5 +162,6 @@ def test_late_ack_cannot_accept_quote_replaced_during_network_callback(
 
     assert not acknowledge_ownership(extension.pk, transport=Receiver())
     current = fresh(case)
-    assert current.draft.status == "quoted" and not current.ownership_acknowledged
+    assert current.draft.status == ("quoted" if change_kind == "quote" else "ready_for_payment")
+    assert not current.ownership_acknowledged
     assert not provider.posts

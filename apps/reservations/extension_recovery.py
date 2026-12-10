@@ -1,10 +1,12 @@
 """Explicit repricing of an extension blocked before its first provider attempt."""
 
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
 from django.utils import timezone
 
+from apps.payments.currency import CurrencyError, CurrencyService
 from apps.payments.models import OfflinePaymentReceipt, PaymentAttempt, ReservationPaymentRequest
 from apps.properties.models import Property
 
@@ -90,6 +92,9 @@ def _locked(extension_id):
     )
     chain = StayExtensionChain.objects.select_for_update().get(pk=hint.chain_id)
     extension = StayExtension.objects.select_for_update().get(pk=extension_id)
+    extension.draft, extension.chain = draft, chain
+    if not extension.reservation_id:
+        return extension
     reservation = Reservation.objects.select_for_update().get(pk=extension.reservation_id)
     intent = BookingIntent.objects.select_for_update().get(pk=reservation.booking_intent_id)
     list(reservation.hostaway_operations.select_for_update().order_by("id"))
@@ -218,23 +223,101 @@ def reprice(extension_id, *, actor, availability_service=None, source_reader=Non
     return ExtensionRepriceResult("rechecked")
 
 
-def approve_reprice(extension_id, *, reviewed_quote_id):
-    """Explicit review of the new price, before the existing creation path."""
+def approve_reprice(
+    extension_id, *, reviewed_quote_id, final_total_price=None, previous_total=None
+):
+    """Approve the manager's total under the same fences as provider admission."""
     with transaction.atomic():
         extension = _locked(extension_id)
         draft = extension.draft
+        linked = extension.reservation_id is not None
+        if linked:
+            editable = can_reprice(extension)
+            quote_status = (
+                BookingQuote.Status.ACTIVE
+                if draft.status == ManualBookingDraft.Status.QUOTED
+                else BookingQuote.Status.CONSUMED
+            )
+        else:
+            from .manual_bookings import _draft_intent
+
+            editable = (
+                draft.status == ManualBookingDraft.Status.READY_FOR_PAYMENT
+                and not extension.ownership_acknowledged
+                and not extension.chain.review_required
+                and _draft_intent(draft) is None
+            )
+            quote_status = BookingQuote.Status.ACTIVE
         if (
-            not can_reprice(extension)
+            not editable
             or str(draft.quote_id) != str(reviewed_quote_id)
-            or draft.status != ManualBookingDraft.Status.QUOTED
-            or draft.quote.status != BookingQuote.Status.ACTIVE
+            or draft.status not in {"quoted", "ready_for_payment"}
+            or draft.quote.status != quote_status
             or draft.quote.is_expired
             or not verify_quote_fingerprint(draft.quote)
         ):
             return False
-        draft.quote.status = BookingQuote.Status.CONSUMED
-        draft.quote.consumed_at = timezone.now()
-        draft.quote.save(update_fields=["status", "consumed_at", "updated_at"])
+        try:
+            total = Decimal(
+                draft.final_total_price if final_total_price is None else final_total_price
+            )
+            if (
+                not total.is_finite()
+                or total <= 0
+                or total >= Decimal("10000000000")
+                or total != total.quantize(Decimal("0.01"))
+                or (
+                    previous_total is not None
+                    and Decimal(previous_total) != draft.final_total_price
+                )
+            ):
+                return False
+        except (InvalidOperation, TypeError, ValueError):
+            return False
+        if total != draft.final_total_price:
+            if total == draft.system_total_price:
+                draft.payment_amount_sar = draft.quote.payment_amount_sar
+                draft.exchange_rate_snapshot = dict(draft.quote.exchange_rate_snapshot)
+                draft.selected_display_currency = draft.quote.selected_display_currency
+                draft.price_source = ManualBookingDraft.PriceSource.SYSTEM
+            else:
+                try:
+                    with CurrencyService() as service:
+                        price = service.create_quote(
+                            source_amount=total,
+                            source_currency=draft.currency,
+                            display_currency=draft.currency,
+                            quote_created_at=timezone.now(),
+                            quote_expires_at=draft.expires_at,
+                        )
+                except CurrencyError:
+                    return False
+                draft.payment_amount_sar = price.payment_amount_sar
+                draft.exchange_rate_snapshot = dict(price.snapshot)
+                draft.selected_display_currency = price.display_currency
+                draft.price_source = ManualBookingDraft.PriceSource.MANUAL_OVERRIDE
+            draft.final_total_price = total
+            draft.price_override_reason = "سعر التمديد المعتمد من المدير"
+        # Initial drafts are consumed by the normal creation flow. A recovered
+        # draft already has its intent, so consume only its replacement quote.
+        if linked and draft.quote.status == BookingQuote.Status.ACTIVE:
+            draft.quote.status = BookingQuote.Status.CONSUMED
+            draft.quote.consumed_at = timezone.now()
+            draft.quote.save(update_fields=["status", "consumed_at", "updated_at"])
         draft.status = ManualBookingDraft.Status.READY_FOR_PAYMENT
-        draft.save(update_fields=["status", "updated_at"])
+        draft.full_clean()
+        draft.save()
+        if linked:
+            reservation = extension.reservation
+            intent = reservation.booking_intent
+            intent.total_price = total
+            for field in (
+                "payment_amount_sar",
+                "exchange_rate_snapshot",
+                "selected_display_currency",
+            ):
+                setattr(intent, field, getattr(draft, field))
+            intent.save()
+            reservation.total_price = total
+            reservation.save(update_fields=["total_price", "updated_at"])
     return True
