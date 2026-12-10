@@ -113,6 +113,7 @@ def acknowledge_ownership(extension_id, *, transport=None):
     if extension.ownership_acknowledged:
         return True
     revision = extension.chain.revision
+    reviewed_quote_id = extension.draft.quote_id
 
     def post(client):
         response = client.post(WEBHOOK, json=_envelope(extension, phase="ownership"))
@@ -136,12 +137,24 @@ def acknowledge_ownership(extension_id, *, transport=None):
         accepted = False
     if accepted:
         with transaction.atomic():
+            from apps.properties.models import Property
+
+            from .extension_recovery import creation_snapshot_current
+
+            Property.objects.select_for_update().get(pk=extension.chain.property_id)
             extension = (
-                StayExtension.objects.select_for_update()
-                .select_related("chain")
+                StayExtension.objects.select_for_update(of=("self",))
+                .select_related("chain", "draft", "reservation__booking_intent")
                 .get(pk=extension_id)
             )
-            if extension.chain.revision != revision:
+            if (
+                extension.chain.revision != revision
+                or extension.draft.quote_id != reviewed_quote_id
+                or (
+                    extension.reservation_id
+                    and not creation_snapshot_current(extension.reservation)
+                )
+            ):
                 return False
             extension.ownership_acknowledged = True
             extension.save(update_fields=["ownership_acknowledged", "updated_at"])

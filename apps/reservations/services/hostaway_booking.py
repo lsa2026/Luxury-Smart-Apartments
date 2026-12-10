@@ -398,6 +398,10 @@ class HostawayBookingService:
                 return operation, False
             if not created and operation.attempt_count > 0:
                 return operation, False
+            from ..extension_recovery import creation_snapshot_current
+
+            if not creation_snapshot_current(reservation):
+                return operation, False
             from apps.core.hostaway_purchase_identity import pin_creation_locked
 
             pin = pin_creation_locked(operation, locked, created=created)

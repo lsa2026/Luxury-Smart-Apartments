@@ -326,6 +326,7 @@ def create_manual_booking_in_hostaway(
     *,
     draft_id: object,
     booking_service: HostawayBookingService | None = None,
+    reviewed_quote_id: object = None,
 ) -> ManualBookingHostawayCreation:
     """Create the owner-approved stay before a manual payment link is issued.
 
@@ -346,6 +347,8 @@ def create_manual_booking_in_hostaway(
         )
         if draft is None:
             return ManualBookingHostawayCreation("not_found")
+        if reviewed_quote_id is not None and str(draft.quote_id) != str(reviewed_quote_id):
+            return ManualBookingHostawayCreation("quote_changed", draft)
         if draft.status == ManualBookingDraft.Status.BOOKED_AWAITING_PAYMENT:
             reservation = Reservation.objects.filter(booking_intent__quote=draft.quote).first()
             return ManualBookingHostawayCreation("already_created", draft, reservation)

@@ -621,6 +621,19 @@ def recover_pending(limit=3):
 
 
 def prepare_ownership(reservation, *, client=None, transport=None, root_read=None):
+    # Do not wrap the callback in a transaction: n8n must see the committed
+    # preflight revision. ACK persistence and provider admission fence repricing
+    # separately, and both reject a changed price/quote.
+    from .extension_recovery import creation_snapshot_current
+
+    if not StayExtension.objects.filter(reservation=reservation).exists():
+        return True
+    if not reservation.hostaway_reservation_id and not creation_snapshot_current(reservation):
+        return False
+    return _prepare_ownership(reservation, client=client, transport=transport, root_read=root_read)
+
+
+def _prepare_ownership(reservation, *, client=None, transport=None, root_read=None):
     """Mandatory exact ownership ACK before provider POST. Unrelated stays no-op."""
     from .stay_extension_communications import acknowledge_ownership
 

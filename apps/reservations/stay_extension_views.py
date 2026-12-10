@@ -22,6 +22,7 @@ from .extension_contact_source import (
     merge_contact_fields,
     root_contact_source,
 )
+from .extension_recovery import approve_reprice, can_reprice, reprice
 from .manual_bookings import (
     create_manual_booking_in_hostaway,
     finalize_manual_booking_draft,
@@ -327,8 +328,12 @@ def detail(request, extension_id):
     form = ExtensionGuestForm(draft=draft, require_address=True)
     if request.method == "POST":
         action = request.POST.get("action")
-        if action == "recheck" and extension.reservation_id is None:
-            result = recheck_manual_booking_draft(draft_id=draft.pk, actor=request.user)
+        if action == "recheck":
+            result = (
+                reprice(extension.pk, actor=request.user)
+                if extension.reservation_id
+                else recheck_manual_booking_draft(draft_id=draft.pk, actor=request.user)
+            )
             if result.code == "rechecked":
                 messages.success(
                     request, "حُدّث التوفر والسعر. راجع بيانات الضيف والسعر النهائي مجددًا."
@@ -339,7 +344,24 @@ def detail(request, extension_id):
             if request.POST.get("confirm_independent_booking") != "yes":
                 messages.error(request, "أكد مراجعة الحجز المستقل قبل إنشائه.")
             else:
-                result = create_manual_booking_in_hostaway(draft_id=draft.pk)
+                reviewed_quote_id = request.POST.get("reviewed_quote_id")
+                if extension.reservation_id and str(draft.quote_id) != reviewed_quote_id:
+                    messages.error(request, "تغير العرض المعروض. راجع السعر الحالي قبل الاستكمال.")
+                    return redirect(
+                        "notifications:stay_extension_detail", extension_id=extension.pk
+                    )
+                if extension.reservation_id and draft.status == "quoted":
+                    if not approve_reprice(extension.pk, reviewed_quote_id=reviewed_quote_id):
+                        messages.error(
+                            request,
+                            "تغيرت حالة العملية أو انتهى السعر. أعد مراجعتها دون إنشاء حجز بديل.",
+                        )
+                        return redirect(
+                            "notifications:stay_extension_detail", extension_id=extension.pk
+                        )
+                result = create_manual_booking_in_hostaway(
+                    draft_id=draft.pk, reviewed_quote_id=reviewed_quote_id
+                )
                 if result.code in {"created", "already_created"} and result.reservation:
                     from apps.payments.payment_link_tasks import queue_delivery
                     from apps.payments.payment_links import issue_request
@@ -376,7 +398,10 @@ def detail(request, extension_id):
                     return redirect("notifications:booking_list")
                 messages.error(
                     request,
-                    "لم يتأكد إنشاء التمديد. راجع التوفر وملكية الأتمتة وسجل العملية؛ "
+                    "انتهت صلاحية السعر. حدّث التوفر والسعر وراجع السعر الجديد قبل الاستكمال؛ "
+                    "لم يُفتح رابط سداد."
+                    if result.code == "quote_expired"
+                    else "لم يتأكد إنشاء التمديد. راجع التوفر وملكية الأتمتة وسجل العملية؛ "
                     "لا تعاود إنشاء حجز بديل عند غموض النتيجة.",
                 )
         elif action == "save" and extension.reservation_id is None:
@@ -411,6 +436,8 @@ def detail(request, extension_id):
             "draft": draft,
             "form": form,
             "chain": context(extension),
+            "can_reprice": can_reprice(extension),
+            "quote_expired": draft.quote.is_expired,
             **address_context(request),
         },
     )
