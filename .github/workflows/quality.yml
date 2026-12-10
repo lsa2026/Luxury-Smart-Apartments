@@ -57,7 +57,7 @@ jobs:
           tests/test_manual_booking_payment_repair.py
           tests/test_extension_recovery.py
           tests/test_extension_recovery_concurrency.py
-            tests/test_extension_manager_price.py
+          tests/test_extension_manager_price.py
           tests/test_site_business_events.py
           tests/test_site_business_facts.py
           tests/test_site_event_broker_reconnect.py
