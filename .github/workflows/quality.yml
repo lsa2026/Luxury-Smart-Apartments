@@ -60,6 +60,7 @@ jobs:
           tests/test_extension_manager_price.py
           tests/test_site_business_events.py
           tests/test_site_business_facts.py
+          tests/test_site_owner_acceptance.py
           tests/test_site_event_broker_reconnect.py
           tests/test_direct_ads_identity_contract.py
           tests/test_direct_ads_business_facts.py
