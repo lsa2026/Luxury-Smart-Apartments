@@ -5,10 +5,12 @@ from unittest.mock import Mock
 import pytest
 from django.core import signing
 from django.urls import reverse
+from django.utils import timezone
 
 from apps.reservations.extension_contact_source import (
     BILLING_FIELDS,
     GUEST_FIELDS,
+    _provider_updated_at,
     contact_values,
     field_provenance,
     merge_contact_fields,
@@ -220,8 +222,42 @@ def test_explicit_provider_address_clear_does_not_restore_old_value(setup_extens
     assert contact_values(raw)["billing_street1"] == ""
 
 
-def test_naive_provider_timestamp_is_preserved_without_inventing_zone(setup_extension):
-    evidence = provider_context({**setup_extension.raw, "updatedOn": "2026-11-28 10:22:33"})
-    assert evidence["provider_updated_at"] is None
+@pytest.mark.parametrize("site_zone", ["Asia/Riyadh", "Africa/Casablanca", "UTC"])
+def test_naive_provider_timestamp_uses_documented_utc_not_site_zone(setup_extension, site_zone):
+    with timezone.override(site_zone):
+        evidence = provider_context({**setup_extension.raw, "updatedOn": "2026-11-28 10:22:33"})
+    assert evidence["provider_updated_at"] == "2026-11-28T10:22:33+00:00"
     assert evidence["provider_updated_at_raw"] == "2026-11-28 10:22:33"
+    assert evidence["provider_updated_at_field"] == "updatedOn"
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("2026-12-10 23:16:06", "2026-12-10T23:16:06+00:00"),
+        ("2026-12-10T23:16:06.123456", "2026-12-10T23:16:06.123456+00:00"),
+        ("2026-12-10T23:16:06Z", "2026-12-10T23:16:06+00:00"),
+        ("2026-12-11T02:16:06+03:00", "2026-12-11T02:16:06+03:00"),
+        (None, None),
+        ("", None),
+        (0, None),
+        ("invalid", None),
+        ("2026-12-10", None),
+        ("2026-12-10 23:16", None),
+        ("2026-02-30 23:16:06", None),
+    ],
+)
+def test_provider_clock_never_supplies_missing_time(raw, expected):
+    assert _provider_updated_at(raw) == expected
+
+
+def test_provider_activity_fallback_retains_field_and_utc(setup_extension):
+    evidence = provider_context({**setup_extension.raw, "latestActivityOn": "2026-12-10 23:16:06"})
+    assert evidence["provider_updated_at"] == "2026-12-10T23:16:06+00:00"
+    assert evidence["provider_updated_at_raw"] == "2026-12-10 23:16:06"
+    assert evidence["provider_updated_at_field"] == "latestActivityOn"
+    evidence = provider_context(
+        {**setup_extension.raw, "updatedOn": "invalid", "latestActivityOn": "2026-12-10 23:16:06"}
+    )
+    assert evidence["provider_updated_at"] is None
     assert evidence["provider_updated_at_field"] == "updatedOn"

@@ -3,8 +3,10 @@
 No writer, provider create, source20 RPC, or recipient-generation inference.
 """
 
+import re
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
+from datetime import UTC
 from decimal import Decimal
 from time import monotonic
 
@@ -140,10 +142,7 @@ def provider_context(raw):
     timestamp_field = "updatedOn" if raw.get("updatedOn") else "latestActivityOn"
     timestamp_raw = raw.get(timestamp_field)
     timestamp_raw = timestamp_raw if isinstance(timestamp_raw, str) else None
-    # The existing validator applies the server timezone to naive values. Do
-    # not turn that assumption into provider chronology in the new wire.
-    parsed = parse_datetime(timestamp_raw) if timestamp_raw else None
-    timestamp = parsed.isoformat() if parsed and timezone.is_aware(parsed) else None
+    timestamp = _provider_updated_at(timestamp_raw)
     return {
         "hostaway_reservation_id": item.reservation_id,
         "listing_map_id": item.listing_map_id,
@@ -154,6 +153,28 @@ def provider_context(raw):
         "provider_updated_at_field": timestamp_field if timestamp_raw else None,
         "contact": guest,
     }
+
+
+def _provider_updated_at(value):
+    """Hostaway API datetimes use UTC, independently of the Site timezone.
+
+    https://api.hostaway.com/documentation (Introduction). The exceptions are
+    listing-local check-in/out hours, not reservation updatedOn/latestActivityOn.
+    Require a complete clock for offset-free values; never substitute now().
+    """
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = parse_datetime(value)
+    except ValueError:
+        return None
+    if parsed is None:
+        return None
+    if timezone.is_naive(parsed):
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?", value):
+            return None
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.isoformat()
 
 
 def draft_contact_values(draft):
