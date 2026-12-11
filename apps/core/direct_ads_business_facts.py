@@ -4,8 +4,9 @@ import base64
 import hashlib
 import json
 import re
-from datetime import datetime
+from datetime import datetime, time
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
@@ -13,6 +14,53 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 
 VERSION = "site01-hostaway-business-facts-1"
 UNBOUND_VERSION = "site01-hostaway-business-facts-2"
+OWNER_VERSION = "site01-hostaway-business-facts-3"
+OWNER_AUTHORITY = "ADS03-OWNER-SITE-BOOKING-ACCEPTANCE-20261211"
+OWNER_KEYS = frozenset(
+    {
+        "authority_ref",
+        "booking_created_at",
+        "booking_created_basis",
+        "checkin_at",
+        "checkin_precision",
+        "checkin_timezone",
+        "booking_status",
+        "blockers",
+        "payment_record",
+    }
+)
+OWNER_BLOCKERS = frozenset(
+    {
+        "refund_obligation",
+        "refund_or_reversal",
+        "booking_cancelled",
+        "booking_not_created",
+        "identity_conflict",
+        "value_conflict",
+        "currency_conflict",
+        "payment_evidence_conflict",
+        "extension_unverified",
+    }
+)
+OWNER_STATUSES = frozenset(
+    {
+        "awaiting_payment",
+        "ready_for_hostaway",
+        "create_pending",
+        "creating",
+        "confirmed",
+        "create_failed",
+        "create_unknown",
+        "sync_pending",
+        "modified",
+        "cancelled",
+        "pending",
+        "inquiry",
+        "declined",
+        "expired",
+        "unknown",
+    }
+)
 KEYS = frozenset(
     {
         "contract_version",
@@ -63,12 +111,16 @@ def _stamp(value):
 
 
 def validate_facts(value):
-    if not isinstance(value, dict) or set(value) != KEYS:
+    owner = isinstance(value, dict) and value.get("contract_version") == OWNER_VERSION
+    if not isinstance(value, dict) or set(value) != (
+        KEYS | {"owner_attestation"} if owner else KEYS
+    ):
         raise ValueError("ads_facts_fields")
     if (
-        value["contract_version"] not in {VERSION, UNBOUND_VERSION}
+        value["contract_version"] not in {VERSION, UNBOUND_VERSION, OWNER_VERSION}
         or (value["contract_version"] == VERSION and not _identity(value["hostaway_id"]))
         or (value["contract_version"] == UNBOUND_VERSION and value["hostaway_id"] is not None)
+        or (owner and value["hostaway_id"] is not None and not _identity(value["hostaway_id"]))
         or type(value["site_alias"]) is not str
         or not re.fullmatch(r"[0-9a-f]{64}", value["site_alias"])
         or type(value["order_id"]) is not str
@@ -82,6 +134,8 @@ def validate_facts(value):
     ):
         raise ValueError("ads_facts_identity")
     observed = _stamp(value["observed_at"])
+    if owner:
+        _validate_owner(value["owner_attestation"], observed)
     ext = value["extension"]
     if (
         not isinstance(ext, dict)
@@ -121,7 +175,9 @@ def validate_facts(value):
     paid_at = _stamp(f["paid_at"]) if f["paid_at"] is not None else None
     if paid_at and paid_at > observed:
         raise ValueError("ads_facts_future_paid_time")
-    if value["contract_version"] == UNBOUND_VERSION and (
+    if (
+        value["contract_version"] == UNBOUND_VERSION or (owner and value["hostaway_id"] is None)
+    ) and (
         f["state"] == "verified"
         or any(f[k] is not None for k in ("paid_total", "refunded_total", "paid_at"))
         or f["basis"] != "unknown"
@@ -147,6 +203,41 @@ def validate_facts(value):
     ):
         raise ValueError("ads_facts_verified_without_proof")
     return value
+
+
+def _validate_owner(a, observed):
+    if (
+        not isinstance(a, dict)
+        or set(a) != OWNER_KEYS
+        or a["authority_ref"] != OWNER_AUTHORITY
+        or a["booking_created_basis"] not in {"site_reservation_created_at", "unknown"}
+        or a["checkin_precision"] != "date"
+        or a["checkin_timezone"] != "Asia/Riyadh"
+        or a["booking_status"] not in OWNER_STATUSES
+        or not isinstance(a["blockers"], list)
+        or any(type(b) is not str or b not in OWNER_BLOCKERS for b in a["blockers"])
+        or a["blockers"] != sorted(set(a["blockers"]))
+    ):
+        raise ValueError("ads_facts_owner_attestation")
+    created = _stamp(a["booking_created_at"]) if a["booking_created_at"] is not None else None
+    if (created is not None) != (a["booking_created_basis"] != "unknown") or (
+        created and created > observed
+    ):
+        raise ValueError("ads_facts_source_creation_time")
+    checkin = _stamp(a["checkin_at"])
+    local = checkin.astimezone(ZoneInfo("Asia/Riyadh"))
+    if local.timetz().replace(tzinfo=None) != time.min or checkin.utcoffset() != local.utcoffset():
+        raise ValueError("ads_facts_date_only_boundary")
+    record = a["payment_record"]
+    if record is not None and (
+        not isinstance(record, dict)
+        or set(record) != {"at", "basis", "evidence_ref"}
+        or record["basis"] not in {"site_verified", "site_offline_received"}
+        or type(record["evidence_ref"]) is not str
+        or not re.fullmatch(r"[0-9a-f]{64}", record["evidence_ref"])
+        or _stamp(record["at"]) > observed
+    ):
+        raise ValueError("ads_facts_payment_record")
 
 
 def canonical_facts(value):

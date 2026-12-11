@@ -13,7 +13,7 @@ from apps.reservations.stay_extensions import booking_verified
 
 from .attribution_models import BookingAttribution
 from .booking_register_payload import decimal_text
-from .direct_ads_business_facts import UNBOUND_VERSION, VERSION, validate_facts
+from .direct_ads_business_facts import OWNER_VERSION, UNBOUND_VERSION, VERSION, validate_facts
 from .hostaway_purchase_identity import in_scope, original_pin
 
 
@@ -259,4 +259,11 @@ def build_site_facts(reservation, *, pin=None, revision=1, observed=None):
         "financial": financial,
         "observed_at": observed.isoformat(),
     }
+    if settings.ADS_SITE_OWNER_ACCEPTANCE_ENABLED:
+        from .site_owner_acceptance import owner_attestation
+
+        payload["contract_version"] = OWNER_VERSION
+        payload["owner_attestation"] = owner_attestation(
+            reservation, observed=observed, evidence_ref=financial["evidence_ref"]
+        )
     return validate_facts(payload)
