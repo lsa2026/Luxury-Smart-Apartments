@@ -2,7 +2,6 @@
 
 import re
 from datetime import datetime, time
-from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from apps.payments.models import OfflinePaymentReceipt, PaymentAttempt
@@ -71,7 +70,7 @@ def owner_attestation(reservation, *, observed, evidence_ref):
     if any(a.status in {"refunded", "partially_refunded"} for a in attempts):
         blockers.add("refund_or_reversal")
     cards = [a for a in attempts if a.provider == "hyperpay" and a.status == "succeeded"]
-    valid_amounts, provider_ids = [], []
+    provider_ids = []
     for attempt in cards:
         if attempt.currency != reservation.currency:
             blockers.add("currency_conflict")
@@ -87,7 +86,6 @@ def owner_attestation(reservation, *, observed, evidence_ref):
             blockers.add("payment_evidence_conflict")
         amount = _card_amount(attempt, reservation)
         if amount is not None:
-            valid_amounts.append(amount)
             provider_ids.append(attempt.provider_payment_id)
             original = not attempt.modification_request_id and not (
                 request and request.modification_request_id
@@ -108,11 +106,10 @@ def owner_attestation(reservation, *, observed, evidence_ref):
             receipt.received_at, observed
         ):
             recorded.append((receipt.received_at, "site_offline_received"))
-            valid_amounts.append(receipt.amount)
         if not _valid_time(receipt.received_at, observed):
             blockers.add("payment_evidence_conflict")
-    if sum(valid_amounts, Decimal(0)) > reservation.total_price:
-        blockers.add("value_conflict")
+    # Collection totals do not redefine the booking value or prove a refund.
+    # Keep overcollection in the real financial evidence, not a new policy gate.
     # Missing/partial collection and an unrelated pending/failed attempt alone
     # do not contradict the owner's policy, and never manufacture money.
     first = min(recorded) if recorded else None

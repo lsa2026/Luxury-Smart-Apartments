@@ -144,7 +144,7 @@ def test_original_pre2026_creation_is_not_replaced_with_now_and_future_proxy_is_
         ("refund", "refund_or_reversal"),
         ("obligation", "refund_obligation"),
         ("currency", "currency_conflict"),
-        ("overcapture", "value_conflict"),
+        ("invalid_booking_value", "value_conflict"),
         ("binding", "payment_evidence_conflict"),
     ],
 )
@@ -164,14 +164,31 @@ def test_real_negative_evidence_is_explicit_and_cannot_be_removed_by_owner_polic
         )
     elif change == "currency":
         local.currency = "USD"
-    elif change == "overcapture":
-        request.amount_sar = attempt.amount = local.total_price + Decimal(1)
+    elif change == "invalid_booking_value":
+        local.total_price = Decimal(0)
     else:
         request.environment = "test"
     local.save()
     attempt.save()
     request.save()
     assert reason in owner_facts(local, settings)["owner_attestation"]["blockers"]
+
+
+def test_overcollection_alone_does_not_block_booking_value_or_invent_a_refund(settings):
+    local, request, attempt = stay()
+    booking_value = local.total_price
+    request.amount_sar = attempt.amount = booking_value + Decimal(1)
+    request.save()
+    attempt.save()
+    legacy = build_site_facts(local)
+    facts = owner_facts(local, settings)
+    assert facts["financial"] == legacy["financial"]
+    assert facts["financial"]["state"] == "unresolved"
+    assert facts["financial"]["refunded_total"] is None
+    assert facts["owner_attestation"]["blockers"] == []
+    assert Decimal(facts["financial"]["booking_total"]) == booking_value
+    assert not local.refund_obligations.exists()
+    assert facts["owner_attestation"]["payment_record"]["at"] == attempt.verified_at.isoformat()
 
 
 def test_null_ha_retains_same_identity_and_private_payment_record_without_financial_claim(settings):
