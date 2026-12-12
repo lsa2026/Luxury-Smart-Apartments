@@ -521,12 +521,13 @@ def payment_confirmation_source(
             from . import morning07_resources_v2 as resources
 
             marked = scenario == "07" and resources.owns(stay)
+            collection_notice = marked and payments.collection_notice(event)
             if direct_binding is not None and not marked:
                 return hold("old_payment_resource_not_adopted")
             if (
                 stay.property_id != pointer["stay__property_id"]
                 or not payments.current(event)
-                or not comms.admitted(stay)
+                or (not collection_notice and not comms.admitted(stay))
                 or event.payload.get("payment_event_id") != str(event.pk)
                 or event.payload.get("payment_revision") != event.payment_revision
                 or event.payload.get("proof_key") != event.proof_key
@@ -559,7 +560,9 @@ def payment_confirmation_source(
                 job_sha256=source.sha(payments.reference(event.pk, "payment_success")[0]),
                 source_occurred_at=stay.paid_at.isoformat(),
                 not_before=event.created_at.isoformat(),
-                expires_at=stay.ends_at.isoformat(),
+                expires_at=(
+                    payments.notice_expires_at(event) if collection_notice else stay.ends_at
+                ).isoformat(),
                 legacy_state="not_attempted"
                 if marked
                 else source.payment_facts(stay, event, scenario, result["job_sha256"], payments)[
