@@ -1,5 +1,6 @@
 """Durable guest delivery and gateway recovery on the existing worker."""
 
+import logging
 import re
 
 from celery import shared_task
@@ -55,6 +56,27 @@ def _dispatch(delivery_id):
     except Exception:
         # A queued database row can be recovered; never send synchronously as fallback.
         pass
+
+
+def dispatch_direct_link(relay_id):
+    """Wake the committed exact resource; the existing tick remains recovery."""
+    try:
+        forward_payment_link_now.delay(str(relay_id))
+    except Exception:
+        logging.getLogger(__name__).warning("Payment link forwarding could not be queued")
+
+
+@shared_task(
+    ignore_result=True,
+    soft_time_limit=100,
+    time_limit=110,
+    acks_late=True,
+    reject_on_worker_lost=True,
+)
+def forward_payment_link_now(relay_id):
+    from apps.notifications.direct_message_worker import forward_due
+
+    return forward_due(relay_id=relay_id)
 
 
 def _extension_link_blocks(request, language, dates, amount):
