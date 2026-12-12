@@ -422,7 +422,10 @@ def register(delivery_id):
         delivery.save(update_fields=["status", "error_code"])
         from apps.notifications.direct_message_ownership import mark_new_relay
 
-        mark_new_relay(row, "payment_request", created=True)
+        if mark_new_relay(row, "payment_request", created=True) and delivery.kind == "link":
+            from .payment_link_tasks import dispatch_direct_link
+
+            transaction.on_commit(lambda: dispatch_direct_link(row.pk), robust=True)
         return {"status": "ycloud", "relay_ref": str(row.pk)}
 
 

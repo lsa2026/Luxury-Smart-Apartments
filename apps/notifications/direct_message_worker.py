@@ -1,7 +1,7 @@
 """Use the existing relay worker for direct submission/status; no new schedule."""
 
 from django.db import transaction
-from django.db.models import Case, IntegerField, Value, When
+from django.db.models import Case, IntegerField, Q, Value, When
 from django.utils import timezone
 
 from . import direct_message_client as carrier
@@ -19,8 +19,15 @@ def forward_due(*, client=None, limit=1, relay_id=None):
         message_type="source_update"
     )
     if relay_id is not None:
-        rows = rows.filter(
-            pk=relay_id, scenario="07", message_type__in=["payment_link", "payment_success"]
+        rows = rows.filter(pk=relay_id).filter(
+            Q(scenario="07", message_type__in=["payment_link", "payment_success"])
+            | Q(
+                scenario="01",
+                financial=True,
+                message_type="payment_link",
+                payment_request_delivery__isnull=False,
+                direct_transport__source="payment_request",
+            )
         )
     processed = 0
     # Status recovery never reposts. It also handles a callback or n8n commit
@@ -45,6 +52,15 @@ def forward_due(*, client=None, limit=1, relay_id=None):
         rows.filter(state="pending", not_before__lte=timezone.now())
         .order_by(
             Case(
+                When(
+                    scenario="01",
+                    financial=True,
+                    message_type="payment_link",
+                    payment_request_delivery__isnull=False,
+                    direct_transport__source="payment_request",
+                    reason="",
+                    then=Value(0),
+                ),
                 When(
                     scenario="07",
                     message_type="payment_link",
