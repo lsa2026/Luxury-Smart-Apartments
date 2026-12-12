@@ -19,7 +19,9 @@ def forward_due(*, client=None, limit=1, relay_id=None):
         message_type="source_update"
     )
     if relay_id is not None:
-        rows = rows.filter(pk=relay_id, scenario="07", message_type="payment_link")
+        rows = rows.filter(
+            pk=relay_id, scenario="07", message_type__in=["payment_link", "payment_success"]
+        )
     processed = 0
     # Status recovery never reposts. It also handles a callback or n8n commit
     # that arrived after a lost submission response, using the same business ID.

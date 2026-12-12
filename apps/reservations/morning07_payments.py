@@ -62,14 +62,17 @@ def kinds_for(stay):
     return ("payment_success",) if owns(stay) else KINDS
 
 
-def verified_facts(stay, *, allow_ended=False):
-    """One full collection, no competing or unresolved money, confirmed Hostaway."""
+COLLECTION_NOTICE = "morning07-collection-notice-1"
+COLLECTION_NOTICE_WINDOW = timedelta(days=15)
+
+
+def collection_facts(stay):
+    """Verified collection only; review/checkout do not erase received money."""
     operation = booking_state(stay)
     if (
         stay.environment != "production"
-        or stay.status != "paid"
+        or stay.status not in {"paid", "review"}
         or not stay.paid_at
-        or (stay.ends_at <= timezone.now() and not allow_ended)
         or not stay.communication_revision
         or not hostaway_first(stay)
         or operation.get("state") != "confirmed"
@@ -144,6 +147,28 @@ def verified_facts(stay, *, allow_ended=False):
     }
 
 
+def verified_facts(stay, *, allow_ended=False):
+    """Original admission/review policy; a payment notice never opens it."""
+    if stay.status != "paid" or (stay.ends_at <= timezone.now() and not allow_ended):
+        return None
+    return collection_facts(stay)
+
+
+def collection_notice(event):
+    return (
+        event.payload.get("morning_source_version") == "unified-morning-2"
+        and event.payload.get("collection_notice_version") == COLLECTION_NOTICE
+    )
+
+
+def notice_expires_at(event):
+    # Existing event/relay windows are immutable. Only new notice events get
+    # a collection-clock window matching the existing 15-day READ lifetime.
+    if collection_notice(event):
+        return event.stay.paid_at + COLLECTION_NOTICE_WINDOW
+    return event.stay.ends_at
+
+
 @transaction.atomic
 def capture_payment(stay_id):
     if not enabled():
@@ -153,7 +178,9 @@ def capture_payment(stay_id):
         .select_related("property")
         .get(pk=stay_id)
     )
-    facts = verified_facts(stay)
+    from .morning07_resources_v2 import owns
+
+    facts = collection_facts(stay) if owns(stay) else verified_facts(stay)
     if not facts:
         return None
     prior = stay.payment_events.filter(proof_key=facts["proof_key"]).first()
@@ -173,13 +200,14 @@ def capture_payment(stay_id):
     )
     event.payload = {**facts, "payment_event_id": str(event.pk), "payment_revision": revision}
     event.payload["hostaway_display_reference_version"] = "hostaway-id-display-1"
-    from .morning07_resources_v2 import collection_fingerprint, owns
+    from .morning07_resources_v2 import collection_fingerprint
 
     if owns(stay):
         event.payload.update(
             morning_source_version="unified-morning-2",
             financial_fingerprint_version="morning07-financial-2",
             financial_fingerprint=collection_fingerprint(facts),
+            collection_notice_version=COLLECTION_NOTICE,
         )
     event.save()
     from .message_source_relay import register_event
@@ -231,7 +259,7 @@ def authorize(request, *, event_id=None, delivery=False):
 
 
 def current(event):
-    facts = verified_facts(event.stay)
+    facts = collection_facts(event.stay) if collection_notice(event) else verified_facts(event.stay)
     if event.payload.get("morning_source_version") == "unified-morning-2":
         from .morning07_resources_v2 import collection_fingerprint, owns
 

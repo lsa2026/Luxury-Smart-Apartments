@@ -8,7 +8,11 @@ from apps.notifications.direct_message_ownership import owns
 
 
 def wake_after_commit(row):
-    if row.scenario != "07" or row.message_type != "payment_link" or not owns(row, "morning07"):
+    if (
+        row.scenario != "07"
+        or row.message_type not in {"payment_link", "payment_success"}
+        or not owns(row, "morning07")
+    ):
         return
 
     def queue():
@@ -33,7 +37,7 @@ def deliver(relay_id, *, client=None):
     row = WebsiteMessageRelay.objects.filter(
         pk=relay_id,
         scenario="07",
-        message_type="payment_link",
+        message_type__in=["payment_link", "payment_success"],
         direct_transport__owner="n8n_ycloud",
     ).first()
     if row is None or not owns(row, "morning07"):

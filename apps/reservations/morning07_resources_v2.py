@@ -205,13 +205,13 @@ def register_financial(stay):
             "job_sha256": source.sha(presentation_key(base, epoch["event_id"])),
             "source_occurred_at": at,
             "not_before": resource.created_at,
-            "expires_at": stay.ends_at,
+            "expires_at": payments.notice_expires_at(resource) if financial else stay.ends_at,
         },
     )
     from apps.notifications.direct_message_ownership import mark_new_relay
 
     mark_new_relay(row, "morning07", created=created)
-    if created and kind == "payment_link":
+    if created and kind in {"payment_link", "payment_success"}:
         from .morning_immediate_payment import wake_after_commit
 
         wake_after_commit(row)
