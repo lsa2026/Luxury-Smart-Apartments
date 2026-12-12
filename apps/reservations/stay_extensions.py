@@ -211,6 +211,17 @@ def start_extension(
         )
         if prior:
             chain = StayExtensionChain.objects.select_for_update().get(pk=prior.chain_id)
+            # An earlier provider sync may retain "Paid" while the financial
+            # capture has already committed. Reconcile only a verified unpaid
+            # member during this explicit POST, never from a source-list GET.
+            if (
+                prior.state == "created_unpaid"
+                and not chain.review_required
+                and booking_verified(prior)
+                and payment_verified(prior.reservation)
+            ):
+                refresh_chain(chain.pk)
+                chain.refresh_from_db()
             state = chain_context(chain)
             if (
                 state["chain_state"] != "active"
@@ -288,7 +299,7 @@ def payment_verified(reservation):
         not reservation
         or reservation.is_test
         or not reservation.booking_intent_id
-        or reservation.payment_status != "paid"
+        or reservation.payment_status.strip().casefold() != "paid"
     ):
         return False
     intent = reservation.booking_intent

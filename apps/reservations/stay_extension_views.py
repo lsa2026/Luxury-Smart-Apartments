@@ -317,6 +317,14 @@ def source_list(request):
     except UnsupportedStaySource as exc:
         error = str(exc)
         next_url = ""
+    except ValueError as exc:
+        error = {
+            "previous_extension_not_active": (
+                "تعذر اعتماد التمديد السابق داخل سلسلة الحجز. "
+                "يلزم مراجعة ربطه وإثبات سداده؛ لم يُنشأ تمديد جديد أو رابط دفع."
+            ),
+        }.get(str(exc), "تعذر إكمال القراءة أو تغير الحجز. أعد البحث؛ لم يُنشأ حجز أو دفع أو رسالة.")
+        next_url = ""
     except Exception:
         # No raw provider data, contact, or signed ticket enters logs/errors.
         error = "تعذر إكمال القراءة أو تغير الحجز. أعد البحث؛ لم يُنشأ حجز أو دفع أو رسالة."
