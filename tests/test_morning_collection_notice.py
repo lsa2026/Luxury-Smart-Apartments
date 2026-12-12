@@ -5,7 +5,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
-from django.db import close_old_connections
+from django.db import close_old_connections, connection
 from django.test import TestCase
 from django.utils import timezone
 
@@ -128,6 +128,8 @@ def test_existing_payment_event_keeps_original_admission_and_window(source):
 
 @pytest.mark.django_db(transaction=True)
 def test_concurrent_collection_capture_keeps_one_resource_and_wake(source, settings):
+    if connection.vendor != "postgresql":
+        pytest.skip("Requires PostgreSQL row locks and independent connections")
     stay = source
     at = timezone.now()
     proof(stay, at)
