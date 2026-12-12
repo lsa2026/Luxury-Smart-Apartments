@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from unittest.mock import patch
 
 import httpx
@@ -25,7 +26,9 @@ def created(isolated, flags, settings, monkeypatch):
     settings.N8N_WEBSITE_MESSAGE_KEY = KEY
     settings.N8N_WEBSITE_MESSAGES_ENABLED = True
     monkeypatch.setattr("apps.reservations.morning07_booking_invitation.ready", lambda: True)
-    return capture.create(settings, True)[0]
+    stay, remote = capture.create(settings, True)
+    stay._synthetic_hostaway = remote
+    return stay
 
 
 def current(row):
@@ -44,7 +47,11 @@ def current(row):
     return response.json()
 
 
-def test_actual_new_capture_persists_before_thin_message(created):
+@pytest.mark.parametrize("site_triggered", [False, True])
+def test_actual_new_capture_persists_before_thin_message(created, site_triggered):
+    from apps.reservations.morning_hostaway import booking_state
+    from apps.reservations.morning_immediate_payment import deliver
+
     stay = created
     row = relay.WebsiteMessageRelay.objects.get(stay_id=stay.pk, message_type="source_update")
     facts = current(row)
@@ -54,6 +61,33 @@ def test_actual_new_capture_persists_before_thin_message(created):
     assert facts["domain_authorized"] is facts["dispatch_allowed"] is False
     assert facts["message"] is facts["receipt_expectation"] is None
     export("projection-new", {"facts": facts, "ack": ack(row)})
+    link = relay.WebsiteMessageRelay.objects.get(stay_id=stay.pk, message_type="payment_link")
+    # The payment link now precedes guest messages. Supply the real source
+    # reader with the exact linked reservation and actual occupied-unit shape,
+    # rather than silently expecting the first core message to be selected.
+    hostaway = stay._synthetic_hostaway
+    own = booking_state(stay)
+    hostaway.guest_stay_page.return_value = [
+        {
+            "id": own["reservation_id"],
+            "listingMapId": stay.property.hostaway_listing_map_id,
+            "source": "LSA_MorningStay",
+            "status": "new",
+            "arrivalDate": own["arrival_date"],
+            "departureDate": own["departure_date"],
+        }
+    ]
+    days = hostaway.get_listing_calendar.return_value.days
+    hostaway.get_listing_calendar.return_value.days = (
+        replace(
+            days[0],
+            count_available_units=1,
+            count_reserved_units=1,
+            available_units_to_sell=0,
+            status="reserved",
+        ),
+        *days[1:],
+    )
     operations = []
 
     def n8n(request):
@@ -67,22 +101,38 @@ def test_actual_new_capture_persists_before_thin_message(created):
         operations.append("submit")
         assert operations[0] == "persist" and len(body) == 4
         assert body["business_id"] != str(row.pk)
+        assert body["business_id"] == str(link.pk)
         return httpx.Response(202, json=snapshot(business_id=body["business_id"]))
 
     with (
         patch("apps.reservations.message_receipts.fetch", side_effect=AssertionError("Root")),
+        patch("apps.reservations.morning_stays.HostawayClient") as factory,
         httpx.Client(transport=httpx.MockTransport(n8n)) as remote,
     ):
         # Restore request only on this MockTransport instance. The source
         # fixture's global no-live-network guard remains in place everywhere else.
         remote.request = HTTP_REQUEST.__get__(remote, httpx.Client)
-        outcome = relay.forward_due(client=remote)
+        factory.return_value.__enter__.return_value = hostaway
+        outcome = (
+            deliver(link.pk, client=remote) if site_triggered else relay.forward_due(client=remote)
+        )
         assert projection.forward_direct_due(client=remote) == 0
     row.refresh_from_db()
-    assert outcome == {"accepted": 0, "direct_projections": 1, "direct_processed": 1}
+    assert outcome == (
+        1
+        if site_triggered
+        else {
+            "accepted": 0,
+            "direct_projections": 1,
+            "direct_processed": 1,
+        }
+    )
     assert row.state == "satisfied" and not row.request_id
     assert operations == ["persist", "submit"]
     assert not WebsiteMessageExpectation.objects.exists()
+    assert relay.WebsiteMessageRelay.objects.filter(
+        stay_id=stay.pk, message_type="house_rules", state="pending"
+    ).exists()
 
 
 def test_data_projection_never_accepts_guest_transport_result(created):

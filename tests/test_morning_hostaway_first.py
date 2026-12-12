@@ -125,6 +125,19 @@ def test_payment_availability_excludes_only_the_matching_linked_hostaway_booking
         "departureDate": own["departure_date"],
     }
     remote.guest_stay_page.return_value = [row]
+    # Real Hostaway shape after the exact linked booking: capacity remains
+    # one while reserved becomes one. These are not two physical units.
+    days = remote.get_listing_calendar.return_value.days
+    remote.get_listing_calendar.return_value.days = (
+        replace(
+            days[0],
+            count_available_units=1,
+            count_reserved_units=1,
+            available_units_to_sell=0,
+            status="reserved",
+        ),
+        *days[1:],
+    )
     verify_window(stay.property, stay.starts_at, stay.ends_at, client=remote, linked_stay=stay)
     remote.guest_stay_page.return_value = [row, {**row, "id": 99882}]
     with pytest.raises(MorningStayError):

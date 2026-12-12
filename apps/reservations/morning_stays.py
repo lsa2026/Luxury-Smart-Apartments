@@ -191,16 +191,11 @@ def verify_window(
             row.count_pending_units,
             row.count_blocked_units,
         )
-        stock = sum(
-            value or 0
-            for value in (
-                row.count_available_units,
-                row.count_reserved_units,
-                row.count_pending_units,
-                row.count_blocked_units,
-            )
-        )
-        if stock > 1 or any(value is not None and value > 1 for value in counts):
+        # Capacity and occupancy counters overlap: one individual apartment
+        # can report available=1 and reserved=1 after its own booking. They
+        # must not be added together to invent multi-unit stock. Exact stays
+        # and the linked booking are checked independently below.
+        if any(value is not None and value > 1 for value in counts):
             raise MorningStayError("التقويم مجمع لعدة وحدات؛ يلزم تعيين الشقة الفعلية قبل الدفع.")
         if row.count_blocked_units or row.status.casefold() in {"blocked", "closed", "maintenance"}:
             raise MorningStayError("يوجد حجب أو إغلاق يحتاج مراجعة الإدارة.")
