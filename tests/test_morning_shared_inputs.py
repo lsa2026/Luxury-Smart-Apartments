@@ -36,6 +36,9 @@ def data():
         ("020 7946 0958", "GB", "+442079460958"),
         ("+44 20 7946 0958", "SA", "+442079460958"),
         ("0044 20 7946 0958", "SA", "+442079460958"),
+        ("\u202a+966\u00a050\u200b123\u20694567\u202c", "SA", "+966501234567"),
+        ("\u2066＋٩٦٦ ٥٠ ١٢٣ ٤٥٦٧\u2069", "", "+966501234567"),
+        ("\u200f0033 6 12 34 56 78\ufeff", "SA", "+33612345678"),
     ],
 )
 def test_morning_uses_shared_phone_parser(phone, country, expected):
@@ -117,3 +120,30 @@ def test_bare_country_code_number_infers_us_without_creating_a_booking():
     assert client.get(url).status_code == 405
     assert Client().post(url, {"phone": "16465550123"}).status_code == 302
     assert client.post(url, {"phone": "1", "country": "SA"}).status_code == 400
+
+
+@pytest.mark.parametrize(
+    "phone,country,expected,region",
+    [
+        ("\u202a+966\u00a050 123 4567\u202c", "", "+966501234567", "SA"),
+        ("\u2066+1 (416) 555-1234\u2069", "SA", "+14165551234", "CA"),
+        ("\u200e0033 6 12 34 56 78\ufeff", "SA", "+33612345678", "FR"),
+        ("\u2066٠٥٠ ١٢٣ ٤٥٦٧\u2069", "", "+966501234567", "SA"),
+    ],
+)
+def test_morning_phone_check_cleans_copy_format_and_infers_country(
+    phone, country, expected, region
+):
+    from apps.reservations.models import MorningStay, Reservation
+
+    stay = create()
+    client = Client()
+    client.force_login(stay.created_by)
+    before = MorningStay.objects.count(), Reservation.objects.count()
+    response = client.post(
+        reverse("notifications:morning_address", args=["phone"]),
+        {"phone": phone, "country": country},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"phone": expected, "country": region}
+    assert (MorningStay.objects.count(), Reservation.objects.count()) == before

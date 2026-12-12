@@ -38,9 +38,9 @@ function setup(fetch, {saved = null, bound = false, initial = "", account = fals
     return {form, country, phone, error, storage, window};
 }
 const response = (body, status = 200) => ({ok: status === 200, status, json: async () => body});
-test("defaults to Saudi; remembers only country and never overwrites a bound form", () => {
+test("defaults to Saudi without restoring an unrelated foreign preference", () => {
     assert.equal(setup().country.value, "SA");
-    assert.equal(setup(null, {saved: "US"}).country.value, "US");
+    assert.equal(setup(null, {saved: "US"}).country.value, "SA");
     assert.equal(setup(null, {saved: "US", bound: true}).country.value, "SA");
     assert.equal(setup(null, {saved: "US", initial: "0501234567"}).country.value, "SA");
 });
@@ -64,7 +64,7 @@ test("normalizes once via protected POST, updates pasted international country a
         assert.equal(url, "/phone-check/");
         assert.equal(options.method, "POST");
         assert.equal(options.headers["X-CSRFToken"], "csrf");
-        assert.equal(options.body.get("phone"), "+1 212 555 1234");
+        assert.equal(options.body.get("phone"), "+12125551234");
         return response({phone: "+12125551234", country: "US"});
     });
     env.phone.value = "+1 212 555 1234";
@@ -74,6 +74,59 @@ test("normalizes once via protected POST, updates pasted international country a
     assert.equal(await env.form.validateGuestPhone(), true);
     assert.equal(calls, 1);
     assert.deepEqual([...env.storage], [["lsa-phone-country-v1", "US"]]);
+});
+
+test("copied bidi marks, spaces and Arabic digits are removed before validation", async () => {
+    const env = setup(async (_, options) => {
+        assert.equal(options.body.get("phone"), "+966501234567");
+        assert.equal(options.body.get("country"), "SA");
+        return response({phone: "+966501234567", country: "SA"});
+    });
+    env.country.value = "";
+    env.phone.value = "\u202a＋٩٦٦\u00a0٥٠\u200b١٢٣\u2069٤٥٦٧\u202c";
+    env.phone.dispatchEvent(new Event("input"));
+    assert.equal(env.phone.value, "+966501234567");
+    assert.equal(env.country.value, "SA");
+    assert.equal(await env.form.validateGuestPhone(), true);
+    assert.equal(env.phone.validityMessage, "");
+});
+
+test("formatted paste is cleaned before native maxlength and replaces only selection", () => {
+    const env = setup();
+    env.phone.value = "12345";
+    env.phone.selectionStart = 0;
+    env.phone.selectionEnd = 5;
+    const raw = "\u202a+966\u2066 50\u2069\u00a0(123)\u200f\u200e\u2067-4567\u202c\ufeff";
+    const event = new Event("paste", {cancelable: true});
+    Object.defineProperty(event, "clipboardData", {value: {getData: () => raw}});
+    env.phone.dispatchEvent(event);
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(env.phone.value, "+966501234567");
+});
+
+test("empty country defaults to Saudi while an explicit international prefix wins", async () => {
+    const env = setup(async (_, options) => {
+        assert.equal(options.body.get("phone"), "0033612345678");
+        return response({phone: "+33612345678", country: "FR"});
+    });
+    env.country.value = "";
+    env.country.dispatchEvent(new Event("change"));
+    assert.equal(env.country.value, "SA");
+    env.phone.value = "\u206600 33 6 12 34 56 78\u2069";
+    assert.equal(await env.form.validateGuestPhone(), true);
+    assert.equal(env.country.value, "FR");
+    assert.equal(env.phone.value, "+33612345678");
+});
+
+test("normalization never drops letters or accepts a malformed plus prefix", async () => {
+    for (const raw of ["050ABC1234567", "++966501234567", "+966501234567 ext 1"]) {
+        const env = setup(async (_, options) => {
+            assert.match(options.body.get("phone"), /ABC|\+\+|ext/);
+            return response({detail: "invalid_phone"}, 400);
+        });
+        env.phone.value = raw;
+        assert.equal(await env.form.validateGuestPhone(), false);
+    }
 });
 test("invalid number is shown inline and prevents next step; typing clears it", async () => {
     const env = setup(async () => response({detail: "invalid_phone"}, 400));
