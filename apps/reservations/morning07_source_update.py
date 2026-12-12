@@ -152,7 +152,7 @@ def register(event):
 
 
 @sensitive_variables()
-def forward_direct_due(*, client=None, limit=1):
+def forward_direct_due(*, client=None, limit=1, stay_id=None):
     """Persist new direct captures through Main07/ACK9 before guest dispatch.
 
     Same relay worker and existing endpoint; no template, Root, or provider.
@@ -175,6 +175,8 @@ def forward_direct_due(*, client=None, limit=1):
         direct_transport__projection_only=PROJECTION,
         not_before__lte=timezone.now(),
     ).order_by("updated_at", "created_at")
+    if stay_id is not None:
+        candidates = candidates.filter(stay_id=stay_id)
     processed = 0
     for identifier in candidates.values_list("pk", flat=True)[:30]:
         if processed >= limit:

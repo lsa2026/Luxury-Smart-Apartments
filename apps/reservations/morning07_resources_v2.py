@@ -211,6 +211,10 @@ def register_financial(stay):
     from apps.notifications.direct_message_ownership import mark_new_relay
 
     mark_new_relay(row, "morning07", created=created)
+    if created and kind == "payment_link":
+        from .morning_immediate_payment import wake_after_commit
+
+        wake_after_commit(row)
 
 
 def render_facts(row, *, render_source_event_id, prepared_at_epoch):

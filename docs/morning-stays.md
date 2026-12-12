@@ -6,6 +6,20 @@ Hostaway recording and a version 2 Morning07 handoff before payment. The origina
 independent allocation/payment flow below remains applicable to historical stays;
 it is not the current create-screen behavior. Public overnight checkout is unchanged.
 
+For a new direct-owned Hostaway-first booking, the Site queues its exact payment
+link immediately after the creation transaction commits. This uses the existing
+worker and authenticated n8n/YCloud carrier and its atomic delivery ledger; it
+does not wait for confirmation, house rules, access instructions or loyalty
+messages. Only the booking's data-only registration may precede the payment
+notice. A duplicate task or lost response can recover status, never blindly
+resend. If the broker is unavailable, the same durable relay remains for the
+existing recovery tick; no second sender or periodic job is introduced.
+
+Capacity and occupied counters are not additive: an individual booked apartment
+can report `countAvailableUnits=1` and `countReservedUnits=1`. Actual multi-unit
+counters, explicit blocks, full reservation coverage and the exact linked
+booking checks remain mandatory when the payment link is read or used.
+
 Only booking management exposes **إنشاء حجز صباحي**. An authorized
 operations user selects the apartment, one local calendar date, arrival after
 00:00, departure strictly before 12:00, full guest name, international phone,

@@ -80,6 +80,19 @@ def forward_due_message_sources():
     return forward_due()
 
 
+@shared_task(
+    ignore_result=True,
+    soft_time_limit=100,
+    time_limit=110,
+    acks_late=True,
+    reject_on_worker_lost=True,
+)
+def send_morning_payment_link_now(relay_id):
+    from .morning_immediate_payment import deliver
+
+    return deliver(relay_id)
+
+
 @shared_task(ignore_result=True, soft_time_limit=45, time_limit=50)
 def recover_telegram_website_handoffs():
     from .telegram_website_workgroup import recover

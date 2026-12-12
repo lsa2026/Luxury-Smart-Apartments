@@ -1,6 +1,7 @@
 """Use the existing relay worker for direct submission/status; no new schedule."""
 
 from django.db import transaction
+from django.db.models import Case, IntegerField, Value, When
 from django.utils import timezone
 
 from . import direct_message_client as carrier
@@ -9,7 +10,7 @@ from .direct_message_current import current
 from .direct_message_receipts import record_relay
 
 
-def forward_due(*, client=None, limit=1):
+def forward_due(*, client=None, limit=1, relay_id=None):
     if not enabled():
         return 0
     from apps.reservations.message_relay_models import WebsiteMessageRelay
@@ -17,6 +18,8 @@ def forward_due(*, client=None, limit=1):
     rows = WebsiteMessageRelay.objects.filter(direct_transport__owner="n8n_ycloud").exclude(
         message_type="source_update"
     )
+    if relay_id is not None:
+        rows = rows.filter(pk=relay_id, scenario="07", message_type="payment_link")
     processed = 0
     # Status recovery never reposts. It also handles a callback or n8n commit
     # that arrived after a lost submission response, using the same business ID.
@@ -38,7 +41,21 @@ def forward_due(*, client=None, limit=1):
         processed += 1
     pending = list(
         rows.filter(state="pending", not_before__lte=timezone.now())
-        .order_by("updated_at", "not_before", "created_at")
+        .order_by(
+            Case(
+                When(
+                    scenario="07",
+                    message_type="payment_link",
+                    reason__in=["", "direct_source_projection_pending"],
+                    then=Value(0),
+                ),
+                default=Value(1),
+                output_field=IntegerField(),
+            ),
+            "updated_at",
+            "not_before",
+            "created_at",
+        )
         .values_list("pk", flat=True)[:limit]
     )
     for identifier in pending:
