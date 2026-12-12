@@ -12,6 +12,26 @@ document.querySelectorAll("[data-checkout-phone]").forEach((widget) => {
     let revision = 0;
     let checked = null;
     let pending = null;
+    function cleanPhoneInput(value) {
+        return value.normalize("NFKC")
+            .replace(/[\p{Cf}\p{Pd}\s().\u2212]/gu, "")
+            .replace(/[\u0660-\u0669\u06f0-\u06f9]/g, (digit) =>
+                String(digit.charCodeAt(0) - (digit <= "\u0669" ? 0x0660 : 0x06f0)));
+    }
+    function normalizeInput() {
+        const cleaned = cleanPhoneInput(phone.value);
+        if (phone.value !== cleaned) {
+            const start = phone.selectionStart;
+            const end = phone.selectionEnd;
+            const old = phone.value;
+            phone.value = cleaned;
+            if (typeof start === "number" && typeof end === "number") {
+                phone.setSelectionRange?.(cleanPhoneInput(old.slice(0, start)).length,
+                    cleanPhoneInput(old.slice(0, end)).length);
+            }
+        }
+        if (!validCountries.has(country.value)) country.value = "SA";
+    }
     const remember = () => {
         try { localStorage.setItem(preferenceKey, country.value); } catch (_) { /* Optional. */ }
     };
@@ -22,12 +42,9 @@ document.querySelectorAll("[data-checkout-phone]").forEach((widget) => {
             option.textContent = `${names.of(option.value)} \u2066${callingCode}\u2069`;
         });
     } catch (_) { /* ISO names and calling codes remain available. */ }
-    if (!widget.hasAttribute("data-booking-phone") && form.dataset.draftServerBound !== "true" && !phone.value) {
-        try {
-            const saved = localStorage.getItem(preferenceKey);
-            if (validCountries.has(saved)) country.value = saved;
-        } catch (_) { /* Saudi default is still valid. */ }
-    }
+    // A fresh form starts with its server country (Saudi by default), not a
+    // foreign country remembered by an unrelated earlier form.
+    normalizeInput();
     function clearError() {
         revision += 1;
         checked = null;
@@ -37,6 +54,7 @@ document.querySelectorAll("[data-checkout-phone]").forEach((widget) => {
         error.textContent = "";
     }
     async function validate() {
+        normalizeInput();
         const key = `${country.value}:${phone.value}`;
         if (!phone.value.trim()) return true; // Native required-field validation.
         if (checked?.key === key) return checked.valid;
@@ -88,7 +106,17 @@ document.querySelectorAll("[data-checkout-phone]").forEach((widget) => {
         if (!valid) phone.focus();
         return valid;
     };
-    phone.addEventListener("input", clearError);
+    phone.addEventListener("input", () => { normalizeInput(); clearError(); });
+    phone.addEventListener("paste", (event) => {
+        const pasted = event.clipboardData?.getData("text");
+        if (typeof pasted !== "string" || pasted.length > 256 || cleanPhoneInput(pasted) === pasted) return;
+        // Clean before the native maxlength can truncate a formatted copied number.
+        event.preventDefault();
+        const start = phone.selectionStart ?? phone.value.length;
+        const end = phone.selectionEnd ?? start;
+        phone.value = cleanPhoneInput(phone.value.slice(0, start) + pasted + phone.value.slice(end));
+        phone.dispatchEvent(new Event("input", {bubbles: true}));
+    });
     phone.addEventListener("blur", validate);
     if (widget.hasAttribute("data-morning-phone") || widget.hasAttribute("data-booking-phone")) {
         let typingTimer;
@@ -98,6 +126,7 @@ document.querySelectorAll("[data-checkout-phone]").forEach((widget) => {
         });
     }
     country.addEventListener("change", () => {
+        if (!validCountries.has(country.value)) country.value = "SA";
         clearError();
         remember();
         if (phone.value.trim()) validate();

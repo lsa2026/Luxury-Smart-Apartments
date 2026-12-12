@@ -6,13 +6,30 @@ import unicodedata
 import phonenumbers
 
 
+def clean_phone_input(value: str) -> str:
+    """Remove phone presentation characters, never letters or another number's prefix."""
+    if not isinstance(value, str) or len(value) > 256:
+        raise InvalidPhoneNumber
+    value = unicodedata.normalize("NFKC", value)
+    return "".join(
+        str(unicodedata.decimal(char)) if char.isdecimal() else char
+        for char in value
+        if not (
+            char.isspace()
+            or unicodedata.category(char) in {"Cf", "Pd"}
+            or char in "().\N{MINUS SIGN}"
+        )
+    )
+
+
 def normalize_booking_phone(value: str, *, default_region: str = "SA") -> str:
     """Booking input: explicit international prefixes win; otherwise selected/SA region."""
+    value = clean_phone_input(value)
     region = default_region or "SA"
     try:
         return normalize_phone_number(value, default_region=region)
     except InvalidPhoneNumber:
-        digits = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in value).strip()
+        digits = value
         # Short national numbers can accidentally parse as another country's
         # calling code (for example a US 646... number as +64...). They need
         # an explicit prefix or the correct selected region, never a guess.
@@ -23,8 +40,7 @@ def normalize_booking_phone(value: str, *, default_region: str = "SA") -> str:
 
 def normalize_comparison_phone(value: str) -> str:
     """Compare complete E.164 numbers, never suffixes or country-stripped digits."""
-    value = unicodedata.normalize("NFKC", value.strip())
-    value = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in value)
+    value = clean_phone_input(value)
     if len(value) > 80 or not re.fullmatch(r"[+0-9\s().-]+", value):
         raise InvalidPhoneNumber
     compact = re.sub(r"[\s().-]", "", value)
@@ -56,7 +72,7 @@ def normalize_phone_number(value: str, *, default_region: str | None = None) -> 
     """
     if default_region is not None and default_region not in phonenumbers.SUPPORTED_REGIONS:
         raise InvalidPhoneNumber
-    digits = "".join(str(unicodedata.decimal(char)) if char.isdecimal() else char for char in value)
+    digits = clean_phone_input(value)
     if default_region is not None and re.search(r"[^0-9+\s().-]", digits):
         raise InvalidPhoneNumber
     compact = re.sub(r"[^0-9+]", "", digits)
