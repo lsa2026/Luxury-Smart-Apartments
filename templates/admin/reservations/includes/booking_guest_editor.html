@@ -1,0 +1,26 @@
+{% load l10n presentation %}
+{% url 'notifications:missing_booking_phones' as contact_url %}
+{% url 'reservations:booking_phone_format' as phone_check_url %}
+<section class="lsa-panel lsa-booking-guest-editor" data-booking-contact-editor dir="rtl">
+  <h2>بيانات الضيف</h2>
+  <h3>{{ edit.name|default:"حجز" }}</h3>
+  <p><bdi>#{{ edit.id|unlocalize }}</bdi> · <bdi>{{ edit.source }}</bdi></p>
+  <p>{% if edit.property %}{{ edit.property|localized_property_name }}{% else %}{{ edit.listing_name|default:edit.listing_id }}{% endif %} · {{ edit.arrival|localized_date }} إلى {{ edit.departure|localized_date }}</p>
+  {% if edit.needs_review %}<p role="status">تعذّر تأكيد حفظ سابق. تحقّق من بيانات هذا الحجز في Hostaway.</p>{% endif %}
+  <form method="post" action="{{ contact_url }}">
+    {% csrf_token %}
+    <input type="hidden" name="ticket" value="{{ edit.ticket }}">
+    {% include "reservations/_booking_phone.html" with phone_form=edit.phone_form phone_field=edit.phone_form.phone %}
+    <div class="lsa-booking-guest-editor__fields">
+      {% for field in edit.fields %}
+        <label>{{ field.label }}<input name="{{ field.key }}" value="{{ field.value }}" maxlength="{{ field.limit|unlocalize }}" autocomplete="off"{% if field.key == 'guestEmail' %} inputmode="email" dir="ltr"{% elif field.key == 'guestCountry' %} placeholder="SA" dir="ltr"{% endif %}></label>
+      {% endfor %}
+    </div>
+    <div class="lsa-booking-workspace__actions">
+      {% if writes_enabled and not edit.needs_review %}
+        <button type="submit" class="lsa-btn lsa-booking-workspace__search-button" name="action" value="save">حفظ البيانات</button>
+      {% endif %}
+      <a href="{% url 'notifications:booking_list' %}" data-booking-contact-cancel>{% if writes_enabled and not edit.needs_review %}إلغاء{% else %}العودة إلى الحجوزات{% endif %}</a>
+    </div>
+  </form>
+</section>

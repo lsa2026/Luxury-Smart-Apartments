@@ -1,7 +1,7 @@
 /* Shared booking/account enhancement. The same server parser validates the final POST,
  * so blocked JavaScript or an unavailable formatting check never loses a booking.
  * Only the country preference is remembered, never the phone number. */
-document.querySelectorAll("[data-checkout-phone]").forEach((widget) => {
+function initCheckoutPhone(widget) {
     const form = widget.closest("form");
     const country = widget.querySelector("[data-phone-country]");
     const phone = widget.querySelector("[data-guest-phone]");
@@ -45,6 +45,7 @@ document.querySelectorAll("[data-checkout-phone]").forEach((widget) => {
     // A fresh form starts with its server country (Saudi by default), not a
     // foreign country remembered by an unrelated earlier form.
     normalizeInput();
+    const initial = `${country.value}:${phone.value}`;
     function clearError() {
         revision += 1;
         checked = null;
@@ -57,6 +58,7 @@ document.querySelectorAll("[data-checkout-phone]").forEach((widget) => {
         normalizeInput();
         const key = `${country.value}:${phone.value}`;
         if (!phone.value.trim()) return true; // Native required-field validation.
+        if (widget.hasAttribute("data-phone-skip-unchanged") && key === initial) return true;
         if (checked?.key === key) return checked.valid;
         if (pending?.key === key && pending.revision === revision) return pending.promise;
         const currentRevision = revision;
@@ -153,4 +155,9 @@ document.querySelectorAll("[data-checkout-phone]").forEach((widget) => {
             });
         });
     }
-});
+}
+function initCheckoutPhones(root) {
+    root.querySelectorAll("[data-checkout-phone]").forEach(initCheckoutPhone);
+}
+initCheckoutPhones(document);
+document.addEventListener("lsa:phone-widget-added", (event) => initCheckoutPhones(event.target));

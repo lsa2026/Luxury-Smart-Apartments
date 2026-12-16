@@ -4,6 +4,7 @@ import json
 import re
 import unicodedata
 from datetime import date
+from urllib.parse import urlencode
 
 import phonenumbers
 from django import forms
@@ -33,7 +34,8 @@ from apps.notifications.services.audit import record_audit
 from apps.notifications.services.invoice_search import stored_phone
 from apps.properties.models import Property
 
-from .models import HostawayPhoneCorrection
+from .models import HostawayPhoneCorrection, Reservation
+from .stay_extensions import extension_dates_current
 
 TICKET_SALT = "hostaway-guest-contact.v2"
 SEARCH_SALT = "hostaway-guest-contact-search.v1"
@@ -73,18 +75,31 @@ CONTACT_FIELDS = ("guestName", "guestPhone", *EDIT_FIELDS)
 
 class BookingLookupForm(forms.Form):
     kind = forms.ChoiceField(
-        label="نوع البحث", choices=(("reference", "رقم الحجز"), ("phone", "الجوال"))
+        choices=(("auto", "كل الحجوزات"), ("reference", "رقم الحجز"), ("phone", "الجوال"))
     )
     query = forms.CharField(
         label="رقم الحجز أو الجوال",
         max_length=96,
-        widget=forms.TextInput(attrs={"autocomplete": "off", "dir": "ltr"}),
+        required=False,
+    )
+    guest_type = forms.ChoiceField(
+        choices=(
+            ("", "كل الضيوف"),
+            ("new", "ضيف جديد"),
+            ("returning", "ضيف عائد"),
+            ("unknown", "بيانات غير كافية"),
+        ),
+        required=False,
     )
 
     def clean(self):
         cleaned = super().clean()
         kind, value = cleaned.get("kind"), cleaned.get("query")
-        if not kind or not value:
+        if not kind:
+            return cleaned
+        if not value:
+            if kind != "auto":
+                self.add_error("query", "أدخل رقم الحجز أو الجوال.")
             return cleaned
         if kind == "phone":
             try:
@@ -95,11 +110,61 @@ class BookingLookupForm(forms.Form):
             value = "".join(
                 str(unicodedata.decimal(char)) if char.isdecimal() else char for char in value
             )
-            if re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value):
+            if kind == "auto":
+                cleaned["query"] = value.removeprefix("#").strip()
+                try:
+                    cleaned["phone"] = normalize_booking_phone(value)
+                except InvalidPhoneNumber:
+                    if value.startswith(("+", "00")):
+                        self.add_error("query", "أدخل رقم جوال صالحًا للبحث.")
+            elif re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value):
                 cleaned["query"] = value
             else:
                 self.add_error("query", "أدخل رقم الحجز في Hostaway أو مرجعه لدى المنصة.")
         return cleaned
+
+
+class ContactPhoneFields(forms.Form):
+    guest_phone_country = forms.ChoiceField(
+        label="دولة الجوال",
+        required=False,
+        initial="SA",
+        widget=forms.Select(attrs={"data-phone-country": ""}),
+        choices=[
+            (code, f"{code} (+{phonenumbers.country_code_for_region(code)})")
+            for code in ("SA", *sorted(phonenumbers.SUPPORTED_REGIONS - {"SA"}))
+        ],
+    )
+    phone = forms.CharField(
+        label="رقم جوال الضيف",
+        required=False,
+        max_length=96,
+        help_text="أدخل الرقم مع المفتاح الدولي أو اختر دولة الجوال للرقم المحلي.",
+        widget=forms.TextInput(
+            attrs={
+                "data-guest-phone": "",
+                "type": "tel",
+                "dir": "ltr",
+                "autocomplete": "off",
+                "placeholder": "+966",
+            }
+        ),
+    )
+
+    def __init__(self, reservation_id, *, phone="", required=False):
+        super().__init__(auto_id=f"contact-{reservation_id}-%s")
+        self.fields["phone"].required = required
+        self.initial["phone"] = phone
+        self.error_id = f"contact-phone-error-{reservation_id}"
+        self.help_id = f"contact-phone-help-{reservation_id}"
+        self.fields["phone"].widget.attrs["aria-describedby"] = f"{self.help_id} {self.error_id}"
+        if phone.startswith("+"):
+            try:
+                region = phonenumbers.region_code_for_number(phonenumbers.parse(phone))
+            except phonenumbers.NumberParseException:
+                region = None
+            if region in phonenumbers.SUPPORTED_REGIONS:
+                self.initial["guest_phone_country"] = region
 
 
 def _page_url():
@@ -242,8 +307,7 @@ def _proposed_changes(data, row, mode):
     if mode == "missing" and not data.get("phone", "").strip():
         raise ValidationError("أدخل رقم جوال صالحًا.")
     if "phone" in changes:
-        country = changes.get("guestCountry", original["guestCountry"]).upper()
-        region = country if country in phonenumbers.SUPPORTED_REGIONS else "SA"
+        region = data.get("guest_phone_country", "").strip().upper() or "SA"
         try:
             changes["phone"] = normalize_booking_phone(changes["phone"], default_region=region)
         except InvalidPhoneNumber:
@@ -377,26 +441,28 @@ def _save(request):
     return redirect(target)
 
 
-def _matches(row, kind, needle):
+def _matches(row, kind, needle, phone=""):
     if not _booking_identity(row):
         return False
     if kind == "missing":
         return _known_phone_fields(row) and not _phone(row)
     if kind == "phone":
         return _phone(row) == needle
+    if kind == "auto" and phone and _phone(row) == phone:
+        return True
     return any(
         str(row.get(key) or "").casefold() == needle.casefold() for key in BOOKING_REFERENCES
     )
 
 
-def _scan(client, *, kind, needle="", after=None):
+def _scan(client, *, kind, needle="", phone="", after=None):
     visited = {after}
     for _ in range(PAGES_PER_REQUEST):
         page = client.guest_contact_search_page(after_id=after)
         if any(row["id"] in visited for row in page):
             raise HostawayResponseError("Reservation lookup repeated a record.")
         visited.update(row["id"] for row in page)
-        matches = [row for row in page if _matches(row, kind, needle)]
+        matches = [row for row in page if _matches(row, kind, needle, phone)]
         next_id = page[-1]["id"] if len(page) == PAGE_SIZE else None
         if matches or next_id is None:
             return matches, next_id
@@ -415,7 +481,13 @@ def _lookup(request, form):
             raise signing.BadSignature
         after = data[3]
     with HostawayClient() as client:
-        if after is None and kind == "reference" and needle.isdecimal() and len(needle) <= 19:
+        if (
+            after is None
+            and kind != "phone"
+            and not form.cleaned_data.get("phone")
+            and needle.isdecimal()
+            and len(needle) <= 19
+        ):
             identifier = int(needle)
             if _identifier(identifier):
                 try:
@@ -425,7 +497,29 @@ def _lookup(request, form):
                 else:
                     if _matches(row, "reference", needle):
                         return [row], None
-        return _scan(client, kind=kind, needle=needle, after=after)
+        return _scan(
+            client, kind=kind, needle=needle, phone=form.cleaned_data.get("phone", ""), after=after
+        )
+
+
+def _local_search(form, *, completed=False):
+    values = form.cleaned_data
+    query = values["query"]
+    if values["kind"] != "auto" or values.get("phone"):
+        return None
+    # Keep the existing name, email and website-reference search available.
+    reference = re.fullmatch(r"[A-Z0-9_-]{5,80}", query.upper())
+    looks_external = reference and (any(char.isdecimal() for char in query) or query.isupper())
+    if (
+        not completed
+        and looks_external
+        and not Reservation.objects.filter(public_reference__iexact=query).exists()
+    ):
+        return None
+    params = urlencode(
+        {k: v for k, v in {"q": query, "guest_type": values["guest_type"]}.items() if v}
+    )
+    return reverse("notifications:booking_list") + (f"?{params}" if params else "")
 
 
 def _summaries(request, rows, *, missing=False):
@@ -441,18 +535,39 @@ def _summaries(request, rows, *, missing=False):
     for row in rows:
         claim = claims.get(row["id"])
         pending = bool(claim and claim.verified_at is None)
+        prop = properties.get(row["listingMapId"])
+        arrival, departure = (
+            date.fromisoformat(row["arrivalDate"]),
+            date.fromisoformat(row["departureDate"]),
+        )
+        can_extend = bool(
+            not missing
+            and prop
+            and prop.is_visible
+            and prop.hostaway_is_active
+            and prop.hostaway_listing_map_id == row["listingMapId"]
+            and plain(row.get("status")).casefold() in ACTIVE_STATUSES
+            and not plain(row.get("hostNote")).startswith(("DU08:", "MorningStay "))
+            and not any(
+                plain(row.get(key)).casefold() in {"lsa_dayuse", "lsa_morningstay"}
+                for key in ("provider", "source")
+            )
+            and extension_dates_current(prop, arrival, departure)
+        )
         summaries.append(
             {
                 "id": row["id"],
                 "name": plain(row.get("guestName"))[:160],
-                "property": properties.get(row["listingMapId"]),
+                "property": prop,
                 "listing_id": row["listingMapId"],
                 "listing_name": plain(row.get("listingName"))[:160],
                 "source": plain(row.get("channelName") or row.get("source"))[:80],
-                "arrival": date.fromisoformat(row["arrivalDate"]),
-                "departure": date.fromisoformat(row["departureDate"]),
+                "arrival": arrival,
+                "departure": departure,
+                "can_extend": can_extend,
                 "needs_review": pending,
                 "ticket": _ticket(request, row, "missing") if missing else "",
+                "phone_form": ContactPhoneFields(row["id"], required=True) if missing else None,
             }
         )
     return summaries
@@ -476,7 +591,9 @@ def _edit_context(request, booking_id):
     booking["fields"] = [
         {"key": key, "label": label, "value": contact[key], "limit": max(limit, len(contact[key]))}
         for key, (label, limit) in EDIT_FIELDS.items()
+        if key != "phone"
     ]
+    booking["phone_form"] = ContactPhoneFields(row["id"], phone=contact["phone"][:96])
     booking["ticket"] = _ticket(request, row, "edit")
     return booking
 
@@ -491,13 +608,18 @@ def missing_booking_phones(request):
     context = {
         "writes_enabled": settings.HOSTAWAY_LIVE_BOOKING_ENABLED,
         "form": BookingLookupForm(),
+        "booking_panel": "missing",
     }
     try:
         if request.method == "POST":
             form = BookingLookupForm(request.POST)
-            context.update(form=form, lookup=True)
+            context.update(form=form, lookup=True, booking_panel="all")
             if form.is_valid():
+                if not request.POST.get("continuation") and (local := _local_search(form)):
+                    return redirect(local)
                 rows, after = _lookup(request, form)
+                if not rows and after is None and (local := _local_search(form, completed=True)):
+                    return redirect(local)
                 context["bookings"] = _summaries(request, rows)
                 if after is not None:
                     context["continuation"] = signing.dumps(

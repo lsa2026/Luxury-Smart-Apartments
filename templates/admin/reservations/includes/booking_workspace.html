@@ -1,0 +1,55 @@
+{% url 'notifications:booking_list' as all_url %}
+{% url 'notifications:missing_booking_phones' as contact_url %}
+<section class="lsa-page-head lsa-page-head--operations lsa-booking-workspace__heading">
+  <div>
+    <h1>إدارة الحجوزات</h1>
+    <p>الحجوزات المسجّلة في مدير القنوات</p>
+  </div>
+  <details class="lsa-booking-workspace__menu">
+    <summary class="lsa-btn lsa-btn--gold">إنشاء حجز <span aria-hidden="true">⌄</span></summary>
+    <div>
+      <a href="{% url 'notifications:manual_booking_create' %}">حجز عادي</a>
+      <a href="{% url 'notifications:morning_create' %}">حجز صباحي</a>
+    </div>
+  </details>
+</section>
+<section class="lsa-panel lsa-booking-list__search lsa-booking-workspace__tools">
+  <div class="lsa-booking-workspace__navigation">
+    <nav class="lsa-booking-workspace__tabs" aria-label="أنواع الحجوزات">
+      <a href="{{ all_url }}" class="lsa-booking-workspace__tab--selected"{% if booking_panel != 'missing' %} aria-current="page"{% endif %}>كل الحجوزات</a>
+      <a href="{% url 'notifications:morning_list' %}">الصباحية</a>
+      <a href="{% url 'notifications:day_use_list' %}">النهارية</a>
+    </nav>
+    <div class="lsa-booking-workspace__filters">
+      <a class="lsa-booking-workspace__phone-filter" href="{% if booking_panel == 'missing' %}{{ all_url }}{% else %}{{ contact_url }}{% endif %}"{% if booking_panel == 'missing' %} aria-current="page"{% endif %}>بلا جوال{% if booking_panel == 'missing' %}<span class="visually-hidden">، إلغاء الفلتر</span>{% endif %}</a>
+      <details class="lsa-booking-workspace__menu lsa-booking-workspace__menu--secondary">
+        <summary>إجراءات أخرى <span aria-hidden="true">⌄</span></summary>
+        <div>
+          <a href="{% url 'notifications:stay_extension_sources' %}">تمديد حجز من مدير القنوات</a>
+          {% if loyalty_ui_enabled %}<a href="{% url 'loyalty:admin' %}">إدارة برنامج الولاء</a>{% endif %}
+        </div>
+      </details>
+    </div>
+  </div>
+  <form method="post" action="{{ contact_url }}" class="lsa-booking-workspace__search" aria-label="البحث في كل الحجوزات">
+    {% csrf_token %}
+    <input type="hidden" name="kind" value="auto">
+    <label class="lsa-booking-workspace__query">
+      <span class="visually-hidden">البحث في كل الحجوزات</span>
+      <input type="search" name="query" value="{{ form.query.value|default_if_none:'' }}{% if not form %}{{ query }}{% endif %}" placeholder="رقم الحجز أو الجوال أو الاسم أو البريد" maxlength="96" autocomplete="off">
+    </label>
+    {% if show_guest_classification %}
+      <label class="lsa-booking-workspace__classification">
+        <span class="visually-hidden">تصنيف الضيف</span>
+        <select name="guest_type">
+          <option value="">كل الضيوف</option>
+          <option value="new"{% if guest_type == 'new' %} selected{% endif %}>ضيف جديد</option>
+          <option value="returning"{% if guest_type == 'returning' %} selected{% endif %}>ضيف عائد</option>
+          <option value="unknown"{% if guest_type == 'unknown' %} selected{% endif %}>بيانات غير كافية</option>
+        </select>
+      </label>
+    {% endif %}
+    <button class="lsa-btn lsa-booking-workspace__search-button" type="submit" name="action" value="lookup">بحث</button>
+  </form>
+  {{ form.query.errors }}
+</section>

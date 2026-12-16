@@ -66,6 +66,11 @@ def _checkout(property_obj, departure):
     return value, zone_name
 
 
+def extension_dates_current(property_obj, arrival, departure):
+    zone = _checkout(property_obj, departure)[0].tzinfo
+    return arrival <= timezone.now().astimezone(zone).date() <= departure
+
+
 def digest(values):
     return hashlib.sha256(json.dumps(values, sort_keys=True, default=str).encode()).hexdigest()
 
@@ -120,12 +125,10 @@ def eligible_source(raw, *, for_display=False):
     ).first()
     if property_obj is None or snapshot["status"] not in Reservation.ACTIVE_STATUSES:
         raise ValueError("source_not_active")
-    zone = _checkout(property_obj, date.fromisoformat(snapshot["departure_date"]))[0].tzinfo
-    today = timezone.now().astimezone(zone).date()
-    if not (
-        date.fromisoformat(snapshot["arrival_date"])
-        <= today
-        <= date.fromisoformat(snapshot["departure_date"])
+    if not extension_dates_current(
+        property_obj,
+        date.fromisoformat(snapshot["arrival_date"]),
+        date.fromisoformat(snapshot["departure_date"]),
     ):
         raise ValueError("source_not_current")
     return snapshot, property_obj

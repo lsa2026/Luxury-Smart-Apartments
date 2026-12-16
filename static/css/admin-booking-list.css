@@ -51,3 +51,221 @@
   .lsa-booking-list__search button { width: 100%; }
   .lsa-booking-list-screen .lsa-booking-card { padding: 16px; }
 }
+
+.lsa-booking-workspace-page #header.lsa-shell-header { min-height: 72px !important; }
+.lsa-booking-workspace-page .lsa-shell-header__inner {
+  min-height: 72px;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: clamp(8px, 2vw, 24px);
+}
+.lsa-booking-workspace-page .lsa-shell-header #branding { grid-column: 3; justify-self: end; }
+.lsa-booking-workspace-page .lsa-shell-header .lsa-admin-language { grid-column: 2; }
+.lsa-booking-workspace-page #header .lsa-admin-brand__logo.lsa-admin-brand__logo--approved {
+  width: clamp(138px, 22vw, 268px);
+}
+.lsa-booking-workspace-page .lsa-admin-breadcrumbs { padding-block: 5px; }
+.lsa-booking-workspace .visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.lsa-booking-workspace .lsa-booking-workspace__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: clamp(20px, 3vw, 32px);
+  margin-block-end: 16px;
+  overflow: visible;
+}
+.lsa-booking-workspace__heading h1 { margin: 0 0 6px; }
+.lsa-booking-workspace__heading p { margin: 0; }
+.lsa-booking-workspace__menu { position: relative; }
+.lsa-booking-workspace__menu summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  cursor: pointer;
+  list-style: none;
+}
+.lsa-booking-workspace__menu summary::-webkit-details-marker { display: none; }
+.lsa-booking-workspace__menu > div {
+  position: absolute;
+  z-index: 5;
+  inset-inline-end: 0;
+  inset-block-start: calc(100% + 6px);
+  min-width: 174px;
+  border: 1px solid var(--lsa-line);
+  border-radius: 12px;
+  background: var(--lsa-surface, #fff);
+  box-shadow: 0 10px 24px #17291f26;
+  padding: 5px;
+}
+.lsa-booking-workspace__menu > div a {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 8px;
+  color: var(--lsa-ink);
+  text-decoration: none;
+}
+.lsa-booking-workspace__menu > div a:is(:hover, :focus-visible) { background: #e7f0eb; }
+.lsa-booking-workspace__navigation,
+.lsa-booking-workspace__tabs,
+.lsa-booking-workspace__filters {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.lsa-booking-workspace__navigation {
+  justify-content: space-between;
+  padding-block-end: 12px;
+  border-block-end: 1px solid var(--lsa-line);
+  margin-block-end: 14px;
+}
+.lsa-booking-workspace__tabs a,
+.lsa-booking-workspace__phone-filter,
+.lsa-booking-workspace__menu--secondary summary {
+  display: flex;
+  align-items: center;
+  min-height: 42px;
+  box-sizing: border-box;
+  padding: 7px 12px;
+  border-radius: 9px;
+  color: var(--lsa-ink);
+  text-decoration: none;
+  font-size: .93rem;
+}
+.lsa-booking-workspace__tabs a[aria-current],
+.lsa-booking-workspace__tabs .lsa-booking-workspace__tab--selected,
+.lsa-booking-workspace__phone-filter[aria-current] { color: #174d3f; background: #e4efe8; font-weight: 700; }
+.lsa-booking-workspace__phone-filter,
+.lsa-booking-workspace__menu--secondary summary { border: 1px solid var(--lsa-line); }
+.lsa-booking-workspace__search {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+}
+.lsa-booking-workspace__query { flex: 1 1 20rem; min-width: 0; }
+.lsa-booking-workspace__query input { width: 100%; }
+.lsa-booking-workspace__classification select { min-width: 130px; }
+.lsa-booking-workspace .lsa-booking-workspace__search-button {
+  background: #173d35;
+  border: 1px solid #173d35;
+  color: #fff;
+  white-space: nowrap;
+}
+.lsa-booking-workspace .lsa-booking-workspace__search-button:is(:hover, :focus-visible) {
+  background: #205346;
+}
+.lsa-booking-workspace .lsa-booking-list__table table { min-width: 0; }
+.lsa-booking-workspace .lsa-booking-list__table th { background: #eef1ed; }
+.lsa-booking-workspace .lsa-booking-list__table td > small { display: block; }
+.lsa-booking-workspace .lsa-guest-classification { margin-block: 5px 0; }
+.lsa-booking-workspace .lsa-guest-classification__badge { padding: 3px 9px; font-size: 12px; }
+.lsa-booking-workspace .lsa-booking-card { gap: 8px; }
+.lsa-booking-workspace .lsa-booking-card__summary { gap: 10px 12px; }
+.lsa-booking-workspace .lsa-list-col-guest { width: 17%; }
+.lsa-booking-workspace .lsa-list-col-property { width: 14%; }
+.lsa-booking-workspace .lsa-list-col-date { width: 18%; }
+.lsa-booking-workspace .lsa-list-col-money { width: 10%; }
+.lsa-booking-workspace .lsa-list-col-status { width: 12%; }
+.lsa-booking-workspace .lsa-list-col-actions { width: 19%; }
+.lsa-booking-workspace__actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.lsa-booking-workspace__actions a {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 8px;
+  border: 1px solid var(--lsa-line);
+  border-radius: 8px;
+  color: #174d3f;
+  min-height: 36px;
+  box-sizing: border-box;
+  font-size: .8rem;
+  text-decoration: none;
+}
+.lsa-booking-workspace__actions a:is(:hover, :focus-visible) { background: #e4efe8; }
+.lsa-booking-workspace__actions a[data-booking-contact-link] { font-weight: 700; }
+.lsa-booking-workspace .lsa-booking-list__classification-note {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 12px;
+  flex-wrap: wrap;
+  border-block-start: 1px solid var(--lsa-line);
+  padding-block-start: 12px;
+  margin-block-end: 0;
+}
+.lsa-booking-list__classification-note p { margin-block: 0 4px; }
+.lsa-booking-list__classification-note summary { cursor: pointer; }
+.lsa-booking-workspace__contact-results { display: grid; gap: 12px; }
+.lsa-booking-workspace .lsa-booking-workspace__contact-card { margin: 0; gap: 8px; }
+.lsa-booking-workspace__contact-card :is(h3, p) { margin: 0; }
+.lsa-booking-workspace__missing-label {
+  background: #f7ebdc;
+  color: #75491a;
+  border-radius: 9px;
+  padding: 4px 9px;
+  font-size: .85rem;
+}
+.lsa-booking-workspace__quick-phone { display: flex; align-items: start; flex-wrap: wrap; gap: 10px; }
+.lsa-booking-workspace__quick-phone .booking-phone-field { flex: 1 1 320px; }
+.lsa-booking-workspace__quick-phone > button { margin-block-start: 30px; }
+.lsa-booking-workspace .checkout-phone,
+.lsa-booking-guest-editor__fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  gap: 12px;
+}
+.lsa-booking-workspace .checkout-phone label,
+.lsa-booking-guest-editor__fields label { display: block; }
+.lsa-booking-workspace .checkout-phone :is(select,input),
+.lsa-booking-guest-editor__fields input { width: 100%; box-sizing: border-box; min-height: 43px; }
+.lsa-booking-guest-editor { max-width: 640px; margin-inline: auto; }
+.lsa-booking-guest-editor h2 { margin: 0 0 12px; }
+.lsa-booking-guest-editor__fields { margin-block: 16px; }
+.lsa-booking-workspace__dialog {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  padding: 48px 18px 16px;
+  width: min(470px, 100vw);
+  height: 100dvh;
+  max-height: none;
+  box-sizing: border-box;
+  border: 0;
+  overflow-y: auto;
+  background: #fff;
+  color: var(--lsa-ink);
+}
+.lsa-booking-workspace__dialog::backdrop { background: #111d366e; }
+.lsa-booking-workspace__dialog .lsa-booking-guest-editor { border: 0; padding: 0; box-shadow: none; }
+.lsa-booking-workspace__close {
+  position: absolute;
+  inset-block-start: 12px;
+  inset-inline-end: 16px;
+  min-width: 36px;
+  min-height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--lsa-line);
+  background: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+@media (max-width: 670px) {
+  .lsa-booking-workspace .lsa-booking-workspace__heading { gap: 12px; padding: 18px; }
+  .lsa-booking-workspace__heading h1 { font-size: clamp(24px, 7vw, 31px); }
+  .lsa-booking-workspace__navigation { align-items: start; }
+  .lsa-booking-workspace__search { flex-wrap: wrap; }
+  .lsa-booking-workspace__query { flex-basis: 100%; }
+  .lsa-booking-workspace__classification { flex: 1; }
+  .lsa-booking-workspace__classification select { width: 100%; }
+  .lsa-booking-workspace .lsa-booking-workspace__search > button { width: auto; }
+  .lsa-booking-guest-editor__fields { grid-template-columns: 1fr; }
+  .lsa-booking-workspace__quick-phone > button { margin-block-start: 0; }
+}
