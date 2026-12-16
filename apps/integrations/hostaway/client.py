@@ -400,7 +400,19 @@ class HostawayClient:
 
     def invoice_search_page(self, *, after_id=None):
         """Bounded owner lookup; phone matching stays in memory, not in URL logs."""
-        params = [("limit", 50), ("includeResources", 0)]
+        return self._reservation_search_page(after_id=after_id)
+
+    def missing_phone_search_page(self, *, channel_id, departure_start: date, after_id=None):
+        return self._reservation_search_page(
+            after_id=after_id,
+            filters=[
+                ("channelId", channel_id),
+                ("departureStartDate", departure_start.isoformat()),
+            ],
+        )
+
+    def _reservation_search_page(self, *, after_id, filters=()):
+        params = [("limit", 50), ("includeResources", 0), *filters]
         if after_id is not None:
             _validate_reservation_id(after_id)
             params.append(("afterId", after_id))
@@ -632,6 +644,22 @@ class HostawayClient:
         ):
             raise HostawayConfigurationError("day_use_phone_readback_mismatch")
         return after
+
+    def write_reservation_phone(self, reservation_id: int, *, phone: str):
+        """Write only the contact field after the caller admits a verified correction."""
+        from apps.core.phone_numbers import normalize_phone_number
+
+        _validate_reservation_id(reservation_id)
+        if not settings.HOSTAWAY_LIVE_BOOKING_ENABLED:
+            raise HostawayConfigurationError("hostaway_live_booking_disabled")
+        expected = normalize_phone_number(phone)
+        # Do not retry this write, including an authentication response.
+        response = self._request_put(
+            f"/reservations/{reservation_id}",
+            json_body={"phone": expected},
+            token=self._token_provider.get_token(),
+        )
+        self._raise_for_response(response, retry_exhausted=False)
 
     def cancel_morning_reservation(self, reservation_id: int) -> HostawayReservationSnapshot:
         """Reverse only an explicitly recorded MorningStay; no automatic cancellation."""

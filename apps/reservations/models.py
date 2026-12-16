@@ -1118,6 +1118,17 @@ class RefundObligation(models.Model):
         return f"{intent.guest_first_name} {intent.guest_last_name}".strip()
 
 
+class HostawayPhoneCorrection(models.Model):
+    """An admitted phone write with no automatic retry after an uncertain outcome."""
+
+    hostaway_reservation_id = models.PositiveBigIntegerField(primary_key=True)
+    started_at = models.DateTimeField(auto_now_add=True)
+    verified_at = models.DateTimeField(null=True)
+
+    def __str__(self):
+        return str(self.hostaway_reservation_id)
+
+
 from .day_use_models import (  # noqa: F401, E402
     DayUse08DeliveryAttempt,
     DayUse08PaymentDelivery,
