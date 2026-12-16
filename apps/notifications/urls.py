@@ -11,6 +11,7 @@ from apps.payments import channel_views, owner_payment_links
 from apps.reservations import day_use_views, morning_views, operations_views, stay_extension_views
 from apps.reservations.guest_check_views import guest_classification_check
 from apps.reservations.guest_file_views import guest_file, guest_file_for_booking
+from apps.reservations.missing_booking_phones import missing_booking_phones
 from apps.reservations.telegram_stay_activation import activate as telegram_stay_activate
 
 from . import health, invoice_views, manual_guest_views, views
@@ -195,6 +196,11 @@ urlpatterns = [
         "admin/operations/bookings/",
         operations_views.booking_list,
         name="booking_list",
+    ),
+    path(
+        "admin/operations/bookings/missing-phones/",
+        missing_booking_phones,
+        name="missing_booking_phones",
     ),
     path(
         "admin/operations/bookings/<uuid:reservation_id>/",

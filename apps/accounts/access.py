@@ -53,6 +53,7 @@ MANAGER_VIEW_NAMES = frozenset(
         "guest_message_detail",
         "guest_message_media",
         "booking_list",
+        "missing_booking_phones",
         "channel_collection_list",
         "channel_collection_detail",
         "channel_collection_result",

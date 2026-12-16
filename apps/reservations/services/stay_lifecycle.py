@@ -17,7 +17,11 @@ def checkout_datetime(reservation: Reservation) -> datetime:
     listing zones use Casablanca for Morocco and Riyadh for other properties;
     the viewer's current timezone must never change the cancellation cutoff.
     """
-    property_obj = reservation.property
+    return property_checkout_datetime(reservation.property, reservation.check_out)
+
+
+def property_checkout_datetime(property_obj, check_out, *, checkout_hour=None) -> datetime:
+    """Resolve a Hostaway checkout hour or the existing property defaults."""
     country = (getattr(property_obj, "country_code", "") or "").strip().upper()
     fallback = "Africa/Casablanca" if country == "MA" else "Asia/Riyadh"
     name = (getattr(property_obj, "time_zone_name", "") or "").strip()
@@ -28,13 +32,14 @@ def checkout_datetime(reservation: Reservation) -> datetime:
     hour = next(
         value
         for value in (
+            checkout_hour,
             getattr(property_obj, "display_check_out_hour", None),
             getattr(property_obj, "check_out_time", None),
             12,
         )
         if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 24
     )
-    return datetime.combine(reservation.check_out, time.min, zone) + timedelta(hours=hour)
+    return datetime.combine(check_out, time.min, zone) + timedelta(hours=hour)
 
 
 def cancellation_blocker(reservation: Reservation, *, now: datetime | None = None) -> str:
