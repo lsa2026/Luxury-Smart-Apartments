@@ -168,7 +168,11 @@ def test_duplicate_exact_workers_commit_one_submission(fresh, direct_enabled):  
         finally:
             close_old_connections()
 
-    with patch.object(worker.carrier, "call", side_effect=carrier), ThreadPoolExecutor(2) as pool:
+    with (
+        patch.object(worker.carrier, "call", side_effect=carrier),
+        patch("apps.notifications.direct_message_status._publish"),
+        ThreadPoolExecutor(2) as pool,
+    ):
         first = pool.submit(run)
         try:
             assert submitted.wait(15)

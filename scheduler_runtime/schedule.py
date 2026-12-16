@@ -41,11 +41,6 @@ def build_beat_schedule(settings: Mapping[str, Any]) -> dict[str, dict[str, Any]
             "task": "apps.reservations.tasks.forward_due_message_sources",
             "schedule": 60,
         }
-        schedule["website-direct-message-status"] = {
-            "task": "apps.reservations.tasks.recover_direct_message_status",
-            "schedule": crontab(minute="*/10"),
-            "options": {"expires": 540},
-        }
     if settings.get("LOYALTY_WHATSAPP_NOTICES_ENABLED", False):
         schedule["loyalty-movement-whatsapp"] = {
             "task": "apps.loyalty.tasks.recover_movement_notices_task",

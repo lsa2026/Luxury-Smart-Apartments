@@ -172,10 +172,12 @@ def test_django_and_standalone_use_one_schedule_definition():
     values["MESSAGE_SOURCE_RELAY_ENABLED"] = True
     schedule = build_beat_schedule(values)
     assert schedule["website-source-relay"]["schedule"] == 60
-    status = schedule["website-direct-message-status"]
-    assert status["task"] == "apps.reservations.tasks.recover_direct_message_status"
-    assert status["schedule"].minute == {0, 10, 20, 30, 40, 50}
-    assert status["options"]["expires"] < 600
+    status_tasks = {
+        "apps.reservations.tasks.recover_direct_message_status",
+        "apps.reservations.tasks.check_direct_message_once",
+        "apps.reservations.tasks.restore_deferred_direct_message_checks",
+    }
+    assert status_tasks.isdisjoint(entry["task"] for entry in schedule.values())
 
 
 def test_blueprint_keeps_scheduler_environment_separate():
