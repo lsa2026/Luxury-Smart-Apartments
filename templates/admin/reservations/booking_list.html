@@ -62,9 +62,9 @@
     <div class="lsa-booking-list__classification-note" data-guest-classification-state="{{ classification_state.status }}" data-status-url="{% url 'notifications:booking_list' %}?classification_status=1">
       <div>
         <p role="status" aria-live="polite" data-classification-status>{% if classification_state.status == 'complete' %}اكتمل فحص سجلات هوستاوي — {{ classification_checked_at|localized_datetime }}{% elif classification_state.status == 'queued' or classification_state.status == 'running' %}جارٍ فحص سجلات هوستاوي{% else %}تعذّر التحقق من التصنيف حاليًا{% endif %}</p>
-        <details><summary>عن تصنيف الضيوف</summary>
+        <details><summary>عن التصنيف والمبالغ</summary>
           <p>يُصنّف الضيف عائدًا إذا وُجد حجز مؤكد آخر يطابق بريده الإلكتروني أو رقم جواله. يكتمل التصنيف بعد فحص سجلات هوستاوي.</p>
-          <p>إجمالي المدفوع قبل خصم المسترد. متوسط الليلة هو إجمالي قيمة الحجز مقسومًا على عدد الليالي.</p>
+          <p>تُعرض الدفعات قبل خصم المسترد. متوسط الليلة هو إجمالي قيمة الحجز مقسومًا على عدد الليالي.</p>
         </details>
       </div>
       <form method="post">{% csrf_token %}<button class="lsa-btn lsa-btn--ghost" name="action" value="refresh_guest_classification">تحديث التصنيف</button></form>
