@@ -1,7 +1,7 @@
 """Phone correction with a synthetic Hostaway provider and a real database claim."""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from threading import Event
 from unittest.mock import MagicMock, Mock
 
@@ -12,7 +12,11 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.integrations.hostaway.client import HostawayClient
-from apps.integrations.hostaway.exceptions import HostawayTimeoutError
+from apps.integrations.hostaway.exceptions import (
+    HostawayConfigurationError,
+    HostawayNotFoundError,
+    HostawayTimeoutError,
+)
 from apps.reservations.models import HostawayPhoneCorrection
 from tests.test_booking_models_services import make_property
 
@@ -46,20 +50,20 @@ def provider(monkeypatch):
     }
     mock = MagicMock()
     mock.return_value.__enter__.return_value = mock
-    mock.missing_phone_search_page.return_value = [row]
+    mock.guest_contact_search_page.return_value = [row]
     mock.get_paid_source_document.side_effect = lambda identifier: {
         "status": "success",
         "result": row.copy(),
     }
-    mock.write_reservation_phone.side_effect = lambda identifier, phone: row.update(
-        phone=phone, status="modified"
+    mock.write_reservation_contact.side_effect = lambda identifier, changes: row.update(
+        **changes, status="modified"
     )
     monkeypatch.setattr("apps.reservations.missing_booking_phones.HostawayClient", mock)
     return mock, row
 
 
-def get_ticket(operations, channel=2005):
-    response = operations.get(reverse("notifications:missing_booking_phones"), {"channel": channel})
+def get_ticket(operations):
+    response = operations.get(reverse("notifications:missing_booking_phones"))
     assert response.status_code == 200
     assert "no-store" in response.headers["Cache-Control"]
     return response.context["bookings"][0]["ticket"]
@@ -68,37 +72,45 @@ def get_ticket(operations, channel=2005):
 def submit(operations, ticket):
     return operations.post(
         reverse("notifications:missing_booking_phones"),
-        {"ticket": ticket, "phone": "\u200e+1\u00a0(202) 555-0123"},
+        {"action": "save", "ticket": ticket, "phone": "\u200e+1\u00a0(202) 555-0123"},
     )
 
 
-@pytest.mark.parametrize("channel,name", [(2005, "bookingcom"), (2018, "airbnbOfficial")])
+@pytest.mark.parametrize(
+    "channel,name", [(2005, "bookingcom"), (2018, "airbnbOfficial"), (2000, "direct")]
+)
 def test_list_and_save_once(operations, provider, channel, name):
     mock, row = provider
     row.update(channelId=channel, channelName=name)
-    ticket = get_ticket(operations, channel)
+    ticket = get_ticket(operations)
     assert submit(operations, ticket).status_code == 302
     assert submit(operations, ticket).status_code == 302
-    mock.missing_phone_search_page.assert_called_once_with(
-        channel_id=channel, departure_start=timezone.now().date() - timedelta(days=1), after_id=None
-    )
-    mock.write_reservation_phone.assert_called_once_with(row["id"], phone=PHONE)
+    mock.guest_contact_search_page.assert_called_once_with(after_id=None)
+    mock.write_reservation_contact.assert_called_once_with(row["id"], changes={"phone": PHONE})
     assert HostawayPhoneCorrection.objects.get(pk=row["id"]).verified_at is not None
 
 
-def test_list_filters_inquiry_other_channels_and_existing_phone(operations, provider):
+def test_list_includes_all_sources_and_history_but_only_missing_phones(operations, provider):
     mock, row = provider
-    mock.missing_phone_search_page.return_value = [
+    mock.guest_contact_search_page.return_value = [
         row,
         {**row, "id": 90001235, "status": "inquiry"},
-        {**row, "id": 90001236, "source": "Gathern"},
+        {**row, "id": 90001236, "source": "Gathern", "channelId": 2000, "channelName": "direct"},
         {**row, "id": 90001237, "guestCountry": "SA", "phone": "٠٥٠ ١٢٣ ٤٥٦٧"},
         {**row, "id": 90001238, "listingMapId": 90123456},
         {key: value for key, value in {**row, "id": 90001239}.items() if key != "phone"},
+        {**row, "id": 90001240, "arrivalDate": "2020-12-01", "departureDate": "2020-12-02"},
+        {**row, "id": 90001241, "source": "LSA_MorningStay", "channelName": "direct"},
     ]
     response = operations.get(reverse("notifications:missing_booking_phones"))
-    assert [booking["id"] for booking in response.context["bookings"]] == [row["id"]]
-    mock.write_reservation_phone.assert_not_called()
+    assert [booking["id"] for booking in response.context["bookings"]] == [
+        row["id"],
+        90001236,
+        90001238,
+        90001240,
+        90001241,
+    ]
+    mock.write_reservation_contact.assert_not_called()
 
 
 def test_last_read_preserves_a_number_just_added_elsewhere(operations, provider):
@@ -109,35 +121,51 @@ def test_last_read_preserves_a_number_just_added_elsewhere(operations, provider)
         {"status": "success", "result": {**row, "phone": OTHER_PHONE}},
     ]
     assert submit(operations, ticket).status_code == 302
-    mock.write_reservation_phone.assert_not_called()
+    mock.write_reservation_contact.assert_not_called()
     assert not HostawayPhoneCorrection.objects.exists()
 
 
 def test_timeout_after_write_is_reconciled_without_a_second_put(operations, provider):
     mock, row = provider
 
-    def timeout_after_write(identifier, phone):
-        row.update(phone=phone, status="modified")
+    def timeout_after_write(identifier, changes):
+        row.update(**changes, status="modified")
         raise HostawayTimeoutError("synthetic timeout")
 
-    mock.write_reservation_phone.side_effect = timeout_after_write
+    mock.write_reservation_contact.side_effect = timeout_after_write
     ticket = get_ticket(operations)
     submit(operations, ticket)
     submit(operations, ticket)
-    mock.write_reservation_phone.assert_called_once()
+    mock.write_reservation_contact.assert_called_once()
     assert HostawayPhoneCorrection.objects.get().verified_at is not None
 
 
 def test_uncertain_write_is_never_repeated(operations, provider):
     mock, row = provider
-    mock.write_reservation_phone.side_effect = HostawayTimeoutError("synthetic timeout")
+    mock.write_reservation_contact.side_effect = HostawayTimeoutError("synthetic timeout")
     ticket = get_ticket(operations)
     submit(operations, ticket)
     submit(operations, ticket)
-    mock.write_reservation_phone.assert_called_once()
+    mock.write_reservation_contact.assert_called_once()
     assert HostawayPhoneCorrection.objects.get().verified_at is None
     response = operations.get(reverse("notifications:missing_booking_phones"))
     assert response.context["bookings"][0]["needs_review"]
+
+
+def test_late_readback_releases_claim_for_a_new_contact_edit(operations, provider):
+    mock, row = provider
+    mock.write_reservation_contact.side_effect = HostawayTimeoutError
+    submit(operations, get_ticket(operations))
+    assert HostawayPhoneCorrection.objects.get().verified_at is None
+    row.update(phone=PHONE, status="modified")
+    url = reverse("notifications:missing_booking_phones")
+    editor = operations.get(url, {"booking": row["id"]}).context["edit"]
+    assert not editor["needs_review"]
+    mock.write_reservation_contact.side_effect = lambda identifier, changes: row.update(**changes)
+    operations.post(url, {"action": "save", "ticket": editor["ticket"], "guestCity": "Riyadh"})
+    assert mock.write_reservation_contact.call_count == 2
+    mock.write_reservation_contact.assert_called_with(row["id"], changes={"guestCity": "Riyadh"})
+    assert HostawayPhoneCorrection.objects.get().verified_at is not None
 
 
 def test_changed_identity_and_invalid_ticket_do_not_write(operations, provider):
@@ -146,23 +174,110 @@ def test_changed_identity_and_invalid_ticket_do_not_write(operations, provider):
     row.update(departureDate=(timezone.now().date() + timedelta(days=5)).isoformat())
     submit(operations, ticket)
     submit(operations, "tampered")
-    mock.write_reservation_phone.assert_not_called()
+    mock.write_reservation_contact.assert_not_called()
     assert not HostawayPhoneCorrection.objects.exists()
 
 
-def test_checkout_cutoff_applies_to_list_and_previously_issued_ticket(
-    operations, provider, monkeypatch
-):
+def test_lookup_by_hostaway_id_and_later_edit_keep_existing_phone(operations, provider):
     mock, row = provider
-    # The reservation's explicit noon checkout is at 09:00 UTC in Riyadh.
-    row.update(arrivalDate="2026-12-15", departureDate="2026-12-16", checkOutTime=12)
-    monkeypatch.setattr(timezone, "now", lambda: datetime(2026, 12, 16, 8, 59, tzinfo=UTC))
     ticket = get_ticket(operations)
-    monkeypatch.setattr(timezone, "now", lambda: datetime(2026, 12, 16, 9, tzinfo=UTC))
-    response = operations.get(reverse("notifications:missing_booking_phones"))
-    assert response.context["bookings"] == []
     assert submit(operations, ticket).status_code == 302
-    mock.write_reservation_phone.assert_not_called()
+    url = reverse("notifications:missing_booking_phones")
+    results = operations.post(url, {"action": "lookup", "kind": "reference", "query": "٩٠٠٠١٢٣٤"})
+    assert [booking["id"] for booking in results.context["bookings"]] == [row["id"]]
+    assert mock.guest_contact_search_page.call_count == 1
+    editor = operations.get(url, {"booking": row["id"]}).context["edit"]
+    assert next(field for field in editor["fields"] if field["key"] == "phone")["value"] == PHONE
+    response = operations.post(
+        url,
+        {
+            "action": "save",
+            "ticket": editor["ticket"],
+            "phone": PHONE,
+            "guestEmail": "updated@example.invalid",
+            "guestAddress": "17 Test Street",
+            "totalPrice": "1",
+        },
+    )
+    assert response.status_code == 302
+    mock.write_reservation_contact.assert_called_with(
+        row["id"],
+        changes={"guestEmail": "updated@example.invalid", "guestAddress": "17 Test Street"},
+    )
+    assert mock.write_reservation_contact.call_count == 2
+    assert row["phone"] == PHONE
+
+
+def test_lookup_by_phone_scans_across_pages_and_matches_whole_number(operations, provider):
+    mock, row = provider
+    same_suffix = {**row, "id": 90001235, "phone": "+442055550123"}
+    row.update(phone=PHONE, source="Gathern")
+    page = [{**same_suffix, "id": 1000 + pos} for pos in range(100)]
+    mock.guest_contact_search_page.side_effect = [page, [row]]
+    results = operations.post(
+        reverse("notifications:missing_booking_phones"),
+        {
+            "action": "lookup",
+            "kind": "phone",
+            "query": "001 202 555 0123",
+        },
+    )
+    assert [booking["id"] for booking in results.context["bookings"]] == [row["id"]]
+    assert [c.kwargs["after_id"] for c in mock.guest_contact_search_page.call_args_list] == [
+        None,
+        1099,
+    ]
+    mock.write_reservation_contact.assert_not_called()
+
+
+def test_phone_search_continues_across_the_bounded_scan_window(operations, provider):
+    mock, row = provider
+    row.update(phone=PHONE)
+    mock.guest_contact_search_page.side_effect = [
+        [{**row, "id": base + i, "phone": OTHER_PHONE} for i in range(100)]
+        for base in (1000, 1100, 1200, 1300)
+    ] + [[row]]
+    url = reverse("notifications:missing_booking_phones")
+    fields = {"action": "lookup", "kind": "phone", "query": PHONE}
+    first = operations.post(url, fields)
+    assert not first.context["bookings"]
+    match = operations.post(url, {**fields, "continuation": first.context["continuation"]})
+    assert [item["id"] for item in match.context["bookings"]] == [row["id"]]
+    mock.guest_contact_search_page.assert_called_with(after_id=1399)
+
+
+def test_search_exact_channel_reference_when_hostaway_id_not_found(operations, provider):
+    mock, row = provider
+    row.update(channelReservationId="910222")
+    mock.get_paid_source_document.side_effect = HostawayNotFoundError
+    response = operations.post(
+        reverse("notifications:missing_booking_phones"),
+        {
+            "action": "lookup",
+            "kind": "reference",
+            "query": "910222",
+        },
+    )
+    assert [booking["id"] for booking in response.context["bookings"]] == [row["id"]]
+
+
+def test_editor_rejects_stale_snapshot_and_deleting_number(operations, provider):
+    mock, row = provider
+    row.update(phone=PHONE, guestEmail="existing@example.invalid")
+    url = reverse("notifications:missing_booking_phones")
+    ticket = operations.get(url, {"booking": row["id"]}).context["edit"]["ticket"]
+    row.update(guestEmail="concurrent@example.invalid")
+    assert (
+        operations.post(
+            url, {"action": "save", "ticket": ticket, "guestAddress": "new"}
+        ).status_code
+        == 302
+    )
+    ticket = operations.get(url, {"booking": row["id"]}).context["edit"]["ticket"]
+    assert (
+        operations.post(url, {"action": "save", "ticket": ticket, "phone": ""}).status_code == 302
+    )
+    mock.write_reservation_contact.assert_not_called()
 
 
 def test_requires_operations_access(client, provider):
@@ -174,16 +289,35 @@ def test_requires_operations_access(client, provider):
     mock.assert_not_called()
 
 
-def test_hostaway_write_contains_only_phone_and_is_never_retried(settings):
+def test_old_release_can_still_admit_phone_write_during_rollout():
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO reservations_hostawayphonecorrection "
+            "(hostaway_reservation_id, started_at) VALUES (%s, %s)",
+            [90001234, timezone.now()],
+        )
+    claim = HostawayPhoneCorrection.objects.get(pk=90001234)
+    assert claim.expected_digest == ""
+    assert claim.changed_fields == []
+    assert claim.verified_at is None
+
+
+def test_hostaway_write_allowlists_contact_and_is_never_retried(settings):
     settings.HOSTAWAY_LIVE_BOOKING_ENABLED = True
     with HostawayClient() as client:
         client._token_provider = Mock()
         client._token_provider.get_token.return_value = "synthetic-token"
         client._request_put = Mock(side_effect=HostawayTimeoutError("synthetic timeout"))
+        with pytest.raises(HostawayConfigurationError):
+            client.write_reservation_contact(90001234, changes={"totalPrice": "1"})
         with pytest.raises(HostawayTimeoutError):
-            client.write_reservation_phone(90001234, phone=PHONE)
+            client.write_reservation_contact(
+                90001234, changes={"phone": PHONE, "guestCity": "Riyadh"}
+            )
         client._request_put.assert_called_once_with(
-            "/reservations/90001234", json_body={"phone": PHONE}, token="synthetic-token"
+            "/reservations/90001234",
+            json_body={"phone": PHONE, "guestCity": "Riyadh"},
+            token="synthetic-token",
         )
 
 
@@ -194,10 +328,10 @@ def test_concurrent_operators_admit_one_write(operations, provider):
     ticket = get_ticket(operations)
     entered, release = Event(), Event()
 
-    def slow_write(identifier, phone):
+    def slow_write(identifier, changes):
         entered.set()
         assert release.wait(10)
-        row.update(phone=phone, status="modified")
+        row.update(**changes, status="modified")
 
     def first_submit():
         try:
@@ -205,7 +339,7 @@ def test_concurrent_operators_admit_one_write(operations, provider):
         finally:
             close_old_connections()
 
-    mock.write_reservation_phone.side_effect = slow_write
+    mock.write_reservation_contact.side_effect = slow_write
     with ThreadPoolExecutor(max_workers=1) as pool:
         first = pool.submit(first_submit)
         try:
@@ -214,5 +348,5 @@ def test_concurrent_operators_admit_one_write(operations, provider):
         finally:
             release.set()
         assert first.result(timeout=10) == 302
-    mock.write_reservation_phone.assert_called_once()
+    mock.write_reservation_contact.assert_called_once()
     assert HostawayPhoneCorrection.objects.get().verified_at is not None
