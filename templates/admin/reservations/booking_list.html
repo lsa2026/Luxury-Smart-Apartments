@@ -1,60 +1,38 @@
 {% extends "admin/base_site.html" %}
-{% load i18n presentation static %}
-{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/admin-booking-list.css' %}?v=20261023-navigation"><link rel="stylesheet" href="{% static 'css/admin-stay-extension.css' %}">{% endblock %}
-{% block extrahead %}{{ block.super }}<script src="{% static 'js/admin-guest-classification.js' %}" defer></script><script src="{% static 'js/admin-booking-status.js' %}" defer></script>{% endblock %}
+{% load i18n l10n presentation static %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/admin-booking-list.css' %}?v=20261216-workspace">{% endblock %}
+{% block extrahead %}{{ block.super }}<script src="{% static 'js/admin-guest-classification.js' %}" defer></script><script src="{% static 'js/admin-booking-status.js' %}" defer></script><script src="{% static 'js/checkout-phone.js' %}?v=20261216-workspace" defer></script><script src="{% static 'js/admin-booking-workspace.js' %}" defer></script>{% endblock %}
 {% block content_title %}{% endblock %}
+{% block bodyclass %}{{ block.super }} lsa-booking-workspace-page{% endblock %}
 
 {% block content %}
 {% language "ar" %}
-<main class="lsa-dashboard lsa-operations-screen lsa-booking-list-screen" dir="rtl">
+<main class="lsa-dashboard lsa-operations-screen lsa-booking-list-screen lsa-booking-workspace" dir="rtl">
   {{ booking_status_watch|json_script:"booking-status-watch" }}
   <span hidden data-booking-status-url="{% url 'notifications:booking_list' %}"></span>
-  <section class="lsa-page-head lsa-page-head--operations">
-    <div>
-      <span class="lsa-kicker"><i></i> مساحة الحجوزات</span>
-      <h1>إدارة الحجوزات</h1>
-      <p>الحجوزات المؤكدة في هوستاوي، المدفوعة والتي تنتظر الدفع.</p>
-    </div>
-    <div class="lsa-page-head__actions">
-      <a class="lsa-btn lsa-btn--gold" href="{% url 'notifications:manual_booking_create' %}">＋ إنشاء حجز جديد</a>
-      <a class="lsa-btn lsa-btn--gold lsa-extension-button" href="{% url 'notifications:stay_extension_sources' %}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 3v4m8-4v4M4 10h16M20 13V6H4v15h9m5-6v8m-4-4h8"/></svg> تمديد الحجز</a>
-      <a class="lsa-btn lsa-btn--gold" href="{% url 'notifications:morning_create' %}">☀ إنشاء حجز صباحي</a>
-      <a class="lsa-btn lsa-btn--ghost" href="{% url 'notifications:morning_list' %}">الحجوزات الصباحية</a>
-      <a class="lsa-btn lsa-btn--gold" href="{% url 'notifications:day_use_list' %}">الحجوزات النهارية</a>
-      <a class="lsa-btn lsa-btn--ghost" href="{% url 'notifications:missing_booking_phones' %}"><span aria-hidden="true">☎</span> حجوزات بلا جوال</a>
-    </div>
-  </section>
-
-  {% if loyalty_ui_enabled %}<p><a class="lsa-btn" href="{% url 'loyalty:admin' %}">إدارة برنامج الولاء وسجل النقاط</a></p>{% endif %}
-  <section class="lsa-panel lsa-booking-list__search">
-    <form method="get" class="lsa-inline-form" aria-label="البحث عن حجز">
-      <label>البحث عن حجز<input type="search" name="q" value="{{ query }}" placeholder="الاسم أو الجوال أو البريد أو المرجع" autocomplete="off"></label>
-      <label>تصنيف الضيف<select name="guest_type"><option value="">كل الضيوف</option value="new"{% if guest_type == 'new' %} selected{% endif %}>ضيف جديد</option><option value="returning"{% if guest_type == 'returning' %} selected{% endif %}>ضيف عائد</option><option value="unknown"{% if guest_type == 'unknown' %} selected{% endif %}>بيانات غير كافية</option></select></label>
-      <button type="submit" class="lsa-btn lsa-btn--gold">بحث</button>
-    </form>
-  </section>
-  <section class="lsa-booking-list__classification-note" data-guest-classification-state="{{ classification_state.status }}" data-status-url="{% url 'notifications:booking_list' %}?classification_status=1">
-    <p>ضيف عائد: يوجد حجز مؤكد آخر في هوستاوي يطابق البريد الإلكتروني أو رقم الجوال، ويكفي أحدهما. يشمل الفحص جميع قنوات هوستاوي، ومنها بوكنق، ويستبعد الحجوزات الملغاة وغير المؤكدة. لا يُصنّف الضيف جديدًا قبل اكتمال الفحص.</p>
-    <p role="status" aria-live="polite" data-classification-status>{% if classification_state.status == 'complete' %}اكتمل فحص سجلات هوستاوي: {{ classification_checked_at|localized_datetime }}.{% elif classification_state.status == 'queued' or classification_state.status == 'running' %}جارٍ فحص سجلات هوستاوي؛ ستُحدّث النتائج عند اكتماله.{% else %}تعذر التحقق من سجلات هوستاوي حاليًا؛ يبقى التصنيف غير متحقق حتى اكتمال الفحص.{% endif %}</p>
-    <form method="post">{% csrf_token %}<button class="lsa-btn lsa-btn--ghost" name="action" value="refresh_guest_classification">تحديث التصنيف من هوستاوي</button></form>
-  </section>
-
+  {% include "admin/reservations/includes/booking_workspace.html" %}
   <section class="lsa-panel lsa-booking-list__panel">
     {% if bookings %}
     <div class="lsa-table-scroll lsa-booking-list__table">
       <table>
-        <colgroup><col class="lsa-list-col-guest"><col class="lsa-list-col-property"><col class="lsa-list-col-date"><col class="lsa-list-col-nights"><col class="lsa-list-col-money"><col class="lsa-list-col-money"><col class="lsa-list-col-status"></colgroup>
-        <thead><tr><th scope="col">الضيف</th><th scope="col">الشقة</th><th scope="col">تاريخ الدخول</th><th scope="col">الليالي</th><th scope="col">إجمالي المدفوع</th><th scope="col">متوسط سعر الليلة</th><th scope="col">الحالة</th></tr></thead>
+        <colgroup><col class="lsa-list-col-guest"><col class="lsa-list-col-property"><col class="lsa-list-col-date"><col class="lsa-list-col-money"><col class="lsa-list-col-money"><col class="lsa-list-col-status"><col class="lsa-list-col-actions"></colgroup>
+        <thead>
+          <tr><th scope="col">الضيف</th><th scope="col">الشقة والمصدر</th><th scope="col">الإقامة</th><th scope="col">إجمالي المدفوع</th><th scope="col">متوسط سعر الليلة</th><th scope="col">الحالة</th><th scope="col">الإجراءات</th></tr>
+        </thead>
         <tbody>
           {% for booking in bookings %}
           <tr>
-            <td><a class="lsa-booking-list__guest" href="{% url 'notifications:guest_file_for_booking' booking.pk %}"><b>{% if booking.booking_intent %}{{ booking.booking_intent.guest_first_name }} {{ booking.booking_intent.guest_last_name }}{% else %}ضيف غير مسجل{% endif %}</b><small>ملف الضيف وسجل حجوزاته ←</small></a>{% include 'admin/reservations/includes/guest_classification.html' %}<a href="{% url 'notifications:booking_detail' booking.pk %}">فتح الحجز وإدارته ←</a></td>
-            <td>{{ booking.property|localized_property_name|default:"شقة غير محددة" }}</td>
-            <td>{{ booking.check_in|localized_date }}</td>
-            <td>{{ booking.nights }}</td>
+            <td>
+              <a class="lsa-booking-list__guest" href="{% url 'notifications:guest_file_for_booking' booking.pk %}"><strong>{% if booking.booking_intent %}{{ booking.booking_intent.guest_first_name }} {{ booking.booking_intent.guest_last_name }}{% else %}ضيف غير مسجل{% endif %}</strong></a>
+              <small><bdi>#{{ booking.hostaway_reservation_id|unlocalize }}</bdi></small>
+              {% include "admin/reservations/includes/guest_classification.html" %}
+            </td>
+            <td><strong>{{ booking.property|localized_property_name|default:"شقة غير محددة" }}</strong><small>{{ booking.get_source_type_display }}</small></td>
+            <td>{{ booking.check_in|localized_date }} إلى {{ booking.check_out|localized_date }}<small>الليالي {{ booking.nights }}</small></td>
             <td>{% include "admin/reservations/includes/booking_paid_summary.html" %}</td>
             <td>{% if booking.admin_average_nightly_price != None %}{{ booking.admin_average_nightly_price|format_money:booking.currency }}{% else %}<small>غير متاح</small>{% endif %}</td>
             <td><span class="lsa-booking-status lsa-booking-status--{{ booking.admin_status_code }}">{{ booking.admin_status_label }}</span></td>
+            <td>{% include "admin/reservations/includes/booking_workspace_actions.html" %}</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -62,23 +40,37 @@
     </div>
     <div class="lsa-booking-list__cards">
       {% for booking in bookings %}
-      <a class="lsa-booking-card" href="{% url 'notifications:guest_file_for_booking' booking.pk %}">
-        <div class="lsa-booking-card__top"><strong>{% if booking.booking_intent %}{{ booking.booking_intent.guest_first_name }} {{ booking.booking_intent.guest_last_name }}{% else %}ضيف غير مسجل{% endif %}</strong><span class="lsa-booking-status lsa-booking-status--{{ booking.admin_status_code }}">{{ booking.admin_status_label }}</span></div>
-        {% include 'admin/reservations/includes/guest_classification.html' %}
-        <div class="lsa-booking-card__property"><small>الشقة</small><strong>{{ booking.property|localized_property_name|default:"شقة غير محددة" }}</strong></div>
+      <article class="lsa-booking-card">
+        <div class="lsa-booking-card__top">
+          <a href="{% url 'notifications:guest_file_for_booking' booking.pk %}"><strong>{% if booking.booking_intent %}{{ booking.booking_intent.guest_first_name }} {{ booking.booking_intent.guest_last_name }}{% else %}ضيف غير مسجل{% endif %}</strong></a>
+          <span class="lsa-booking-status lsa-booking-status--{{ booking.admin_status_code }}">{{ booking.admin_status_label }}</span>
+        </div>
+        <small><bdi>#{{ booking.hostaway_reservation_id|unlocalize }}</bdi></small>
+        {% include "admin/reservations/includes/guest_classification.html" %}
+        <div class="lsa-booking-card__property"><strong>{{ booking.property|localized_property_name|default:"شقة غير محددة" }}</strong><small>{{ booking.get_source_type_display }}</small></div>
         <dl class="lsa-booking-card__summary">
+          <div><dt>الإقامة</dt><dd>{{ booking.check_in|localized_date }} إلى {{ booking.check_out|localized_date }}</dd></div>
+          <div><dt>الليالي</dt><dd>{{ booking.nights }}</dd></div>
           <div><dt>إجمالي المدفوع</dt><dd>{% include "admin/reservations/includes/booking_paid_summary.html" %}</dd></div>
           <div><dt>متوسط سعر الليلة</dt><dd>{% if booking.admin_average_nightly_price != None %}{{ booking.admin_average_nightly_price|format_money:booking.currency }}{% else %}غير متاح{% endif %}</dd></div>
-          <div><dt>تاريخ الدخول</dt><dd>{{ booking.check_in|localized_date }}</dd></div>
-          <div><dt>الليالي</dt><dd>{{ booking.nights }}</dd></div>
         </dl>
-        <em>ملف الضيف وسجل حجوزاته ←</em>
-      </a>
+        {% include "admin/reservations/includes/booking_workspace_actions.html" %}
+      </article>
       {% endfor %}
     </div>
-    <p class="lsa-booking-list__explanation">المدفوع هو مجموع الدفعات الموثقة قبل خصم المسترد، ويُعرض المسترد منفصلًا عند وجوده. متوسط الليلة = إجمالي قيمة الحجز ÷ عدد الليالي، ويشمل الرسوم الداخلة في الإجمالي. تُعرض المبالغ بعملتها المسجلة دون تحويل.</p>
     {% else %}<p class="help">{% if guest_type and guest_type != 'unknown' and classification_state.status != 'complete' %}لم يكتمل تصنيف الضيوف من هوستاوي بعد؛ تظهر نتائج هذا الفلتر بعد اكتمال الفحص.{% else %}لا توجد حجوزات مؤكدة في هوستاوي مطابقة للبحث.{% endif %}</p>{% endif %}
+    <div class="lsa-booking-list__classification-note" data-guest-classification-state="{{ classification_state.status }}" data-status-url="{% url 'notifications:booking_list' %}?classification_status=1">
+      <div>
+        <p role="status" aria-live="polite" data-classification-status>{% if classification_state.status == 'complete' %}اكتمل فحص سجلات هوستاوي — {{ classification_checked_at|localized_datetime }}{% elif classification_state.status == 'queued' or classification_state.status == 'running' %}جارٍ فحص سجلات هوستاوي{% else %}تعذّر التحقق من التصنيف حاليًا{% endif %}</p>
+        <details><summary>عن التصنيف والمبالغ</summary>
+          <p>يُصنّف الضيف عائدًا إذا وُجد حجز مؤكد آخر يطابق بريده الإلكتروني أو رقم جواله. يكتمل التصنيف بعد فحص سجلات هوستاوي.</p>
+          <p>تُعرض الدفعات قبل خصم المسترد. متوسط الليلة هو إجمالي قيمة الحجز مقسومًا على عدد الليالي.</p>
+        </details>
+      </div>
+      <form method="post">{% csrf_token %}<button class="lsa-btn lsa-btn--ghost" name="action" value="refresh_guest_classification">تحديث التصنيف</button></form>
+    </div>
   </section>
+  {% include "admin/reservations/includes/booking_guest_dialog.html" %}
 </main>
 {% endlanguage %}
 {% endblock %}

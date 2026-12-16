@@ -187,7 +187,7 @@ def test_lookup_by_hostaway_id_and_later_edit_keep_existing_phone(operations, pr
     assert [booking["id"] for booking in results.context["bookings"]] == [row["id"]]
     assert mock.guest_contact_search_page.call_count == 1
     editor = operations.get(url, {"booking": row["id"]}).context["edit"]
-    assert next(field for field in editor["fields"] if field["key"] == "phone")["value"] == PHONE
+    assert editor["phone_form"].initial["phone"] == PHONE
     response = operations.post(
         url,
         {
@@ -228,6 +228,54 @@ def test_lookup_by_phone_scans_across_pages_and_matches_whole_number(operations,
         1099,
     ]
     mock.write_reservation_contact.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "entered,country,expected",
+    [
+        ("٠٥٠\u200b ١٢٣ ٤٥٦٧", "", "+966501234567"),
+        ("202 555 0123", "US", "+12025550123"),
+        ("001 202 555 0123", "SA", "+12025550123"),
+    ],
+)
+def test_contact_phone_uses_selected_phone_country_or_sa(
+    operations, provider, entered, country, expected
+):
+    mock, row = provider
+    row.update(guestCountry="MA")
+    ticket = get_ticket(operations)
+    url = reverse("notifications:missing_booking_phones")
+    response = operations.post(
+        url, {"action": "save", "ticket": ticket, "phone": entered, "guest_phone_country": country}
+    )
+    assert response.status_code == 302
+    mock.write_reservation_contact.assert_called_once_with(row["id"], changes={"phone": expected})
+    edit = operations.get(url, {"booking": row["id"]})
+    assert "data-booking-contact-editor" in edit.content.decode()
+    assert edit.context["edit"]["phone_form"].initial["guest_phone_country"] == (
+        "SA" if expected.startswith("+966") else "US"
+    )
+
+
+def test_unified_phone_search_never_sends_phone_as_hostaway_id(operations, provider):
+    mock, row = provider
+    row.update(phone="+966501234567")
+    url = reverse("notifications:missing_booking_phones")
+    page = operations.post(url, {"action": "lookup", "kind": "auto", "query": "0501234567"})
+    assert [o["id"] for o in page.context["bookings"]] == [row["id"]]
+    mock.get_paid_source_document.assert_not_called()
+
+
+def test_unified_search_keeps_local_lookup_and_classification(operations, provider):
+    mock, _ = provider
+    url = reverse("notifications:missing_booking_phones")
+    page = operations.post(
+        url, {"action": "lookup", "kind": "auto", "query": "Guest Name", "guest_type": "returning"}
+    )
+    assert page.url == reverse("notifications:booking_list") + "?q=Guest+Name&guest_type=returning"
+    empty = operations.post(url, {"action": "lookup", "kind": "auto", "guest_type": "new"})
+    assert empty.url == reverse("notifications:booking_list") + "?guest_type=new"
+    mock.assert_not_called()
 
 
 def test_phone_search_continues_across_the_bounded_scan_window(operations, provider):

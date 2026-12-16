@@ -317,6 +317,7 @@ def booking_list(request: HttpRequest) -> HttpResponse:
 
     _require_owner(request)
     from .services.guest_classification_history import ensure_refresh, provider_state
+    from .stay_extensions import extension_dates_current
 
     if request.GET.get("payment_status_snapshot") == "1":
         from apps.payments.owner_status import booking_status_fingerprint
@@ -404,6 +405,14 @@ def booking_list(request: HttpRequest) -> HttpResponse:
     bookings = list(bookings[:100])
     attach_booking_list_summaries(bookings)
     for booking in bookings:
+        prop = booking.property
+        booking.admin_can_extend = bool(
+            prop
+            and prop.is_visible
+            and prop.hostaway_is_active
+            and prop.hostaway_listing_map_id
+            and extension_dates_current(prop, booking.check_in, booking.check_out)
+        )
         booking.admin_guest_classification = classifications.get(
             booking.pk,
             GuestClassification("unknown", "قيد التحقق", "أعد تحميل القائمة لتحديث المطابقة"),
@@ -435,6 +444,8 @@ def booking_list(request: HttpRequest) -> HttpResponse:
             "title": "إدارة الحجوزات",
             "bookings": bookings,
             "query": query,
+            "booking_panel": "all",
+            "show_guest_classification": True,
             "guest_type": guest_type,
             "classification_state": classification_state,
             "classification_checked_at": (

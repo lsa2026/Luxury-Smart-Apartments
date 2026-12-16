@@ -1,0 +1,9 @@
+{% load l10n %}
+{% url 'notifications:missing_booking_phones' as contact_url %}
+<div class="lsa-booking-workspace__actions">
+  <a href="{% url 'notifications:booking_detail' booking.pk %}">إدارة الحجز</a>
+  <a href="{{ contact_url }}?booking={{ booking.hostaway_reservation_id|unlocalize }}" data-booking-contact-link>بيانات الضيف</a>
+  {% if booking.admin_can_extend %}
+    <a href="{% url 'notifications:stay_extension_sources' %}?source={{ booking.hostaway_reservation_id|unlocalize }}">تمديد</a>
+  {% endif %}
+</div>

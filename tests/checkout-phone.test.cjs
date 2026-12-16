@@ -11,7 +11,7 @@ class Element extends EventTarget {
     setCustomValidity(message) { this.validityMessage = message; }
     focus() { this.focused = true; }
 }
-function setup(fetch, {saved = null, bound = false, initial = "", account = false, booking = false} = {}) {
+function setup(fetch, {saved = null, bound = false, initial = "", account = false, booking = false, preserve = false} = {}) {
     const country = new Element("SA");
     country.options = ["SA", "US", "CA", "FR", "MA", "IT"].map((value) => ({value, textContent: `${value} (+1)`}));
     const phone = new Element(initial);
@@ -21,6 +21,7 @@ function setup(fetch, {saved = null, bound = false, initial = "", account = fals
     form.querySelector = (selector) => selector === "#guest-phone-validation" ? error : {value: "csrf"};
     const widget = new Element();
     if (booking) widget.setAttribute("data-booking-phone", "");
+    if (preserve) widget.setAttribute("data-phone-skip-unchanged", "");
     widget.dataset = {checkUrl: "/phone-check/", invalidMessage: "invalid number"};
     if (account) {
         widget.setAttribute("data-account-phone", "");
@@ -32,12 +33,26 @@ function setup(fetch, {saved = null, bound = false, initial = "", account = fals
     widget.closest = () => form;
     widget.querySelector = (selector) => selector === "[data-phone-country]" ? country : phone;
     const window = new EventTarget();
-    vm.runInNewContext(source, {document: {documentElement: {lang: "en"}, querySelectorAll: () => [widget]},
+    const document = Object.assign(new EventTarget(), {documentElement: {lang: "en"}, querySelectorAll: () => [widget]});
+    vm.runInNewContext(source, {document,
         localStorage: {getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value)},
         Intl, Event, URLSearchParams, AbortController, setTimeout, clearTimeout, fetch, window});
     return {form, country, phone, error, storage, window};
 }
 const response = (body, status = 200) => ({ok: status === 200, status, json: async () => body});
+test("an unchanged legacy contact number cannot block editing another field", async () => {
+    let checked = 0;
+    const env = setup(async () => {
+        checked++;
+        return response({detail: "invalid_phone"}, 400);
+    }, {initial: "legacy", booking: true, preserve: true});
+    assert.equal(await env.form.validateGuestPhone(), true);
+    assert.equal(checked, 0);
+    env.phone.value = "different";
+    env.phone.dispatchEvent(new Event("input"));
+    assert.equal(await env.form.validateGuestPhone(), false);
+    assert.equal(checked, 1);
+});
 test("defaults to Saudi without restoring an unrelated foreign preference", () => {
     assert.equal(setup().country.value, "SA");
     assert.equal(setup(null, {saved: "US"}).country.value, "SA");
