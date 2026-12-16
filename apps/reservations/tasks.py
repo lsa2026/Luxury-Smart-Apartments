@@ -80,6 +80,13 @@ def forward_due_message_sources():
     return forward_due()
 
 
+@shared_task(ignore_result=True, soft_time_limit=45, time_limit=50)
+def recover_direct_message_status():
+    from apps.notifications.direct_message_worker import recover_due_status
+
+    return recover_due_status()
+
+
 @shared_task(
     ignore_result=True,
     soft_time_limit=100,

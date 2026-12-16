@@ -29,6 +29,7 @@ class Command(BaseCommand):
                 # The shared payment-ID verifier also reads this additive ledger.
                 "payments_channelcardcollection",
                 "reservations_websitemessagerelay",
+                "reservations_websitemessagestatusrecovery",
                 "reservations_websitemessageexpectation",
                 "reservations_telegramstaychannel",
                 "reservations_telegramstaynotice",
@@ -48,6 +49,7 @@ class Command(BaseCommand):
                     ("reservations", "0037_telegram_stay_transport"),
                     ("reservations", "0048_websitemessagerelay_direct_transport"),
                     ("reservations", "0049_hostaway_business_metadata_context"),
+                    ("reservations", "0050_website_message_status_recovery"),
                 }.issubset(MigrationRecorder(connection).applied_migrations())
 
             while not ready():

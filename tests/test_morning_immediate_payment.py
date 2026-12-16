@@ -107,7 +107,7 @@ def test_new_resource_schedules_once_before_core_delivery(marked, direct_enabled
     ).exists()
 
 
-def test_ambiguous_submit_is_status_only_when_task_is_delivered_again(direct_enabled):  # noqa: F811
+def test_ambiguous_submit_leaves_status_to_recovery_when_task_is_delivered_again(direct_enabled):  # noqa: F811
     row = payment_row()
     operations = []
 
@@ -124,7 +124,7 @@ def test_ambiguous_submit_is_status_only_when_task_is_delivered_again(direct_ena
     ):
         immediate.deliver(row.pk)
         immediate.deliver(row.pk)
-    assert operations == ["submit", "status"]
+    assert operations == ["submit"]
 
 
 @pytest.mark.parametrize(
