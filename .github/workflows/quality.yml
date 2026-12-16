@@ -169,6 +169,7 @@ jobs:
           tests/test_hyperpay.py
           tests/test_reservation_payment_links.py
           tests/test_payment_request_source.py
+          tests/test_aseel_website_link.py
           tests/test_payment_initial_validation.py
           tests/test_direct_message_auth.py
           tests/test_direct_historical.py

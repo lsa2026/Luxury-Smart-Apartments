@@ -1,7 +1,7 @@
 from django.urls import path
 
 from apps.loyalty import invitation_api
-from apps.payments import payment_request_source
+from apps.payments import aseel_website_link, payment_request_source
 from apps.reservations import (
     day_use08_communications,
     day_use08_gateway,
@@ -28,6 +28,11 @@ from .views import hostaway_unified_webhook
 app_name = "integrations"
 
 urlpatterns = [
+    path(
+        "aseel/website-payment-link/",
+        aseel_website_link.lookup,
+        name="aseel_website_payment_link",
+    ),
     path(
         "payments/requests/source-authorization/",
         payment_request_source.authorization,
