@@ -1,9 +1,11 @@
 import json
+from datetime import timedelta
 from unittest.mock import patch
 
 import httpx
 import pytest
 from django.test import Client
+from django.utils import timezone
 
 from apps.notifications import direct_message_worker as worker
 from apps.reservations.message_relay_models import WebsiteMessageRelay
@@ -70,11 +72,43 @@ def test_timeout_reconciles_status_only_same_business(fresh, direct_enabled):  #
         worker.forward_due(client=remote)
         row.refresh_from_db()
         assert row.state == "uncertain"
-        worker.forward_due(client=remote)
+        assert worker.forward_due(client=remote) == 0
+        assert worker.recover_due_status(client=remote) == 0
+        with patch.object(timezone, "now", return_value=row.next_status_check_at):
+            assert worker.recover_due_status(client=remote) == 1
     alert.assert_called_once_with(row.payment_request_delivery_id, "uncertain")
     assert calls == ["submit", "status"]
     row.refresh_from_db()
     assert row.state == "accepted" and row.direct_transport["result"]["send_success"] is False
+
+
+def test_old_uncertain_check_budget_and_late_receipt(fresh, direct_enabled):  # noqa: F811
+    row = journal(fresh[1])
+    now = timezone.now()
+    WebsiteMessageRelay.objects.filter(pk=row.pk).update(
+        state="uncertain", updated_at=now - timedelta(days=5)
+    )
+    with patch.object(worker.carrier, "call", side_effect=TimeoutError) as outbound:
+        for elapsed, expected in [(0, 1), (1, 0), (29, 0), (30, 1), (149, 0), (150, 1), (600, 0)]:
+            with patch.object(timezone, "now", return_value=now + timedelta(minutes=elapsed)):
+                assert worker.forward_due() == 0
+                assert worker.recover_due_status() == expected
+    assert [call.args for call in outbound.call_args_list] == [
+        ("payment_request", row.pk, "status")
+    ] * 3
+    row.refresh_from_db()
+    assert row.state == "uncertain" and row.status_check_count == 3
+    value = observed(snapshot(business_id=str(row.pk)), "delivered", 1796342400)
+    response = Client().post(
+        "/integrations/website-messages/receipt/",
+        data=json.dumps(value),
+        content_type="application/json",
+        secure=True,
+        HTTP_AUTHORIZATION="Bearer " + KEY,
+    )
+    assert response.status_code == 200, response.content
+    row.refresh_from_db()
+    assert row.state == "accepted" and row.reason == "direct_delivered"
 
 
 def test_old_uncertain_and_manual_sent_payment_are_never_claimed(fresh, direct_enabled, settings):  # noqa: F811

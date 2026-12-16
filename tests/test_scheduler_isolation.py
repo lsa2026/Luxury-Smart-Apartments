@@ -169,6 +169,14 @@ def test_django_and_standalone_use_one_schedule_definition():
     assert schedule["website-reservation-statuses"]["schedule"] == 1800
     assert schedule["process-email-queue"]["schedule"] == 60
 
+    values["MESSAGE_SOURCE_RELAY_ENABLED"] = True
+    schedule = build_beat_schedule(values)
+    assert schedule["website-source-relay"]["schedule"] == 60
+    status = schedule["website-direct-message-status"]
+    assert status["task"] == "apps.reservations.tasks.recover_direct_message_status"
+    assert status["schedule"].minute == {0, 10, 20, 30, 40, 50}
+    assert status["options"]["expires"] < 600
+
 
 def test_blueprint_keeps_scheduler_environment_separate():
     blueprint = (ROOT / "render.yaml").read_text()

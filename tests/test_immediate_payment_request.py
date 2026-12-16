@@ -102,7 +102,7 @@ def test_broker_failure_retains_same_pending_link_for_existing_tick(fresh, direc
     assert other.state == "pending"
 
 
-def test_timeout_task_redelivery_reads_status_only(fresh, direct_enabled):  # noqa: F811
+def test_timeout_task_redelivery_leaves_status_to_recovery(fresh, direct_enabled):  # noqa: F811
     row = source_tests.journal(fresh[1])
     operations = []
 
@@ -115,7 +115,7 @@ def test_timeout_task_redelivery_reads_status_only(fresh, direct_enabled):  # no
     with patch.object(worker.carrier, "call", side_effect=carrier), patch.object(source, "alert"):
         tasks.forward_payment_link_now.run(row.pk)
         tasks.forward_payment_link_now.run(row.pk)
-    assert operations == ["submit", "status"]
+    assert operations == ["submit"]
 
 
 @pytest.mark.parametrize(
@@ -172,8 +172,8 @@ def test_duplicate_exact_workers_commit_one_submission(fresh, direct_enabled):  
         first = pool.submit(run)
         try:
             assert submitted.wait(15)
-            assert pool.submit(run).result(timeout=15) == 1
+            assert pool.submit(run).result(timeout=15) == 0
         finally:
             release.set()
         assert first.result(timeout=15) == 1
-    assert operations.count("submit") == 1 and operations.count("status") == 1
+    assert operations == ["submit"]

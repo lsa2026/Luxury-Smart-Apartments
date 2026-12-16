@@ -29,6 +29,8 @@ class WebsiteMessageRelay(models.Model):
     not_before = models.DateTimeField()
     expires_at = models.DateTimeField()
     state = models.CharField(max_length=16, default="pending")
+    status_check_count = models.PositiveSmallIntegerField(default=0, db_default=0, editable=False)
+    next_status_check_at = models.DateTimeField(null=True, editable=False)
     request_id = models.CharField(max_length=128, blank=True)
     reason = models.CharField(max_length=64, blank=True)
     created_at = models.DateTimeField(default=timezone.now, editable=False)
@@ -55,3 +57,12 @@ class WebsiteMessageRelay(models.Model):
 
     def __str__(self):
         return f"{self.scenario}:{self.id}"
+
+
+class WebsiteMessageStatusRecovery(models.Model):
+    """Shared admission window for automated direct status checks."""
+
+    next_check_at = models.DateTimeField(default=timezone.now)
+
+    def __str__(self):
+        return f"Direct status recovery window {self.pk}"

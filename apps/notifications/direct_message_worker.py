@@ -1,4 +1,6 @@
-"""Use the existing relay worker for direct submission/status; no new schedule."""
+"""Submit direct messages and reconcile uncertain submissions."""
+
+from datetime import timedelta
 
 from django.db import transaction
 from django.db.models import Case, IntegerField, Q, Value, When
@@ -9,15 +11,71 @@ from .direct_message_auth import enabled
 from .direct_message_current import current
 from .direct_message_receipts import record_relay
 
+STATUS_CHECK_DELAYS = (timedelta(minutes=10), timedelta(minutes=30), timedelta(hours=2))
+
+
+def _direct_relays():
+    from apps.reservations.message_relay_models import WebsiteMessageRelay
+
+    return WebsiteMessageRelay.objects.filter(direct_transport__owner="n8n_ycloud").exclude(
+        message_type="source_update"
+    )
+
+
+def recover_due_status(*, client=None):
+    if not enabled():
+        return 0
+    from apps.reservations.message_relay_models import WebsiteMessageStatusRecovery
+
+    unresolved = _direct_relays().filter(state__in=["forwarding", "uncertain"])
+    with transaction.atomic():
+        window, _ = WebsiteMessageStatusRecovery.objects.select_for_update().get_or_create(
+            pk=1, defaults={"next_check_at": timezone.now()}
+        )
+        now = timezone.now()
+        if window.next_check_at > now:
+            return 0
+        row = (
+            unresolved.select_for_update(skip_locked=True)
+            .filter(status_check_count__lt=len(STATUS_CHECK_DELAYS))
+            .filter(
+                Q(next_status_check_at__lte=now)
+                | Q(next_status_check_at__isnull=True, updated_at__lte=now - STATUS_CHECK_DELAYS[0])
+            )
+            .order_by("updated_at", "pk")
+            .first()
+        )
+        if row is None:
+            return 0
+        # Reserve the check before the network so concurrent workers and process
+        # restarts respect the same budget. Release the row for incoming receipts.
+        row.status_check_count += 1
+        row.next_status_check_at = (
+            now + STATUS_CHECK_DELAYS[row.status_check_count]
+            if row.status_check_count < len(STATUS_CHECK_DELAYS)
+            else None
+        )
+        row.save(update_fields=["status_check_count", "next_status_check_at"])
+        window.next_check_at = now + STATUS_CHECK_DELAYS[0]
+        window.save(update_fields=["next_check_at"])
+    try:
+        value = carrier.call(row.direct_transport["source"], row.pk, "status", client=client)
+        if str(value.get("business_id")) != str(row.pk):
+            raise ValueError("direct_status_business_mismatch")
+        record_relay(value)
+    except Exception:
+        unresolved.filter(pk=row.pk, status_check_count=row.status_check_count).update(
+            reason="direct_status_unverified", updated_at=timezone.now()
+        )
+    return 1
+
 
 def forward_due(*, client=None, limit=1, relay_id=None):
     if not enabled():
         return 0
     from apps.reservations.message_relay_models import WebsiteMessageRelay
 
-    rows = WebsiteMessageRelay.objects.filter(direct_transport__owner="n8n_ycloud").exclude(
-        message_type="source_update"
-    )
+    rows = _direct_relays()
     if relay_id is not None:
         rows = rows.filter(pk=relay_id).filter(
             Q(scenario="07", message_type__in=["payment_link", "payment_success"])
@@ -30,24 +88,6 @@ def forward_due(*, client=None, limit=1, relay_id=None):
             )
         )
     processed = 0
-    # Status recovery never reposts. It also handles a callback or n8n commit
-    # that arrived after a lost submission response, using the same business ID.
-    uncertain = list(
-        rows.filter(state__in=["forwarding", "uncertain"])
-        .order_by("updated_at")
-        .values_list("pk", flat=True)[:limit]
-    )
-    for identifier in uncertain:
-        row = rows.get(pk=identifier)
-        try:
-            value = carrier.call(row.direct_transport["source"], row.pk, "status", client=client)
-            record_relay(value)
-        except Exception:
-            rows.filter(pk=row.pk, state__in=["forwarding", "uncertain"]).update(
-                reason="direct_status_unverified", updated_at=timezone.now()
-            )
-            continue
-        processed += 1
     pending = list(
         rows.filter(state="pending", not_before__lte=timezone.now())
         .order_by(
@@ -113,7 +153,8 @@ def forward_due(*, client=None, limit=1, relay_id=None):
                 if consumed != "eligible" and not (consumed == "duplicate" and same_wait):
                     continue
             row.state = "forwarding"
-            row.save(update_fields=["state", "updated_at"])
+            row.next_status_check_at = timezone.now() + STATUS_CHECK_DELAYS[0]
+            row.save(update_fields=["state", "next_status_check_at", "updated_at"])
         # Commit the source-side ownership fence before the network. Callbacks
         # may now acquire the same row without a Site->n8n->Site lock cycle.
         try:
