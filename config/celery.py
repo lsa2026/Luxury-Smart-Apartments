@@ -5,15 +5,17 @@ import os
 from celery import Celery
 from celery.signals import worker_ready
 
+from apps.core.site_event_recovery import SiteEventRecovery
+from apps.notifications.direct_message_status_recovery import DirectMessageStatusRecovery
+
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.production")
 
 app = Celery("luxury_smart_apartments")
 app.config_from_object("django.conf:settings", namespace="CELERY")
 app.autodiscover_tasks()
 
-from apps.core.site_event_recovery import SiteEventRecovery  # noqa: E402
-
 app.steps["consumer"].add(SiteEventRecovery)
+app.steps["consumer"].add(DirectMessageStatusRecovery)
 
 
 @worker_ready.connect

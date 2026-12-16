@@ -1,13 +1,16 @@
 import json
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx
 import pytest
 from django.test import Client
 from django.utils import timezone
 
+from apps.notifications import direct_message_status as status
 from apps.notifications import direct_message_worker as worker
+from apps.notifications.direct_message_status_recovery import QUEUE, DirectMessageStatusRecovery
+from apps.notifications.models import EmailDelivery
 from apps.reservations.message_relay_models import WebsiteMessageRelay
 from tests import test_payment_request_source as source_tests
 from tests.test_direct_message_current import direct_enabled  # noqa: F401
@@ -65,50 +68,146 @@ def test_timeout_reconciles_status_only_same_business(fresh, direct_enabled):  #
             raise httpx.ReadTimeout("synthetic lost response")
         return httpx.Response(200, json=snapshot(business_id=str(row.pk)))
 
-    with (
-        httpx.Client(transport=httpx.MockTransport(n8n)) as remote,
-        patch("apps.payments.payment_request_source.alert") as alert,
-    ):
+    with httpx.Client(transport=httpx.MockTransport(n8n)) as remote:
         worker.forward_due(client=remote)
         row.refresh_from_db()
         assert row.state == "uncertain"
         assert worker.forward_due(client=remote) == 0
-        assert worker.recover_due_status(client=remote) == 0
+        token = row.direct_transport[status.TOKEN]
+        assert status.check_once(row.pk, token, client=remote) > 0
+        assert not EmailDelivery.objects.filter(recipient_source="operations").exists()
         with patch.object(timezone, "now", return_value=row.next_status_check_at):
-            assert worker.recover_due_status(client=remote) == 1
-    alert.assert_called_once_with(row.payment_request_delivery_id, "uncertain")
+            assert status.check_once(row.pk, token, client=remote) == 0
+            assert status.check_once(row.pk, token, client=remote) == 0
     assert calls == ["submit", "status"]
     row.refresh_from_db()
     assert row.state == "accepted" and row.direct_transport["result"]["send_success"] is False
+    assert (
+        EmailDelivery.objects.filter(
+            idempotency_key=f"payment-request-source-attention:{row.payment_request_delivery_id}",
+            recipient_source="operations",
+        ).count()
+        == 1
+    )
 
 
-def test_old_uncertain_check_budget_and_late_receipt(fresh, direct_enabled):  # noqa: F811
+def test_old_uncertain_rows_are_not_armed_on_worker_reconnect(fresh, direct_enabled):  # noqa: F811
     row = journal(fresh[1])
-    now = timezone.now()
     WebsiteMessageRelay.objects.filter(pk=row.pk).update(
-        state="uncertain", updated_at=now - timedelta(days=5)
+        state="uncertain", next_status_check_at=timezone.now() - timedelta(days=5)
     )
-    with patch.object(worker.carrier, "call", side_effect=TimeoutError) as outbound:
-        for elapsed, expected in [(0, 1), (1, 0), (29, 0), (30, 1), (149, 0), (150, 1), (600, 0)]:
-            with patch.object(timezone, "now", return_value=now + timedelta(minutes=elapsed)):
-                assert worker.forward_due() == 0
-                assert worker.recover_due_status() == expected
-    assert [call.args for call in outbound.call_args_list] == [
-        ("payment_request", row.pk, "status")
-    ] * 3
+    with patch.object(status, "_publish") as publish, patch.object(worker.carrier, "call") as call:
+        assert status.requeue_armed_checks() == 0
+        assert status.check_once(row.pk, "stray-task") == 0
+        assert worker.forward_due() == 0
+    publish.assert_not_called()
+    call.assert_not_called()
     row.refresh_from_db()
-    assert row.state == "uncertain" and row.status_check_count == 3
+    assert row.status_check_count == 0 and status.TOKEN not in row.direct_transport
+
+
+@pytest.mark.parametrize("arrival", ["before", "during", "after", "sent_only", "at_check"])
+def test_receipt_still_updates_before_during_or_after_check(fresh, direct_enabled, arrival):  # noqa: F811
+    row = journal(fresh[1])
     value = observed(snapshot(business_id=str(row.pk)), "delivered", 1796342400)
-    response = Client().post(
-        "/integrations/website-messages/receipt/",
-        data=json.dumps(value),
-        content_type="application/json",
-        secure=True,
-        HTTP_AUTHORIZATION="Bearer " + KEY,
+
+    def receipt():
+        response = Client().post(
+            "/integrations/website-messages/receipt/",
+            data=json.dumps(value),
+            content_type="application/json",
+            secure=True,
+            HTTP_AUTHORIZATION="Bearer " + KEY,
+        )
+        assert response.status_code == 200, response.content
+
+    def response(*args, **kwargs):
+        if arrival == "during":
+            receipt()
+        if arrival == "at_check":
+            return value
+        raise TimeoutError
+
+    row.state = "forwarding"
+    status.arm(row)
+    if arrival == "before":
+        receipt()
+    elif arrival == "sent_only":
+        status.record_relay(
+            observed(snapshot(business_id=str(row.pk)), "sent", 1796342399, key="c")
+        )
+    with (
+        patch.object(timezone, "now", return_value=row.next_status_check_at),
+        patch.object(status.carrier, "call", side_effect=response) as call,
+    ):
+        token = row.direct_transport[status.TOKEN]
+        assert status.check_once(row.pk, token) == 0
+        assert status.check_once(row.pk, token) == 0
+    assert call.call_count == (0 if arrival == "before" else 1)
+    alerts = EmailDelivery.objects.filter(
+        idempotency_key=f"payment-request-source-attention:{row.payment_request_delivery_id}"
     )
-    assert response.status_code == 200, response.content
+    if arrival in {"after", "sent_only"}:
+        alert = alerts.get()
+        assert alert.subject == "التسليم غير مؤكد"
+        assert alert.recipient_reference == str(row.pk)
+        receipt()
+    else:
+        assert not alerts.exists()
     row.refresh_from_db()
     assert row.state == "accepted" and row.reason == "direct_delivered"
+
+
+def test_interrupted_check_is_not_repeated_and_alert_is_queued_once(direct_enabled):  # noqa: F811
+    from apps.notifications.direct_message_ownership import mark_new_relay
+    from tests.test_direct_message_ownership import relay
+
+    row = relay()
+    mark_new_relay(row, "extension_checkout", created=True)
+    row.state = "forwarding"
+    status.arm(row)
+    due = row.next_status_check_at
+    token = row.direct_transport[status.TOKEN]
+    with patch.object(status, "_publish") as publish:
+        assert status.requeue_armed_checks() == 1
+        publish.assert_called_once_with(row.pk, token, due)
+    with (
+        patch.object(timezone, "now", return_value=due),
+        patch.object(status.carrier, "call", side_effect=TimeoutError) as call,
+        patch.object(status, "_finish", side_effect=RuntimeError),
+        pytest.raises(RuntimeError),
+    ):
+        status.check_once(row.pk, token)
+    call.assert_called_once()
+    assert not EmailDelivery.objects.filter(
+        idempotency_key=f"website-message-status:{row.pk}"
+    ).exists()
+    with patch.object(status.carrier, "call") as call:
+        with patch.object(timezone, "now", return_value=due + timedelta(seconds=1)):
+            assert status.check_once(row.pk, token) > 0
+        with patch.object(timezone, "now", return_value=due + status.CHECK_TIMEOUT):
+            assert status.check_once(row.pk, token) == 0
+            assert status.check_once(row.pk, token) == 0
+    call.assert_not_called()
+    assert (
+        EmailDelivery.objects.filter(
+            idempotency_key=f"website-message-status:{row.pk}", recipient_source="operations"
+        ).count()
+        == 1
+    )
+
+
+def test_status_restore_is_queued_on_consumer_connection(direct_enabled):  # noqa: F811
+    consumer = Mock()
+    DirectMessageStatusRecovery(consumer).start(consumer)
+    consumer.add_task_queue.assert_called_once_with(QUEUE, exchange=QUEUE, routing_key=QUEUE)
+    consumer.app.send_task.assert_called_once_with(
+        "apps.reservations.tasks.restore_deferred_direct_message_checks",
+        connection=consumer.connection,
+        retry=False,
+        ignore_result=True,
+        queue=QUEUE,
+    )
 
 
 def test_old_uncertain_and_manual_sent_payment_are_never_claimed(fresh, direct_enabled, settings):  # noqa: F811

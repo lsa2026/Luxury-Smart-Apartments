@@ -604,6 +604,17 @@ MESSAGES["integration_attention"] = {
         "Ne répétez aucun paiement ni remboursement à cause de cette alerte."
     ),
 }
+SUBJECTS["website_message_delivery_unconfirmed"] = {
+    "ar": "التسليم غير مؤكد",
+    "en": "Message delivery unconfirmed",
+    "fr": "Livraison du message non confirmée",
+}
+TEMPLATE_GROUPS["website_message_delivery_unconfirmed"] = "attention"
+MESSAGES["website_message_delivery_unconfirmed"] = {
+    "ar": "لم يتأكد تسليم الرسالة بعد التحقق. ابحث عن مرجع الرسالة في لوحة الإدارة.",
+    "en": "Delivery is unconfirmed. Look up the message reference in the dashboard.",
+    "fr": "Livraison non confirmée. Consultez la référence dans le tableau de bord.",
+}
 SUBJECTS["hostaway_refund_accounting_attention"] = {
     "ar": "استرداد مؤكد: سجل Hostaway المحاسبي يحتاج إلى تحديث",
     "en": "Confirmed refund: Hostaway accounting update required",
@@ -1042,6 +1053,7 @@ def _resolve_recipient(delivery: EmailDelivery) -> tuple[str, dict[str, Any]]:
             }
         if delivery.message_type in {
             "integration_attention",
+            "website_message_delivery_unconfirmed",
             "hostaway_refund_accounting_attention",
         }:
             return settings.OPERATIONS_EMAIL, {"reference": delivery.recipient_reference}

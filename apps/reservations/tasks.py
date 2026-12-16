@@ -82,9 +82,39 @@ def forward_due_message_sources():
 
 @shared_task(ignore_result=True, soft_time_limit=45, time_limit=50)
 def recover_direct_message_status():
-    from apps.notifications.direct_message_worker import recover_due_status
+    # A job published by the previous beat before cutover is harmless.
+    return 0
 
-    return recover_due_status()
+
+@shared_task(
+    bind=True,
+    ignore_result=True,
+    max_retries=None,
+    soft_time_limit=45,
+    time_limit=50,
+    acks_late=True,
+    reject_on_worker_lost=True,
+    autoretry_for=(DatabaseError,),
+    retry_backoff=True,
+    retry_backoff_max=60,
+)
+def check_direct_message_once(self, relay_id, token):
+    from apps.notifications.direct_message_status import check_once
+
+    delay = check_once(relay_id, token)
+    if delay:
+        raise self.retry(countdown=delay)
+
+
+@shared_task(
+    ignore_result=True,
+    autoretry_for=(DatabaseError, BrokerOperationalError),
+    retry_backoff=True,
+)
+def restore_deferred_direct_message_checks():
+    from apps.notifications.direct_message_status import requeue_armed_checks
+
+    return requeue_armed_checks()
 
 
 @shared_task(
