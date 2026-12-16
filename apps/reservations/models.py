@@ -1119,11 +1119,13 @@ class RefundObligation(models.Model):
 
 
 class HostawayPhoneCorrection(models.Model):
-    """An admitted phone write with no automatic retry after an uncertain outcome."""
+    """One active contact write per Hostaway reservation, with a readback fingerprint."""
 
     hostaway_reservation_id = models.PositiveBigIntegerField(primary_key=True)
     started_at = models.DateTimeField(auto_now_add=True)
     verified_at = models.DateTimeField(null=True)
+    expected_digest = models.CharField(max_length=64, blank=True)
+    changed_fields = models.JSONField(default=list, blank=True)
 
     def __str__(self):
         return str(self.hostaway_reservation_id)

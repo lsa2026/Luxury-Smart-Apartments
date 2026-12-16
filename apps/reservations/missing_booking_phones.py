@@ -1,13 +1,18 @@
-"""Operations-only phone corrections for the verified Hostaway scenario 01 channels."""
+"""Manage the contact details of reservations held by the channel manager."""
 
 import json
-from datetime import date, timedelta
+import re
+from datetime import date
 
+import phonenumbers
 from django import forms
 from django.conf import settings
 from django.contrib import messages
 from django.core import signing
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db import transaction
+from django.db.models import Q
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -17,276 +22,499 @@ from django.views.decorators.http import require_http_methods
 from apps.accounts.access import operations_access_required
 from apps.core.phone_numbers import InvalidPhoneNumber, normalize_booking_phone
 from apps.integrations.hostaway.client import HostawayClient
-from apps.integrations.hostaway.exceptions import HostawayError, HostawayResponseError
+from apps.integrations.hostaway.exceptions import (
+    HostawayError,
+    HostawayNotFoundError,
+    HostawayResponseError,
+)
 from apps.notifications.invoice_forms import plain
 from apps.notifications.services.audit import record_audit
 from apps.notifications.services.invoice_search import stored_phone
 from apps.properties.models import Property
 
 from .models import HostawayPhoneCorrection
-from .services.stay_lifecycle import property_checkout_datetime
 
-CHANNELS = {
-    2005: ("Booking.com", {"bookingcom", "booking.com", "booking"}),
-    2018: ("Airbnb", {"airbnbofficial", "airbnb"}),
+TICKET_SALT = "hostaway-guest-contact.v2"
+SEARCH_SALT = "hostaway-guest-contact-search.v1"
+MAX_ID = 2**63 - 1
+PAGE_SIZE = 100
+PAGES_PER_REQUEST = 4
+BOOKED_STATUSES = {
+    "new",
+    "modified",
+    "confirmed",
+    "awaitingpayment",
+    "pending",
+    "unconfirmed",
+    "awaitingguestverification",
+    "cancelled",
+    "canceled",
+    "checkedin",
+    "checkedout",
+    "completed",
+    "noshow",
 }
-CONFIRMED_STATUSES = {"new", "modified", "confirmed"}
-EXCLUDED_SOURCES = {"gathern", "lsa_morningstay", "lsa_dayuse"}
-TICKET_SALT = "hostaway-missing-booking-phones.v1"
+ACTIVE_STATUSES = {"new", "modified", "confirmed"}
+BOOKING_REFERENCES = ("id", "channelReservationId", "confirmationCode", "reservationId")
+EDIT_FIELDS = {
+    "phone": ("رقم جوال الضيف", 96),
+    "guestFirstName": ("الاسم الأول", 50),
+    "guestLastName": ("اسم العائلة", 50),
+    "guestEmail": ("البريد الإلكتروني", 254),
+    "guestAddress": ("العنوان", 151),
+    "guestCity": ("المدينة", 64),
+    "guestState": ("المنطقة", 64),
+    "guestZipCode": ("الرمز البريدي", 16),
+    "guestCountry": ("رمز الدولة للعنوان", 2),
+}
+CONTACT_FIELDS = ("guestName", "guestPhone", *EDIT_FIELDS)
 
 
-class PhoneCorrectionForm(forms.Form):
-    ticket = forms.CharField(max_length=1024, widget=forms.HiddenInput)
-    phone = forms.CharField(
+class BookingLookupForm(forms.Form):
+    kind = forms.ChoiceField(
+        label="نوع البحث", choices=(("reference", "رقم الحجز"), ("phone", "الجوال"))
+    )
+    query = forms.CharField(
+        label="رقم الحجز أو الجوال",
         max_length=96,
-        label="رقم جوال الضيف",
-        widget=forms.TextInput(attrs={"type": "tel", "dir": "ltr", "autocomplete": "off"}),
+        widget=forms.TextInput(attrs={"autocomplete": "off", "dir": "ltr"}),
     )
 
-    def clean_phone(self):
-        try:
-            return normalize_booking_phone(self.cleaned_data["phone"])
-        except InvalidPhoneNumber:
-            raise forms.ValidationError(
-                "أدخل رقم جوال صحيحًا مع رمز الدولة للأرقام الدولية."
-            ) from None
+    def clean(self):
+        cleaned = super().clean()
+        kind, value = cleaned.get("kind"), cleaned.get("query")
+        if not kind or not value:
+            return cleaned
+        if kind == "phone":
+            try:
+                cleaned["query"] = normalize_booking_phone(value)
+            except InvalidPhoneNumber:
+                self.add_error("query", "أدخل رقم جوال صالحًا للبحث.")
+        elif not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value):
+            self.add_error("query", "أدخل رقم الحجز في Hostaway أو مرجعه لدى المنصة.")
+        return cleaned
 
 
-def _eligible_identity(row, channel, properties):
-    listing = row.get("listingMapId")
-    phone = row.get("phone")
+def _page_url():
+    return reverse("notifications:missing_booking_phones")
+
+
+def _identifier(value):
+    return type(value) is int and 0 < value <= MAX_ID
+
+
+def _booking_identity(row):
+    status = plain(row.get("status")).casefold()
     if (
-        type(row.get("id")) is not int
-        or not 0 < row["id"] <= 2**63 - 1
-        or row.get("channelId") != channel
-        or plain(row.get("channelName")).casefold() not in CHANNELS[channel][1]
-        or plain(row.get("status")).casefold() not in CONFIRMED_STATUSES
-        or type(listing) is not int
-        or listing not in properties
-        or "phone" not in row
-        or (phone is not None and not isinstance(phone, str))
-        or any(
-            plain(row.get(key)).casefold() in EXCLUDED_SOURCES
-            for key in ("source", "originalChannel")
-        )
+        not _identifier(row.get("id"))
+        or not _identifier(row.get("listingMapId"))
+        or status not in BOOKED_STATUSES
     ):
         return None
     try:
         arrival = date.fromisoformat(row["arrivalDate"])
         departure = date.fromisoformat(row["departureDate"])
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, ValueError, TypeError):
         return None
-    hour = row.get("checkOutTime")
-    if hour is not None and (type(hour) is not int or not 0 <= hour <= 24):
+    if departure < arrival:
         return None
-    if departure <= arrival or timezone.now() >= property_checkout_datetime(
-        properties[listing], departure, checkout_hour=hour
-    ):
-        return None
-    guest_keys = (
-        "channelReservationId",
-        "guestName",
-        "guestFirstName",
-        "guestLastName",
-        "guestEmail",
-    )
-    return [row["id"], channel, listing, arrival.isoformat(), departure.isoformat()] + [
-        plain(row.get(key)) for key in guest_keys
+    return [
+        row["id"],
+        row["listingMapId"],
+        row.get("channelId"),
+        arrival.isoformat(),
+        departure.isoformat(),
+        plain(row.get("channelName")),
+        plain(row.get("source")),
+        plain(row.get("originalChannel")),
+        str(row.get("channelReservationId") or ""),
+        "confirmed" if status in ACTIVE_STATUSES else status,
     ]
 
 
 def _phone(row):
-    for value in (row["phone"], row.get("guestPhone")):
-        if isinstance(value, str) and value.strip():
-            existing = stored_phone({**row, "phone": value})
-            if existing:
-                return existing
-            try:
-                return normalize_booking_phone(value)
-            except InvalidPhoneNumber:
-                pass
+    for field in ("phone", "guestPhone"):
+        value = row.get(field)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        existing = stored_phone({**row, "phone": value})
+        if existing:
+            return existing
+        try:
+            return normalize_booking_phone(value)
+        except InvalidPhoneNumber:
+            pass
     return ""
 
 
-def _identity_digest(identity):
-    return salted_hmac(TICKET_SALT, json.dumps(identity), algorithm="sha256").hexdigest()
+def _known_phone_fields(row):
+    return any(name in row for name in ("phone", "guestPhone")) and all(
+        row.get(name) is None or isinstance(row[name], str) for name in ("phone", "guestPhone")
+    )
 
 
-def _properties():
-    result = {}
-    ambiguous = set()
-    for property_ in Property.objects.filter(hostaway_is_active=True):
-        identifiers = {property_.hostaway_listing_id, property_.hostaway_listing_map_id}
-        for identifier in identifiers - {None, 0}:
-            if identifier in result:
-                ambiguous.add(identifier)
-            result[identifier] = property_
-    return {identifier: item for identifier, item in result.items() if identifier not in ambiguous}
+def _digest(value):
+    return salted_hmac(
+        TICKET_SALT, json.dumps(value, sort_keys=True, ensure_ascii=False), algorithm="sha256"
+    ).hexdigest()
+
+
+def _contact_snapshot(row):
+    return {key: plain(row.get(key)) for key in CONTACT_FIELDS}
+
+
+def _visible_contact(row):
+    return {**_contact_snapshot(row), "phone": _phone(row) or plain(row.get("phone"))}
+
+
+def _ticket(request, row, mode):
+    return signing.dumps(
+        dict(
+            actor=str(request.user.pk),
+            id=row["id"],
+            mode=mode,
+            identity=_digest(_booking_identity(row)),
+            snapshot=_digest(_contact_snapshot(row)),
+        ),
+        salt=TICKET_SALT,
+    )
 
 
 def _read_current(client, reservation_id):
-    document = client.get_paid_source_document(reservation_id)
-    row = document.get("result") if isinstance(document, dict) else None
-    if not isinstance(row, dict) or document.get("status") != "success":
+    result = client.get_paid_source_document(reservation_id)
+    row = result.get("result") if isinstance(result, dict) else None
+    if (
+        not isinstance(row, dict)
+        or result.get("status") != "success"
+        or row.get("id") != reservation_id
+    ):
         raise HostawayResponseError("Could not verify the reservation contact.")
-    if row.get("id") != reservation_id:
-        raise HostawayResponseError("Reservation contact identity does not match.")
     return row
 
 
-def _correct(request, client, ticket, phone):
-    channel = ticket["channel"]
-    reservation_id = ticket["id"]
-    properties = _properties()
-    before = _read_current(client, reservation_id)
-    identity = _eligible_identity(before, channel, properties)
-    if not identity or not constant_time_compare(_identity_digest(identity), ticket["digest"]):
-        return "changed"
-    if existing := _phone(before):
-        return "already_saved" if existing == phone else "changed"
+def _field_value(row, field):
+    return _phone(row) if field == "phone" else plain(row.get(field))
 
-    # Commit the unique claim before the network write. A process exit or a lost
-    # response keeps the claim in place and cannot produce a second write.
+
+def _observed_digest(row, fields):
+    return _digest([_booking_identity(row), {key: _field_value(row, key) for key in fields}])
+
+
+def _matches_readback(claim, row):
+    return bool(
+        claim.expected_digest
+        and _booking_identity(row)
+        and constant_time_compare(
+            _observed_digest(row, claim.changed_fields), claim.expected_digest
+        )
+    )
+
+
+def _readback(claim, row):
+    if not _matches_readback(claim, row):
+        return False
+    HostawayPhoneCorrection.objects.filter(
+        pk=claim.pk, started_at=claim.started_at, verified_at__isnull=True
+    ).update(verified_at=timezone.now())
+    return True
+
+
+def _proposed_changes(data, row, mode):
+    original = _visible_contact(row)
+    fields = ("phone",) if mode == "missing" else EDIT_FIELDS
+    changes = {
+        key: data[key].strip()
+        for key in fields
+        if key in data and data[key].strip() != original[key]
+    }
+    for key, value in changes.items():
+        if len(value) > EDIT_FIELDS[key][1] or (
+            key != "phone" and any(ord(char) < 32 for char in value)
+        ):
+            raise ValidationError(f"راجع حقل {EDIT_FIELDS[key][0]}.")
+    if mode == "missing" and not data.get("phone", "").strip():
+        raise ValidationError("أدخل رقم جوال صالحًا.")
+    if "phone" in changes:
+        country = changes.get("guestCountry", original["guestCountry"]).upper()
+        region = country if country in phonenumbers.SUPPORTED_REGIONS else "SA"
+        try:
+            changes["phone"] = normalize_booking_phone(changes["phone"], default_region=region)
+        except InvalidPhoneNumber:
+            raise ValidationError("أدخل رقم جوال صالحًا مع رمز الدولة للأرقام الدولية.") from None
+        if changes["phone"] == _phone(row):
+            changes.pop("phone")
+    if changes.get("guestEmail"):
+        try:
+            validate_email(changes["guestEmail"])
+        except ValidationError:
+            raise ValidationError("أدخل بريدًا إلكترونيًا صالحًا.") from None
+    if changes.get("guestCountry"):
+        if not re.fullmatch(r"[A-Za-z]{2}", changes["guestCountry"]):
+            raise ValidationError("أدخل رمز الدولة بحرفين، مثل SA.")
+        changes["guestCountry"] = changes["guestCountry"].upper()
+    if {"guestFirstName", "guestLastName"} & changes.keys():
+        name = " ".join(
+            changes.get(key, original[key]) for key in ("guestFirstName", "guestLastName")
+        ).strip()
+        if not name or len(name) > 100:
+            raise ValidationError("أدخل اسمًا صالحًا للضيف.")
+        changes["guestName"] = name
+    return changes
+
+
+def _admit(request, row, changes):
+    expected = _digest([_booking_identity(row), changes])
     with transaction.atomic(durable=True):
-        correction, created = HostawayPhoneCorrection.objects.get_or_create(
-            hostaway_reservation_id=reservation_id
+        claim, created = HostawayPhoneCorrection.objects.select_for_update().get_or_create(
+            hostaway_reservation_id=row["id"],
+            defaults={"expected_digest": expected, "changed_fields": sorted(changes)},
         )
         if not created:
-            return "needs_review"
+            if claim.verified_at is None and not _readback(claim, row):
+                return None
+            claim.started_at = timezone.now()
+            claim.verified_at = None
+            claim.expected_digest = expected
+            claim.changed_fields = sorted(changes)
+            claim.save(
+                update_fields=("started_at", "verified_at", "expected_digest", "changed_fields")
+            )
         record_audit(
             request=request,
-            action="hostaway_guest_phone_correction_started",
+            action="hostaway_guest_contact_update_started",
             object_type="hostaway_reservation",
-            object_reference=str(reservation_id),
-            summary="Authorized operations phone correction.",
+            object_reference=str(row["id"]),
+            summary="Authorized operations guest contact update.",
+            metadata={"fields": sorted(changes)},
         )
+    return claim
 
+
+def _correct(request, client, ticket):
+    reservation_id = ticket["id"]
+    before = _read_current(client, reservation_id)
+    identity = _booking_identity(before)
+    if not identity or not constant_time_compare(_digest(identity), ticket["identity"]):
+        return "changed"
+    if ticket["mode"] == "missing" and (not _known_phone_fields(before) or _phone(before)):
+        return "changed"
+    if not constant_time_compare(_digest(_contact_snapshot(before)), ticket["snapshot"]):
+        return "changed"
+    changes = _proposed_changes(request.POST, before, ticket["mode"])
+    if not changes:
+        return "unchanged"
+    claim = _admit(request, before, changes)
+    if claim is None:
+        return "needs_review"
+
+    admitted = HostawayPhoneCorrection.objects.filter(
+        pk=claim.pk, started_at=claim.started_at, verified_at__isnull=True
+    )
     try:
         current = _read_current(client, reservation_id)
     except HostawayError:
-        correction.delete()
+        admitted.delete()
         return "unavailable"
-    if _eligible_identity(current, channel, properties) != identity:
-        correction.delete()
+    if _booking_identity(current) != identity or _contact_snapshot(current) != _contact_snapshot(
+        before
+    ):
+        admitted.delete()
         return "changed"
-    if existing := _phone(current):
-        correction.delete()
-        return "already_saved" if existing == phone else "changed"
-
+    if not admitted.exists():
+        return "changed"
     try:
-        client.write_reservation_phone(reservation_id, phone=phone)
+        client.write_reservation_contact(reservation_id, changes=changes)
     except HostawayError:
-        # A transport failure does not tell us whether Hostaway applied the change.
+        # A lost response is followed by a read, never another write.
         pass
     try:
         after = _read_current(client, reservation_id)
     except HostawayError:
         return "needs_review"
-    if _eligible_identity(after, channel, properties) != identity or _phone(after) != phone:
-        return "needs_review"
-    HostawayPhoneCorrection.objects.filter(pk=correction.pk).update(verified_at=timezone.now())
-    return "saved"
+    return "saved" if _readback(claim, after) else "needs_review"
 
 
-def _submit(request):
-    form = PhoneCorrectionForm(request.POST)
-    channel = next(iter(CHANNELS))
-    result = "invalid"
-    if form.is_valid() and settings.HOSTAWAY_LIVE_BOOKING_ENABLED:
-        try:
-            ticket = signing.loads(form.cleaned_data["ticket"], salt=TICKET_SALT, max_age=900)
-            if ticket["actor"] == str(request.user.pk) and ticket["channel"] in CHANNELS:
-                channel = ticket["channel"]
-                with HostawayClient() as client:
-                    result = _correct(request, client, ticket, form.cleaned_data["phone"])
-        except signing.BadSignature:
-            result = "changed"
-        except HostawayError:
-            result = "unavailable"
+def _save(request):
+    target = _page_url()
+    result = "changed"
     notices = {
-        "saved": "تم التحقق من حفظ الجوال في Hostaway.",
-        "already_saved": "هذا الرقم محفوظ بالفعل في Hostaway.",
-        "changed": "تغيّرت بيانات الحجز أو انتهت صلاحية القائمة. راجع الحجز في القائمة الحالية.",
-        "needs_review": "تعذّر تأكيد الحفظ. راجع الجوال مباشرة في Hostaway قبل أي تغيير آخر.",
-        "unavailable": "تعذّرت قراءة الحجز من Hostaway. حدّث القائمة وحاول مجددًا.",
-        "invalid": "أدخل رقم جوال صالحًا. استخدم رمز الدولة للأرقام الدولية.",
+        "saved": "تم التحقق من حفظ بيانات الضيف في Hostaway.",
+        "unchanged": "البيانات مطابقة لما هو مسجل في Hostaway.",
+        "changed": "تغيّرت بيانات الحجز أو انتهت صلاحية العرض. افتح الحجز ثم راجع البيانات.",
+        "needs_review": "تعذّر تأكيد حفظ سابق. راجع بيانات الحجز في Hostaway.",
+        "unavailable": "تعذّر التحقق من الحجز في Hostaway. حاول فتح الحجز مرة أخرى.",
+        "disabled": "حفظ بيانات الضيف غير متاح حاليًا.",
     }
-    if result in {"saved", "already_saved"}:
+    token = request.POST.get("ticket", "")
+    try:
+        ticket = signing.loads(token, salt=TICKET_SALT, max_age=900) if len(token) <= 1024 else {}
+        if ticket.get("actor") == str(request.user.pk) and ticket["mode"] in {"edit", "missing"}:
+            if ticket["mode"] == "edit":
+                target = f"{target}?booking={ticket['id']}"
+            if settings.HOSTAWAY_LIVE_BOOKING_ENABLED:
+                with HostawayClient() as client:
+                    result = _correct(request, client, ticket)
+            else:
+                result = "disabled"
+    except signing.BadSignature:
+        pass
+    except HostawayError:
+        result = "unavailable"
+    except ValidationError as exc:
+        messages.error(request, exc.messages[0])
+        return redirect(target)
+    if result in {"saved", "unchanged"}:
         messages.success(request, notices[result])
     else:
         messages.error(request, notices[result])
-    return redirect(f"{reverse('notifications:missing_booking_phones')}?channel={channel}")
+    return redirect(target)
+
+
+def _matches(row, kind, needle):
+    if not _booking_identity(row):
+        return False
+    if kind == "missing":
+        return _known_phone_fields(row) and not _phone(row)
+    if kind == "phone":
+        return _phone(row) == needle
+    return any(
+        str(row.get(key) or "").casefold() == needle.casefold() for key in BOOKING_REFERENCES
+    )
+
+
+def _scan(client, *, kind, needle="", after=None):
+    visited = {after}
+    for _ in range(PAGES_PER_REQUEST):
+        page = client.guest_contact_search_page(after_id=after)
+        if any(row["id"] in visited for row in page):
+            raise HostawayResponseError("Reservation lookup repeated a record.")
+        visited.update(row["id"] for row in page)
+        matches = [row for row in page if _matches(row, kind, needle)]
+        next_id = page[-1]["id"] if len(page) == PAGE_SIZE else None
+        if matches or next_id is None:
+            return matches, next_id
+        after = next_id
+    return [], after
+
+
+def _lookup(request, form):
+    kind, needle = form.cleaned_data["kind"], form.cleaned_data["query"]
+    after = None
+    if continuation := request.POST.get("continuation"):
+        if len(continuation) > 1024:
+            raise signing.BadSignature
+        data = signing.loads(continuation, salt=SEARCH_SALT, max_age=900)
+        if data[:3] != [str(request.user.pk), kind, _digest(needle)] or not _identifier(data[3]):
+            raise signing.BadSignature
+        after = data[3]
+    with HostawayClient() as client:
+        if after is None and kind == "reference" and needle.isdecimal() and len(needle) <= 19:
+            identifier = int(needle)
+            if _identifier(identifier):
+                try:
+                    row = _read_current(client, identifier)
+                except HostawayNotFoundError:
+                    pass
+                else:
+                    if _matches(row, "reference", needle):
+                        return [row], None
+        return _scan(client, kind=kind, needle=needle, after=after)
+
+
+def _summaries(request, rows, *, missing=False):
+    listings = {row["listingMapId"] for row in rows}
+    properties = {}
+    for prop in Property.objects.filter(
+        Q(hostaway_listing_id__in=listings) | Q(hostaway_listing_map_id__in=listings)
+    ):
+        for listing_id in (prop.hostaway_listing_id, prop.hostaway_listing_map_id):
+            properties[listing_id] = prop
+    claims = HostawayPhoneCorrection.objects.in_bulk([row["id"] for row in rows])
+    summaries = []
+    for row in rows:
+        claim = claims.get(row["id"])
+        pending = bool(claim and claim.verified_at is None)
+        summaries.append(
+            {
+                "id": row["id"],
+                "name": plain(row.get("guestName"))[:160],
+                "property": properties.get(row["listingMapId"]),
+                "listing_id": row["listingMapId"],
+                "listing_name": plain(row.get("listingName"))[:160],
+                "source": plain(row.get("channelName") or row.get("source"))[:80],
+                "arrival": date.fromisoformat(row["arrivalDate"]),
+                "departure": date.fromisoformat(row["departureDate"]),
+                "needs_review": pending,
+                "ticket": _ticket(request, row, "missing") if missing else "",
+            }
+        )
+    return summaries
+
+
+def _edit_context(request, booking_id):
+    if not re.fullmatch(r"[0-9]{1,19}", booking_id) or not _identifier(int(booking_id)):
+        return None
+    with HostawayClient() as client:
+        row = _read_current(client, int(booking_id))
+    if not _booking_identity(row):
+        return None
+    booking = _summaries(request, [row])[0]
+    if booking["needs_review"]:
+        claim = HostawayPhoneCorrection.objects.filter(
+            pk=row["id"], verified_at__isnull=True
+        ).first()
+        if claim is None or _matches_readback(claim, row):
+            booking["needs_review"] = False
+    contact = _visible_contact(row)
+    booking["fields"] = [
+        {"key": key, "label": label, "value": contact[key], "limit": max(limit, len(contact[key]))}
+        for key, (label, limit) in EDIT_FIELDS.items()
+    ]
+    booking["ticket"] = _ticket(request, row, "edit")
+    return booking
 
 
 @transaction.non_atomic_requests
 @operations_access_required
 @require_http_methods(["GET", "POST"])
 def missing_booking_phones(request):
-    if request.method == "POST":
-        return _submit(request)
-    filters = forms.Form(request.GET)
-    filters.fields["channel"] = forms.TypedChoiceField(
-        choices=[(identifier, item[0]) for identifier, item in CHANNELS.items()],
-        coerce=int,
-        required=False,
-    )
-    filters.fields["after"] = forms.IntegerField(min_value=1, max_value=2**63 - 1, required=False)
-    channel = next(iter(CHANNELS))
-    rows, next_id, load_error = [], None, False
-    if filters.is_valid():
-        channel = filters.cleaned_data["channel"] or channel
-        try:
-            with HostawayClient() as client:
-                rows = client.missing_phone_search_page(
-                    channel_id=channel,
-                    departure_start=timezone.now().date() - timedelta(days=1),
-                    after_id=filters.cleaned_data["after"],
-                )
-            next_id = rows[-1]["id"] if len(rows) == 50 else None
-        except HostawayError:
-            load_error = True
-    else:
-        load_error = True
+    if request.method == "POST" and request.POST.get("action") == "save":
+        return _save(request)
 
-    properties = _properties()
-    attempted = set(
-        HostawayPhoneCorrection.objects.filter(pk__in=[row["id"] for row in rows]).values_list(
-            "pk", flat=True
-        )
-    )
-    bookings = []
-    for row in rows:
-        identity = _eligible_identity(row, channel, properties)
-        if identity is None or _phone(row):
-            continue
-        bookings.append(
-            {
-                "id": row["id"],
-                "name": plain(row.get("guestName"))[:160],
-                "property": properties[row["listingMapId"]],
-                "arrival": date.fromisoformat(identity[3]),
-                "departure": date.fromisoformat(identity[4]),
-                "needs_review": row["id"] in attempted,
-                "ticket": signing.dumps(
-                    {
-                        "actor": str(request.user.pk),
-                        "id": row["id"],
-                        "channel": channel,
-                        "digest": _identity_digest(identity),
-                    },
-                    salt=TICKET_SALT,
-                ),
-            }
-        )
-    return render(
-        request,
-        "admin/reservations/missing_booking_phones.html",
-        {
-            "bookings": bookings,
-            "channels": [(identifier, item[0]) for identifier, item in CHANNELS.items()],
-            "channel": channel,
-            "next_id": next_id,
-            "load_error": load_error,
-            "writes_enabled": settings.HOSTAWAY_LIVE_BOOKING_ENABLED,
-        },
-    )
+    context = {
+        "writes_enabled": settings.HOSTAWAY_LIVE_BOOKING_ENABLED,
+        "form": BookingLookupForm(),
+    }
+    try:
+        if request.method == "POST":
+            form = BookingLookupForm(request.POST)
+            context.update(form=form, lookup=True)
+            if form.is_valid():
+                rows, after = _lookup(request, form)
+                context["bookings"] = _summaries(request, rows)
+                if after is not None:
+                    context["continuation"] = signing.dumps(
+                        [
+                            str(request.user.pk),
+                            form.cleaned_data["kind"],
+                            _digest(form.cleaned_data["query"]),
+                            after,
+                        ],
+                        salt=SEARCH_SALT,
+                    )
+        elif "booking" in request.GET:
+            context["edit"] = _edit_context(request, request.GET["booking"])
+            context["not_found"] = context["edit"] is None
+        else:
+            cursor = request.GET.get("after", "")
+            after = int(cursor) if re.fullmatch(r"[0-9]{1,19}", cursor) else None
+            if cursor and not _identifier(after):
+                raise signing.BadSignature
+            with HostawayClient() as client:
+                rows, context["next_id"] = _scan(client, kind="missing", after=after)
+            context["bookings"] = _summaries(request, rows, missing=True)
+    except HostawayNotFoundError:
+        context["not_found"] = True
+    except (HostawayError, signing.BadSignature):
+        context["load_error"] = True
+    return render(request, "admin/reservations/missing_booking_phones.html", context)

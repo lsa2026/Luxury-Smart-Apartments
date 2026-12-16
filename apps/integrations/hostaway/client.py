@@ -402,17 +402,11 @@ class HostawayClient:
         """Bounded owner lookup; phone matching stays in memory, not in URL logs."""
         return self._reservation_search_page(after_id=after_id)
 
-    def missing_phone_search_page(self, *, channel_id, departure_start: date, after_id=None):
-        return self._reservation_search_page(
-            after_id=after_id,
-            filters=[
-                ("channelId", channel_id),
-                ("departureStartDate", departure_start.isoformat()),
-            ],
-        )
+    def guest_contact_search_page(self, *, after_id=None):
+        return self._reservation_search_page(after_id=after_id, limit=100)
 
-    def _reservation_search_page(self, *, after_id, filters=()):
-        params = [("limit", 50), ("includeResources", 0), *filters]
+    def _reservation_search_page(self, *, after_id, limit=50):
+        params = [("limit", limit), ("includeResources", 0)]
         if after_id is not None:
             _validate_reservation_id(after_id)
             params.append(("afterId", after_id))
@@ -420,13 +414,13 @@ class HostawayClient:
         if not isinstance(payload, dict) or payload.get("status") != "success":
             raise HostawayResponseError("Invalid invoice search response.")
         rows, _ = validate_collection_response(payload)
-        if len(rows) > 50:
-            raise HostawayResponseError("Unbounded invoice search response.")
+        if len(rows) > limit:
+            raise HostawayResponseError("Unbounded reservation search response.")
         ids = [row.get("id") for row in rows]
         if any(type(value) is not int or value <= 0 for value in ids) or len(set(ids)) != len(ids):
             raise HostawayResponseError("Invalid invoice search identities.")
-        if ids and ids[-1] == after_id:
-            raise HostawayResponseError("Invoice search cursor did not advance.")
+        if after_id in ids:
+            raise HostawayResponseError("Reservation search cursor did not advance.")
         return rows
 
     def account_booking_history_page(self, *, email: str, after_id=None):
@@ -645,18 +639,40 @@ class HostawayClient:
             raise HostawayConfigurationError("day_use_phone_readback_mismatch")
         return after
 
-    def write_reservation_phone(self, reservation_id: int, *, phone: str):
-        """Write only the contact field after the caller admits a verified correction."""
+    RESERVATION_CONTACT_FIELDS = frozenset(
+        (
+            "phone",
+            "guestName",
+            "guestFirstName",
+            "guestLastName",
+            "guestEmail",
+            "guestAddress",
+            "guestCity",
+            "guestState",
+            "guestZipCode",
+            "guestCountry",
+        )
+    )
+
+    def write_reservation_contact(self, reservation_id: int, *, changes: dict[str, str]):
+        """Write only allowlisted guest contact fields through a single Hostaway PUT."""
         from apps.core.phone_numbers import normalize_phone_number
 
         _validate_reservation_id(reservation_id)
         if not settings.HOSTAWAY_LIVE_BOOKING_ENABLED:
             raise HostawayConfigurationError("hostaway_live_booking_disabled")
-        expected = normalize_phone_number(phone)
+        if (
+            not changes
+            or set(changes) - self.RESERVATION_CONTACT_FIELDS
+            or any(not isinstance(value, str) for value in changes.values())
+        ):
+            raise HostawayConfigurationError("hostaway_reservation_contact_invalid")
+        if "phone" in changes:
+            changes = {**changes, "phone": normalize_phone_number(changes["phone"])}
         # Do not retry this write, including an authentication response.
         response = self._request_put(
             f"/reservations/{reservation_id}",
-            json_body={"phone": expected},
+            json_body=changes,
             token=self._token_provider.get_token(),
         )
         self._raise_for_response(response, retry_exhausted=False)
