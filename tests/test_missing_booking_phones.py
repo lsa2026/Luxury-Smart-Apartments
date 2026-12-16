@@ -183,7 +183,7 @@ def test_lookup_by_hostaway_id_and_later_edit_keep_existing_phone(operations, pr
     ticket = get_ticket(operations)
     assert submit(operations, ticket).status_code == 302
     url = reverse("notifications:missing_booking_phones")
-    results = operations.post(url, {"action": "lookup", "kind": "reference", "query": row["id"]})
+    results = operations.post(url, {"action": "lookup", "kind": "reference", "query": "٩٠٠٠١٢٣٤"})
     assert [booking["id"] for booking in results.context["bookings"]] == [row["id"]]
     assert mock.guest_contact_search_page.call_count == 1
     editor = operations.get(url, {"booking": row["id"]}).context["edit"]
@@ -287,6 +287,19 @@ def test_requires_operations_access(client, provider):
     client.force_login(get_user_model().objects.create_user(username="synthetic-guest"))
     assert client.get(url).status_code == 403
     mock.assert_not_called()
+
+
+def test_old_release_can_still_admit_phone_write_during_rollout():
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO reservations_hostawayphonecorrection "
+            "(hostaway_reservation_id, started_at) VALUES (%s, %s)",
+            [90001234, timezone.now()],
+        )
+    claim = HostawayPhoneCorrection.objects.get(pk=90001234)
+    assert claim.expected_digest == ""
+    assert claim.changed_fields == []
+    assert claim.verified_at is None
 
 
 def test_hostaway_write_allowlists_contact_and_is_never_retried(settings):

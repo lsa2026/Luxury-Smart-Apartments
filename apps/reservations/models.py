@@ -1124,8 +1124,8 @@ class HostawayPhoneCorrection(models.Model):
     hostaway_reservation_id = models.PositiveBigIntegerField(primary_key=True)
     started_at = models.DateTimeField(auto_now_add=True)
     verified_at = models.DateTimeField(null=True)
-    expected_digest = models.CharField(max_length=64, blank=True)
-    changed_fields = models.JSONField(default=list, blank=True)
+    expected_digest = models.CharField(max_length=64, blank=True, db_default="")
+    changed_fields = models.JSONField(default=list, blank=True, db_default=[])
 
     def __str__(self):
         return str(self.hostaway_reservation_id)

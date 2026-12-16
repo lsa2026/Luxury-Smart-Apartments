@@ -2,6 +2,7 @@
 
 import json
 import re
+import unicodedata
 from datetime import date
 
 import phonenumbers
@@ -90,8 +91,14 @@ class BookingLookupForm(forms.Form):
                 cleaned["query"] = normalize_booking_phone(value)
             except InvalidPhoneNumber:
                 self.add_error("query", "أدخل رقم جوال صالحًا للبحث.")
-        elif not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value):
-            self.add_error("query", "أدخل رقم الحجز في Hostaway أو مرجعه لدى المنصة.")
+        else:
+            value = "".join(
+                str(unicodedata.decimal(char)) if char.isdecimal() else char for char in value
+            )
+            if re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value):
+                cleaned["query"] = value
+            else:
+                self.add_error("query", "أدخل رقم الحجز في Hostaway أو مرجعه لدى المنصة.")
         return cleaned
 
 
