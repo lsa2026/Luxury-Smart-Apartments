@@ -32,8 +32,17 @@ from .manual_bookings import (
 from .models import StayExtension
 from .morning_billing import address_context
 from .operations_forms import ManualBookingFinalizeForm
+from .services.availability import (
+    AVAILABLE,
+    CALENDAR_INCOMPLETE,
+    HOSTAWAY_TEMPORARILY_UNAVAILABLE,
+    INVENTORY_CONFLICT,
+    MESSAGES,
+    UNAVAILABLE_DATES,
+)
 from .stay_extension_communications import context
 from .stay_extensions import (
+    ExtensionAvailabilityError,
     UnsupportedStaySource,
     digest,
     eligible_source,
@@ -46,6 +55,19 @@ from .stay_extensions import (
 
 TICKET_SALT = "reservations.extension-source.v1"
 CURSOR_SALT = "reservations.extension-selector.v1"
+
+
+def _availability_message(reason_code):
+    if reason_code == UNAVAILABLE_DATES:
+        return (
+            "الشقة غير متاحة للتمديد في التواريخ المطلوبة. "
+            "راجع التقويم واختر تاريخ خروج أقرب إذا كانت هناك ليالٍ متاحة."
+        )
+    if reason_code in {CALENDAR_INCOMPLETE, HOSTAWAY_TEMPORARILY_UNAVAILABLE, INVENTORY_CONFLICT}:
+        return "تعذر التحقق من توفر الشقة للفترة المطلوبة. أعد فحص التوفر بعد قليل."
+    if reason_code != AVAILABLE and reason_code in MESSAGES:
+        return MESSAGES[reason_code][0]
+    return "تعذر التحقق من التوفر والسعر للفترة المطلوبة. أعد الفحص بعد قليل."
 
 
 class ExtensionPriceForm(forms.Form):
@@ -333,6 +355,9 @@ def source_list(request):
     except UnsupportedStaySource as exc:
         error = str(exc)
         next_url = ""
+    except ExtensionAvailabilityError as exc:
+        error = _availability_message(str(exc))
+        next_url = ""
     except ValueError as exc:
         error = {
             "previous_extension_not_active": (
@@ -388,7 +413,15 @@ def detail(request, extension_id):
                     request, "حُدّث التوفر والسعر. راجع بيانات الضيف والسعر النهائي مجددًا."
                 )
                 return redirect("notifications:stay_extension_detail", extension_id=extension.pk)
-            messages.error(request, "تعذر تحديث التوفر والسعر. لم يُنشأ حجز جديد.")
+            if result.code == "unavailable":
+                reason_code = (
+                    result.availability_reason_code
+                    if extension.reservation_id
+                    else result.availability.reason_code
+                )
+                messages.error(request, _availability_message(reason_code))
+            else:
+                messages.error(request, "تعذر تحديث التوفر والسعر. لم يُنشأ حجز جديد.")
         elif action == "create":
             if request.POST.get("confirm_independent_booking") != "yes":
                 messages.error(request, "أكد مراجعة الحجز المستقل قبل إنشائه.")
@@ -458,14 +491,19 @@ def detail(request, extension_id):
                         summary="حجز مباشر مستقل؛ الأصل ودفعاته محفوظة دون تعديل.",
                     )
                     return redirect("notifications:booking_list")
-                messages.error(
-                    request,
-                    "انتهت صلاحية السعر. حدّث التوفر والسعر وراجع السعر الجديد قبل الاستكمال؛ "
-                    "لم يُفتح رابط سداد."
-                    if result.code == "quote_expired"
-                    else "لم يتأكد إنشاء التمديد. راجع التوفر وملكية الأتمتة وسجل العملية؛ "
-                    "لا تعاود إنشاء حجز بديل عند غموض النتيجة.",
-                )
+                if result.code == "availability_lost":
+                    error = _availability_message(result.availability_reason_code)
+                elif result.code == "quote_expired":
+                    error = (
+                        "انتهت صلاحية السعر. حدّث التوفر والسعر وراجع السعر الجديد قبل الاستكمال؛ "
+                        "لم يُفتح رابط سداد."
+                    )
+                else:
+                    error = (
+                        "لم يتأكد إنشاء التمديد. راجع التوفر وملكية الأتمتة وسجل العملية؛ "
+                        "لا تعاود إنشاء حجز بديل عند غموض النتيجة."
+                    )
+                messages.error(request, error)
         elif action == "save" and extension.reservation_id is None:
             form = ExtensionGuestForm(request.POST, draft=draft)
             if form.is_valid():

@@ -26,6 +26,7 @@ from .signing import verify_quote_fingerprint
 @dataclass(frozen=True)
 class ExtensionRepriceResult:
     code: str
+    availability_reason_code: str = ""
 
 
 def can_reprice(extension):
@@ -165,7 +166,7 @@ def reprice(extension_id, *, actor, availability_service=None, source_reader=Non
         else:
             availability = availability_service.check(request, bypass_cache=True)
         if not availability.is_available or availability.quote is None:
-            return ExtensionRepriceResult("unavailable")
+            return ExtensionRepriceResult("unavailable", availability.reason_code)
     except Exception:
         return ExtensionRepriceResult("source_requires_review")
     with transaction.atomic():

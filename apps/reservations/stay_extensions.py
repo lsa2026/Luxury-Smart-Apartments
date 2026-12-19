@@ -30,6 +30,10 @@ class UnsupportedStaySource(ValueError):
     pass
 
 
+class ExtensionAvailabilityError(ValueError):
+    """The availability verifier declined to prepare an extension quote."""
+
+
 def unsupported_source_reason(raw):
     # Same metadata classifier as the published normal automation. No channel
     # number is guessed; a missing separate registry entry cannot clear a match.
@@ -249,6 +253,8 @@ def start_extension(
             availability_service=availability_service,
         )
         if result.draft is None:
+            if result.code == "unavailable":
+                raise ExtensionAvailabilityError(result.availability.reason_code)
             raise ValueError(result.code)
         draft = result.draft
         values = guest_initial(raw)

@@ -746,9 +746,16 @@ def test_marrakech_checkout_matches_current_iana_rule_without_changing_other_pat
     assert state["effective_checkout_at"].endswith("12:00:00+00:00")
 
 
-@pytest.mark.parametrize("unavailable", [False, True])
-def test_first_step_address_is_required_preserved_and_carried_into_review(
-    setup_extension, monkeypatch, unavailable
+@pytest.mark.parametrize(
+    ("reason", "message"),
+    [
+        (None, None),
+        ("unavailable_dates", "الشقة غير متاحة للتمديد في التواريخ المطلوبة"),
+        ("hostaway_temporarily_unavailable", "تعذر التحقق من توفر الشقة للفترة المطلوبة"),
+    ],
+)
+def test_first_step_preserves_address_and_reports_the_availability_result(
+    setup_extension, monkeypatch, reason, message
 ):
     case = setup_extension
     raw = {**case.raw, "guestAddress": "Previous Street", "guestCity": "Riyadh"}
@@ -778,15 +785,19 @@ def test_first_step_address_is_required_preserved_and_carried_into_review(
     }
 
     def create(**kwargs):
-        if unavailable:
-            raise ValueError("unavailable")
-        return start_extension(**kwargs, availability_service=case.availability)
+        availability = (
+            replace(case.available, is_available=False, reason_code=reason, quote=None)
+            if reason
+            else case.available
+        )
+        return start_extension(**kwargs, availability_service=FakeAvailabilityService(availability))
 
     monkeypatch.setattr("apps.reservations.stay_extension_views.start_extension", create)
     response = case.client.post(url, data)
     assert Reservation.objects.count() == 0 and PaymentAttempt.objects.count() == 0
-    if unavailable:
+    if reason:
         assert response.status_code == 200
+        assert message in response.content.decode()
         assert response.context["selected"] is not None
         assert response.context["form"]["billing_street1"].value() == "10 Test Road"
         assert not StayExtension.objects.exists()
