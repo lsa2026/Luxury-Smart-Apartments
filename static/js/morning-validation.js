@@ -23,7 +23,8 @@
         return "";
     }
     function attach(form) {
-        const fields = Array.from(form.querySelectorAll("input:not([type=hidden]), select, textarea"));
+        const fields = Array.from(form.querySelectorAll("input:not([type=hidden]), select, textarea"))
+            .filter(field => !field.hasAttribute("data-extension-optional-billing"));
         const owned = new WeakMap();
         fields.forEach(field => {
             if (field.maxLength >= 0) {

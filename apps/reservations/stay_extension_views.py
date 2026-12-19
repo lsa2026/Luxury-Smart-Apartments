@@ -16,6 +16,7 @@ from apps.integrations.hostaway.client import HostawayClient
 from apps.notifications.services.audit import record_audit
 from apps.payments.morning_validation import MorningBillingFields, validate_value
 
+from .booking_forms import BillingAddressForm
 from .extension_contact_source import (
     contact_values,
     field_provenance,
@@ -89,6 +90,19 @@ class ExtensionGuestForm(ManualBookingFinalizeForm):
         approved = MorningBillingFields(customer=True)
         for name in ("guest_first_name", "guest_last_name", "guest_email"):
             self.fields[name] = approved.fields[name]
+        for name, field in BillingAddressForm().fields.items():
+            field.widget.attrs["data-extension-optional-billing"] = ""
+            self.fields[name] = forms.CharField(
+                label=field.label,
+                widget=field.widget,
+                required=False,
+                strip=False,
+                help_text=(
+                    "اكتب المنطقة بأحرف إنجليزية دون مسافات. مثال Riyadh."
+                    if name == "billing_state"
+                    else field.help_text
+                ),
+            )
 
     def clean(self):
         cleaned = super().clean()
@@ -98,6 +112,8 @@ class ExtensionGuestForm(ManualBookingFinalizeForm):
                     cleaned[name] = validate_value(name, cleaned[name])
                 except forms.ValidationError as exc:
                     self.add_error(name, exc)
+        billing = BillingAddressForm(cleaned)
+        cleaned["billing_address"] = dict(billing.cleaned_data) if billing.is_valid() else {}
         return cleaned
 
 
@@ -119,7 +135,7 @@ class ExtensionDatesForm(ExtensionGuestForm):
             currency=str(raw.get("currency") or "SAR"),
             **guest_initial(raw),
         )
-        super().__init__(*args, draft=draft, require_address=True, **kwargs)
+        super().__init__(*args, draft=draft, **kwargs)
         self.fields.pop("final_total_price")
         self.fields.pop("extension_contact_revision")
 
@@ -357,7 +373,7 @@ def detail(request, extension_id):
         pk=extension_id,
     )
     draft = extension.draft
-    form = ExtensionGuestForm(draft=draft, require_address=True)
+    form = ExtensionGuestForm(draft=draft)
     price_form = ExtensionPriceForm(draft=draft)
     if request.method == "POST":
         action = request.POST.get("action")
@@ -451,7 +467,7 @@ def detail(request, extension_id):
                     "لا تعاود إنشاء حجز بديل عند غموض النتيجة.",
                 )
         elif action == "save" and extension.reservation_id is None:
-            form = ExtensionGuestForm(request.POST, draft=draft, require_address=True)
+            form = ExtensionGuestForm(request.POST, draft=draft)
             if form.is_valid():
                 result = finalize_manual_booking_draft(
                     draft_id=draft.pk,

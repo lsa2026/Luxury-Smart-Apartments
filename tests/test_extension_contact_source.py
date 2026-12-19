@@ -4,9 +4,12 @@ from unittest.mock import Mock
 
 import pytest
 from django.core import signing
+from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
+from apps.payments.models import PaymentAttempt
+from apps.payments.payment_links import issue_request
 from apps.reservations.extension_contact_source import (
     BILLING_FIELDS,
     GUEST_FIELDS,
@@ -22,6 +25,8 @@ from apps.reservations.stay_extension_communications import context
 from apps.reservations.stay_extension_views import TICKET_SALT
 from apps.reservations.stay_extensions import start_extension
 from tests import test_stay_extensions as extension_cases
+from tests.test_manual_booking_address import consents
+from tests.test_reservation_payment_links import page_url
 from tests.test_stay_extensions import create_child
 
 setup_extension = extension_cases.setup_extension
@@ -79,6 +84,58 @@ def test_actual_selector_uses_fresh_unchanged_fields_and_preserves_explicit_edit
     assert extension.draft.guest_email == "explicit@example.invalid"
     assert extension.draft.billing_address["billing_street1"] == "20 Current Road"
     assert extension.reservation_id is None
+
+
+@pytest.mark.parametrize("provider_address", [{}, {"guestAddress": "10 Test Street"}])
+def test_extension_without_complete_address_continues_to_guest_checkout(
+    setup_extension, monkeypatch, provider_address
+):
+    case = setup_extension
+    case.raw.update(provider_address)
+    monkeypatch.setattr(
+        "apps.reservations.stay_extension_views.read_source", lambda *a: dict(case.raw)
+    )
+    url = reverse("notifications:stay_extension_sources")
+    page = case.client.get(url + f"?source={case.raw['id']}")
+    form = page.context["form"]
+    assert all(not form.fields[name].required for name in BILLING_FIELDS)
+    assert b"data-extension-optional-billing" in page.content
+    data = {key: form[key].value() for key in form.fields if form[key].value() is not None}
+    case.extension.delete()
+    monkeypatch.setattr(
+        "apps.reservations.stay_extension_views.start_extension",
+        lambda **kwargs: start_extension(**kwargs, availability_service=case.availability),
+    )
+    response = case.client.post(url, data)
+    assert response.status_code == 302
+    case.extension = StayExtension.objects.get()
+    detail_url = reverse("notifications:stay_extension_detail", args=[case.extension.pk])
+    form = case.client.get(detail_url).context["form"]
+    data = {key: form[key].value() for key in form.fields if form[key].value() is not None}
+    assert case.client.post(detail_url, data | {"action": "save"}).status_code == 302
+    case.extension.draft.refresh_from_db()
+    assert case.extension.draft.status == "ready_for_payment"
+    assert case.extension.draft.billing_address == {}
+
+    result, provider, _ = create_child(case, monkeypatch)
+    assert result.code == "created"
+    assert len(provider.posts) == 1
+    assert not any(
+        provider.posts[0].get(key) for key in ("guestAddress", "guestCity", "guestZipCode")
+    )
+    payment = issue_request(result.reservation.pk)
+    guest = Client()
+    page = guest.get(page_url(payment))
+    assert page.status_code == 200 and page.context["payable"]
+    assert page.context["saved_billing"] is None
+    assert all(
+        not page.context["form"][name].value()
+        for name in BILLING_FIELDS
+        if name != "billing_country"
+    )
+    response = guest.post(page_url(payment), consents())
+    assert response.status_code == 200 and "billing_street1" in response.context["form"].errors
+    assert not PaymentAttempt.objects.exists()
 
 
 @pytest.mark.parametrize("field", GUEST_FIELDS + BILLING_FIELDS)
