@@ -35,7 +35,7 @@ pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture
-def fresh(settings):
+def fresh(settings, request):
     settings.HYPERPAY_ENVIRONMENT = "production"
     settings.MESSAGE_SOURCE_V2_ENABLED = True
     settings.MESSAGE_SOURCE_AUTH_ENABLED = True
@@ -47,7 +47,7 @@ def fresh(settings):
     settings.MESSAGE_PAYMENT_REQUEST_SOURCE_V2_ENABLED = True
     settings.MESSAGE_PAYMENT_REQUEST_SOURCE_CUTOVER_AT = at
     settings.OPERATIONS_EMAIL = "ops@example.test"
-    reservation = manual_stay()
+    reservation = manual_stay(currency=getattr(request, "param", "SAR"))
     reservation.property.name_en = "Synthetic apartment"
     reservation.property.name_fr = "Appartement fictif"
     reservation.property.save(update_fields=["name_en", "name_fr"])
@@ -138,6 +138,26 @@ def test_private_source_and_independent_ordered_template(fresh, language, kind):
         assert policy_from_source(original, facts, changed) is None
     assert source.register(original.pk)["relay_ref"] == str(row.pk)
     assert WebsiteMessageRelay.objects.count() == 1
+
+
+@pytest.mark.parametrize("fresh", ["MAD"], indirect=True)
+@pytest.mark.parametrize("kind", ["link", "receipt"])
+def test_marrakech_uses_booking_currency_for_requests_and_charge_currency_for_receipts(fresh, kind):
+    reservation, request = fresh
+    if kind == "receipt":
+        paid(reservation, request)
+    row = journal(request, kind)
+    with transaction.atomic():
+        original, facts = source.facts_for_row(row)
+        policy = policy_from_source(original, facts, deepcopy(facts["template_context"]))
+    assert request.source_amount != request.amount_sar
+    assert facts["source_binding"]["currency"] == "SAR"
+    assert facts["source_binding"]["amount"] == f"{request.amount_sar:.2f}"
+    amount, currency = (
+        (request.source_amount, "MAD") if kind == "link" else (request.amount_sar, "SAR")
+    )
+    offset = 3 if kind == "link" else 1
+    assert policy["message"]["variables"][offset : offset + 2] == [f"{amount:.2f}", currency]
 
 
 @pytest.mark.parametrize(

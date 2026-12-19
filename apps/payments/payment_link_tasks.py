@@ -88,7 +88,6 @@ def _extension_link_blocks(request, language, dates, amount):
 
     from apps.core.templatetags.presentation import (
         localized_date,
-        localized_money_text,
         localized_property_name,
     )
     from apps.reservations.models import StayExtension
@@ -137,6 +136,8 @@ def _extension_link_blocks(request, language, dates, amount):
         ),
     }[language]
     confirmation, unit, period, checkout, total, pending, zone_label, source_total = labels
+    if request.source_currency != "SAR":
+        total = source_total
     checkout_at, zone_name = _checkout(request.reservation.property, request.reservation.check_out)
     with translation.override(language):
         name = re.sub(r"[\r\n*_~`]", " ", localized_property_name(request.reservation.property))
@@ -149,14 +150,6 @@ def _extension_link_blocks(request, language, dates, amount):
             f"💳 *{total}:* {amount}",
             pending,
         ]
-        if request.source_currency != "SAR":
-            blocks.insert(
-                4,
-                f"*{source_total}:* "
-                + localized_money_text(
-                    request.source_amount, request.source_currency, language=language
-                ),
-            )
     return blocks
 
 
@@ -210,13 +203,11 @@ def payment_message(request, kind="link", *, owner_review=False):
     }[language]
     brand, greeting, intro, stay, total, cta, note, thanks, receipt, review = copy
     revised = bool(getattr(request, "modification_request_id", None))
-    if revised:
+    if revised and kind == "receipt":
         total = {
-            "ar": "المبلغ المطلوب بالريال السعودي"
-            if kind == "link"
-            else "الدفعة المستلمة بالريال السعودي",
-            "en": "Amount due in SAR" if kind == "link" else "Payment received in SAR",
-            "fr": "Montant à régler en SAR" if kind == "link" else "Paiement reçu en SAR",
+            "ar": "الدفعة المستلمة بالريال السعودي",
+            "en": "Payment received in SAR",
+            "fr": "Paiement reçu en SAR",
         }[language]
     with translation.override(language):
         date_in, date_out = reservation.check_in, reservation.check_out
@@ -224,9 +215,17 @@ def payment_message(request, kind="link", *, owner_review=False):
             date_in = request.modification_request.new_check_in
             date_out = request.modification_request.new_check_out
         dates = f"{localized_date(date_in)} — {localized_date(date_out)}"
-        amount = localized_money_text(request.amount_sar, "SAR", language=language)
+        gateway_amount = localized_money_text(request.amount_sar, "SAR", language=language)
         if language == "ar":
-            amount = localized_money_text(request.amount_sar, "", language=language) + " ريال سعودي"
+            gateway_amount = (
+                localized_money_text(request.amount_sar, "", language=language) + " ريال سعودي"
+            )
+        foreign_link = kind == "link" and request.source_currency != "SAR"
+        amount = (
+            localized_money_text(request.source_amount, request.source_currency, language=language)
+            if foreign_link
+            else gateway_amount
+        )
     extension_blocks = (
         _extension_link_blocks(request, language, dates, amount)
         if kind == "link" and not revised
@@ -265,6 +264,13 @@ def payment_message(request, kind="link", *, owner_review=False):
                 )
             )
     if kind == "link":
+        if foreign_link:
+            charged = {
+                "ar": "المبلغ الذي ستخصمه بوابة الدفع",
+                "en": "Amount charged by the payment gateway",
+                "fr": "Montant débité par la passerelle de paiement",
+            }[language]
+            blocks.append(f"*{charged}:* {gateway_amount}")
         blocks.extend([f"🔗 {cta}", public_url(request), note])
     blocks.append(thanks)
     body = "\n\n".join(blocks)

@@ -22,7 +22,12 @@
     <article class="review-panel">
       <h2>{{ payment_request.reservation.property|localized_property_name }}</h2>
       <p>{{ payment_request.reservation.check_in|localized_date }} — {{ payment_request.reservation.check_out|localized_date }}</p>
-      <dl class="quote-summary"><div><dt>{{ ui.total }}</dt><dd>{{ payment_request.amount_sar|format_money:'SAR' }}</dd></div></dl>
+      <dl class="quote-summary">
+        <div><dt>{{ ui.total }}</dt><dd>{{ payment_request.source_amount|format_money:payment_request.source_currency }}</dd></div>
+        {% if payment_request.source_currency != 'SAR' %}
+        <div><dt>{{ ui.gateway_amount }}</dt><dd>{{ payment_request.amount_sar|format_money:'SAR' }}</dd></div>
+        {% endif %}
+      </dl>
       {% if payment_request.modification_request_id %}
       <dl class="quote-summary">
         <div><dt>{{ ui.booking_total }}</dt><dd>{{ payment_request.settlement_snapshot.total|format_money:payment_request.source_currency }}</dd></div>

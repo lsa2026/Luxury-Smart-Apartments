@@ -274,8 +274,24 @@ def test_remote_cancelled_booking_and_offline_payment_block_checkout():
 
 @pytest.mark.parametrize("currency", ["SAR", "MAD"])
 def test_checkout_keeps_final_price_skips_availability_and_reuses_attempt(currency):
-    stay = manual_stay(currency=currency)
+    from django.utils import translation
+
+    from apps.core.templatetags.presentation import format_money
+
+    stay = manual_stay(currency=currency, language="en")
     request = issue_request(stay.pk)
+    page = Client().get(page_url(request))
+    assert page.status_code == 200
+    summary = page.content.decode().split('<dl class="quote-summary">', 1)[1].split("</dl>", 1)[0]
+    with translation.override("en"):
+        booking_amount = str(format_money(request.source_amount, currency))
+        gateway_amount = str(format_money(request.amount_sar, "SAR"))
+    assert booking_amount in summary
+    if currency == "MAD":
+        assert "Amount charged by the payment gateway in Saudi riyals" in summary
+        assert summary.index(booking_amount) < summary.index(gateway_amount)
+    else:
+        assert summary.count(gateway_amount) == 1
     stub = HyperPayStub()
     with patch("apps.reservations.services.availability.AvailabilityService.check") as availability:
         first = checkout(request, stub=stub)

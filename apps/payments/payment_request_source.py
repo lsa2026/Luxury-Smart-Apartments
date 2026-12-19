@@ -27,6 +27,7 @@ from apps.reservations.models import Reservation
 from apps.reservations.website_template_selector_v2 import digest2
 
 from . import payment_links
+from .currency import normalize_amount
 from .models import PaymentAttempt, PaymentRequestDelivery, ReservationPaymentRequest
 
 FAMILY = "lsa01_payment_request"
@@ -343,12 +344,19 @@ def _basis(delivery, request, reservation, *, manual_kind=None):
     )
     if not name or not listing or request.amount_sar <= 0:
         raise ValueError("payment_source_incomplete")
+    # Collection evidence stays in SAR. A request quotes the amount in the
+    # approved booking currency, while a receipt reports the actual charge.
+    display_amount, display_currency = (
+        (normalize_amount(request.source_amount, request.source_currency), request.source_currency)
+        if kind == "link"
+        else (request.amount_sar, "SAR")
+    )
     values = {
         "guest_name": name,
         "booking_reference": str(reservation.hostaway_reservation_id),
         "listing_name": listing,
-        "amount": f"{request.amount_sar:.2f}",
-        "currency": "SAR",
+        "amount": f"{display_amount:.2f}",
+        "currency": display_currency,
     }
     if kind == "link":
         values.update(
