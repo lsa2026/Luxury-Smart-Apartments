@@ -250,7 +250,9 @@ def finalize_manual_booking_draft(
             return ManualBookingDraftFinalization("quote_expired", draft)
 
         billing_address = guest_data.get("billing_address")
-        if billing_address is not None:
+        if extension and billing_address == {}:
+            draft.billing_address = {}
+        elif billing_address is not None:
             billing = BillingAddressForm(billing_address)
             if not billing.is_valid():
                 return ManualBookingDraftFinalization("invalid_billing_address", draft)

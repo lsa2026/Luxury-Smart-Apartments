@@ -69,3 +69,28 @@ test("French native field guidance uses French and preserves foreign validation 
     field.validationMessage = "Phone validator error";
     assert.equal(fieldError(field), "Phone validator error");
 });
+
+test("a partial extension address does not prevent the manager from continuing", () => {
+    const addressFields = ["billing_street1", "billing_city"].map((name, index) => {
+        const field = new EventTarget();
+        return Object.assign(field, {
+            name, id: name, value: index ? "" : "10 Test Road", required: false,
+            dataset: { morningPattern: ".+", morningError: "Address is required" },
+            hasAttribute(attribute) { return attribute === "data-extension-optional-billing"; },
+            getAttribute() { return null; },
+            setAttribute() {},
+            setCustomValidity(message) { assert.equal(message, ""); },
+        });
+    });
+    const form = Object.assign(new EventTarget(), {
+        querySelectorAll() { return addressFields; },
+        querySelector() { return null; },
+        checkValidity() { return true; },
+        reportValidity() { assert.fail("The optional address blocked the extension"); },
+    });
+    attach(form);
+    const submit = new Event("submit", { cancelable: true });
+    form.dispatchEvent(submit);
+    assert.equal(submit.defaultPrevented, false);
+    assert.equal(addressFields[1].required, false);
+});

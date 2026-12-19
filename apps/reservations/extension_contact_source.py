@@ -358,7 +358,6 @@ def refresh_before_new_intent(extension, *, client=None):
             "extension_contact_revision": proof["revision"],
         },
         draft=draft,
-        require_address=True,
     )
     if not check.is_valid():
         raise ValueError("extension_current_contact_invalid")
