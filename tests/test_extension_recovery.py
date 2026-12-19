@@ -198,6 +198,36 @@ def test_old_create_snapshot_cannot_ack_or_admit_old_price(setup_extension, monk
     assert not provider.posts  # Provider admission also rejects the stale snapshot.
 
 
+@pytest.mark.parametrize("linked", [False, True])
+def test_recheck_ui_reports_unavailable_dates_and_keeps_the_quote(
+    setup_extension, monkeypatch, linked
+):
+    case = setup_extension
+    if linked:
+        blocked(case, monkeypatch)
+    before = fresh(case)
+    availability = FakeAvailabilityService(
+        replace(case.available, is_available=False, reason_code="unavailable_dates", quote=None)
+    )
+    monkeypatch.setattr(
+        "apps.reservations.stay_extensions.read_source", lambda *a, **k: dict(case.raw)
+    )
+    module = "extension_recovery" if linked else "manual_bookings"
+    monkeypatch.setattr(
+        f"apps.reservations.{module}.AvailabilityService", lambda: nullcontext(availability)
+    )
+    url = reverse("notifications:stay_extension_detail", args=[before.pk])
+    response = case.client.post(url, {"action": "recheck"})
+    assert response.status_code == 200
+    assert "الشقة غير متاحة للتمديد في التواريخ المطلوبة" in response.content.decode()
+    after = fresh(case)
+    assert (after.draft.quote_id, after.reservation_id) == (
+        before.draft.quote_id,
+        before.reservation_id,
+    )
+    assert not ReservationPaymentRequest.objects.exists() and not PaymentAttempt.objects.exists()
+
+
 def test_ui_refreshes_and_requires_the_reviewed_quote_without_creating(
     setup_extension, monkeypatch
 ):

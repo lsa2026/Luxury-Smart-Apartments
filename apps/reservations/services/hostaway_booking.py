@@ -51,6 +51,7 @@ class ReservationCreationOutcome:
     code: str
     reservation: Reservation
     operation: HostawayReservationOperation | None = None
+    availability_reason_code: str = ""
 
 
 def prepare_local_reservation(booking_intent: BookingIntent) -> Reservation:
@@ -214,7 +215,10 @@ class HostawayBookingService:
             bypass_cache=True,
         )
         if not availability.is_available or availability.quote is None:
-            return self._fail_without_post(reservation, "availability_lost")
+            return replace(
+                self._fail_without_post(reservation, "availability_lost"),
+                availability_reason_code=availability.reason_code,
+            )
         try:
             request = build_hostaway_reservation_request(
                 reservation,

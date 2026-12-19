@@ -48,6 +48,7 @@ class ManualBookingHostawayCreation:
     code: str
     draft: ManualBookingDraft | None = None
     reservation: Reservation | None = None
+    availability_reason_code: str = ""
 
 
 def _owner_quote_hash(actor: object) -> str:
@@ -489,7 +490,12 @@ def create_manual_booking_in_hostaway(
         )
 
     if outcome.code not in {"confirmed", "awaiting_payment", "already_confirmed"}:
-        return ManualBookingHostawayCreation(outcome.code, draft, outcome.reservation)
+        return ManualBookingHostawayCreation(
+            outcome.code,
+            draft,
+            outcome.reservation,
+            availability_reason_code=getattr(outcome, "availability_reason_code", ""),
+        )
 
     with transaction.atomic():
         locked = ManualBookingDraft.objects.select_for_update().get(pk=draft.pk)

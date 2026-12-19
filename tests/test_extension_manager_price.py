@@ -19,6 +19,7 @@ from apps.reservations.services.hostaway_booking import HostawayBookingService
 from apps.reservations.stay_extension_views import ExtensionPriceForm
 from tests import test_stay_extensions as extension_cases
 from tests.test_extension_recovery import blocked, fresh, refresh
+from tests.test_manual_booking_operations_phase61 import FakeAvailabilityService
 from tests.test_stay_extensions import FakeHostaway, create_child, finalize
 
 setup_extension = extension_cases.setup_extension
@@ -109,6 +110,45 @@ def test_create_ui_accepts_manager_price_before_single_create(
     assert provider.posts[0]["totalPrice"] == 123.45
     assert ReservationPaymentRequest.objects.get().amount_sar == Decimal("123.45")
     delivery.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("reason", "message"),
+    [
+        ("unavailable_dates", "الشقة غير متاحة للتمديد في التواريخ المطلوبة"),
+        ("calendar_incomplete", "تعذر التحقق من توفر الشقة للفترة المطلوبة"),
+    ],
+)
+def test_create_ui_identifies_availability_loss_before_any_provider_post(
+    setup_extension, monkeypatch, reason, message
+):
+    case = setup_extension
+    finalize(case)
+    extension = fresh(case)
+    provider = FakeHostaway(case)
+    availability = replace(case.available, is_available=False, reason_code=reason, quote=None)
+    service = HostawayBookingService(
+        client=provider, availability_service=FakeAvailabilityService(availability)
+    )
+    monkeypatch.setattr(
+        "apps.reservations.stay_extension_views.create_manual_booking_in_hostaway",
+        lambda **kwargs: create_manual_booking_in_hostaway(booking_service=service, **kwargs),
+    )
+    response = case.client.post(
+        reverse("notifications:stay_extension_detail", args=[extension.pk]),
+        {
+            "action": "create",
+            "confirm_independent_booking": "yes",
+            "reviewed_quote_id": str(extension.draft.quote_id),
+            "previous_total": str(extension.draft.final_total_price),
+            "final_total_price": f"{extension.draft.final_total_price:.2f}",
+        },
+    )
+    assert response.status_code == 200
+    assert message in response.content.decode()
+    assert not provider.posts and not ReservationPaymentRequest.objects.exists()
+    operation = fresh(case).reservation.hostaway_operations.get(operation_type="create_reservation")
+    assert operation.attempt_count == 0 and operation.error_code == "availability_lost"
 
 
 def test_stale_same_quote_price_review_cannot_overwrite_or_create(setup_extension, monkeypatch):
