@@ -19,7 +19,6 @@ from apps.reservations.models import Reservation
 from .channel_forms import ChannelCollectionForm
 from .collection_identity import payment_id_conflict
 from .collection_locks import lock_channel_booking
-from .hyperpay.client import HyperPayClient
 from .hyperpay.exceptions import HyperPayCheckoutError
 from .hyperpay.result_codes import HyperPayStatus, map_result_code
 from .hyperpay.service import HyperPayService, build_checkout_payload, merchant_transaction_id
@@ -294,11 +293,8 @@ def reconcile(order_id, *, actor, client=None):
         raise ValidationError(
             "مرجع البوابة غير محسوم؛ لا تنشئ محاولة أخرى. راجع مشروع الدفع بالمرجع الإداري نفسه."
         )
-    if client is None:
-        with HyperPayClient() as remote:
-            document = remote.get_checkout_payment(order.provider_checkout_id)
-    else:
-        document = client.get_checkout_payment(order.provider_checkout_id)
+    with HyperPayService(client=client) as service:
+        document = service.read_payment_result(order)
     result = document.get("result")
     code = result.get("code", "") if isinstance(result, dict) else ""
     mapped = map_result_code(code)

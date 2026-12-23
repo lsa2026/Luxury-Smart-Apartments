@@ -3,6 +3,7 @@
 import hashlib
 import json
 import secrets
+from datetime import timedelta
 from decimal import Decimal
 from urllib.parse import urlsplit
 
@@ -425,6 +426,47 @@ def complete_request_payment(attempt):
     return reservation
 
 
+def reconcile_pending_booking():
+    """Check one recent checkout without depending on the shopper's return."""
+    if not settings.HYPERPAY_ENABLED or settings.HYPERPAY_ENVIRONMENT != "production":
+        return
+    now = timezone.now()
+    attempt = (
+        PaymentAttempt.objects.filter(
+            provider="hyperpay",
+            payment_request__isnull=True,
+            modification_request__isnull=True,
+            booking_intent__status=BookingIntent.Status.AWAITING_PAYMENT,
+            booking_intent__expires_at__gt=now,
+            updated_at__lt=now - timedelta(minutes=3),
+        )
+        .filter(
+            Q(status__in=["created", "pending", "unknown"])
+            | Q(status="succeeded", verified_at__isnull=False)
+        )
+        .exclude(provider_checkout_id__isnull=True)
+        .exclude(provider_checkout_id="")
+        .exclude(merchant_transaction_id__isnull=True)
+        .exclude(merchant_transaction_id="")
+        .order_by("updated_at")
+        .first()
+    )
+    if attempt is None:
+        return
+
+    try:
+        with HyperPayService() as service:
+            if attempt.status == PaymentAttempt.Status.SUCCEEDED:
+                service.verify(attempt)
+            else:
+                service.reconcile_reported_debit(attempt)
+    except HyperPayError:
+        # Rotate an unresolved checkout without overwriting a concurrent result.
+        PaymentAttempt.objects.filter(pk=attempt.pk, updated_at=attempt.updated_at).update(
+            updated_at=timezone.now()
+        )
+
+
 def reconcile_requests(limit=3):
     """Gateway GET recovery covers a browser closed before its return redirect."""
     if not settings.HYPERPAY_ENABLED:
@@ -452,5 +494,7 @@ def reconcile_requests(limit=3):
                 service.verify(attempt)
                 checked += 1
             except HyperPayError:
-                continue
+                PaymentAttempt.objects.filter(pk=attempt.pk, updated_at=attempt.updated_at).update(
+                    updated_at=timezone.now()
+                )
     return {"checked": checked}

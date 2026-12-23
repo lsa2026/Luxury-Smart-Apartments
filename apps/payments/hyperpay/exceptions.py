@@ -26,6 +26,12 @@ class HyperPayResponseError(HyperPayError):
     code = "hyperpay_invalid_response"
 
 
+class HyperPayCheckoutLookupRejected(HyperPayResponseError):
+    """The single-use checkout status is unavailable for this reference."""
+
+    code = "hyperpay_request_rejected"
+
+
 class HyperPayCheckoutError(HyperPayError):
     code = "hyperpay_checkout_failed"
 
