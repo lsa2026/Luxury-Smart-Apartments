@@ -197,7 +197,7 @@ def verify_payment(attempt_id, *, client=None):
     if not attempt.provider_checkout_id:
         raise HyperPayCheckoutError("checkout_reference_unavailable")
     with HyperPayService(client=client) as service:
-        document = service.client.get_checkout_payment(attempt.provider_checkout_id)
+        document = service.read_payment_result(attempt)
     result = document.get("result")
     code = result.get("code", "") if isinstance(result, dict) else ""
     mapped = map_result_code(code)

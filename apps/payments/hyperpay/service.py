@@ -35,7 +35,11 @@ from apps.reservations.services.modifications import ModificationService
 from ..countries import normalize_country_code
 from .analytics import verified_payment_wallet
 from .client import HyperPayClient
-from .exceptions import HyperPayCheckoutError, HyperPayVerificationError
+from .exceptions import (
+    HyperPayCheckoutError,
+    HyperPayCheckoutLookupRejected,
+    HyperPayVerificationError,
+)
 from .result_codes import HyperPayStatus, map_result_code
 
 logger = logging.getLogger(__name__)
@@ -396,6 +400,60 @@ class HyperPayService:
         self._log_checkout(attempt, checkout_id)
         return CheckoutSession(attempt, checkout_id, integrity)
 
+    def read_payment_result(self, attempt) -> dict[str, Any]:
+        try:
+            return self.client.get_checkout_payment(attempt.provider_checkout_id)
+        except HyperPayCheckoutLookupRejected:
+            return self.read_reported_debit(attempt)
+
+    def read_reported_debit(self, attempt) -> dict[str, Any]:
+        """Recover an existing production debit using its exact merchant reference."""
+        reference = attempt.merchant_transaction_id
+        if settings.HYPERPAY_ENVIRONMENT != "production" or not reference:
+            raise HyperPayCheckoutLookupRejected()
+
+        report = self.client.get_transaction_report(reference)
+        result = report.get("result")
+        records = report.get("records")
+        if (
+            not isinstance(result, dict)
+            or result.get("code") != "000.000.100"
+            or not isinstance(records, list)
+            or not all(isinstance(row, dict) for row in records)
+            or any(row.get("merchantTransactionId") != reference for row in records)
+        ):
+            raise HyperPayCheckoutLookupRejected()
+
+        # Risk-information rows have no financial value. A second financial row,
+        # including a refund or reversal, requires reconciliation outside this path.
+        financial_rows = [
+            row
+            for row in records
+            if row.get("paymentType") != "RI" or row.get("amount") not in (None, "")
+        ]
+        if len(financial_rows) != 1:
+            raise HyperPayCheckoutLookupRejected()
+
+        payment = financial_rows[0]
+        code = payment.get("result")
+        provider_id = payment.get("id")
+        if (
+            payment.get("paymentType") != "DB"
+            or not isinstance(code, dict)
+            or map_result_code(code.get("code")) is not HyperPayStatus.SUCCESS
+            or payment.get("testMode")
+            or not isinstance(provider_id, str)
+            or not re.fullmatch(r"[A-Za-z0-9._-]{1,255}", provider_id)
+            or self._verification_mismatch(attempt, payment)
+        ):
+            raise HyperPayCheckoutLookupRejected()
+        return payment
+
+    def reconcile_reported_debit(self, attempt: PaymentAttempt) -> VerificationOutcome:
+        """Record an already collected debit without consuming checkout status."""
+        document = self.read_reported_debit(attempt)
+        return self._process_verification(attempt.pk, document)
+
     def verify(self, attempt: PaymentAttempt) -> VerificationOutcome:
         if attempt.provider != HYPERPAY_PROVIDER or not attempt.provider_checkout_id:
             raise HyperPayVerificationError("invalid_payment_reference")
@@ -408,7 +466,7 @@ class HyperPayService:
         }:
             # A checkout GET is not a refund reconciliation operation.
             return VerificationOutcome(attempt, HyperPayStatus.REVIEW)
-        document = self.client.get_checkout_payment(attempt.provider_checkout_id)
+        document = self.read_payment_result(attempt)
         result = document.get("result")
         if (
             attempt.payment_request_id
@@ -441,6 +499,11 @@ class HyperPayService:
                     booking_intent=attempt.booking_intent
                 ).first()
                 return VerificationOutcome(attempt, HyperPayStatus.SUCCESS, reservation)
+            if attempt.status in {
+                PaymentAttempt.Status.REFUNDED,
+                PaymentAttempt.Status.PARTIALLY_REFUNDED,
+            }:
+                return VerificationOutcome(attempt, HyperPayStatus.REVIEW)
             mismatch = self._verification_mismatch(attempt, document)
             if mismatch:
                 mapped = HyperPayStatus.REVIEW

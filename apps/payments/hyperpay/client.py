@@ -8,6 +8,7 @@ from django.conf import settings
 
 from .exceptions import (
     HyperPayAuthenticationError,
+    HyperPayCheckoutLookupRejected,
     HyperPayConfigurationError,
     HyperPayConnectionError,
     HyperPayResponseError,
@@ -51,6 +52,17 @@ class HyperPayClient:
             "GET",
             f"/v1/checkouts/{checkout_id}/payment",
             params={"entityId": settings.HYPERPAY_ENTITY_ID},
+            checkout_status=True,
+        )
+
+    def get_transaction_report(self, merchant_transaction_id: str) -> dict[str, Any]:
+        return self._request(
+            "GET",
+            "/v3/query",
+            params={
+                "entityId": settings.HYPERPAY_ENTITY_ID,
+                "merchantTransactionId": merchant_transaction_id,
+            },
         )
 
     def refund_payment(self, payment_id: str, payload: Mapping[str, str]) -> dict[str, Any]:
@@ -58,7 +70,9 @@ class HyperPayClient:
 
         return self._request("POST", f"/v1/payments/{payment_id}", data=payload)
 
-    def _request(self, method: str, path: str, **kwargs: object) -> dict[str, Any]:
+    def _request(
+        self, method: str, path: str, *, checkout_status: bool = False, **kwargs: object
+    ) -> dict[str, Any]:
         try:
             response = self.http.request(method, path, **kwargs)
         except (httpx.TimeoutException, httpx.NetworkError) as exc:
@@ -74,5 +88,13 @@ class HyperPayClient:
         if response.status_code >= 500:
             raise HyperPayConnectionError()
         if response.status_code >= 400:
+            result = document.get("result")
+            if (
+                checkout_status
+                and response.status_code in {400, 404}
+                and isinstance(result, dict)
+                and result.get("code") == "200.300.404"
+            ):
+                raise HyperPayCheckoutLookupRejected()
             raise HyperPayResponseError("hyperpay_request_rejected")
         return document

@@ -1,17 +1,21 @@
 from dataclasses import replace
+from datetime import timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
 import httpx
 import pytest
 from django.contrib.auth.models import AnonymousUser
 from django.test import Client, RequestFactory, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from apps.payments.checks import hyperpay_configuration_check
 from apps.payments.currency import CurrencyService
 from apps.payments.hyperpay.client import HyperPayClient
 from apps.payments.hyperpay.exceptions import (
     HyperPayCheckoutError,
+    HyperPayCheckoutLookupRejected,
     HyperPayConfigurationError,
     HyperPayConnectionError,
 )
@@ -24,6 +28,7 @@ from apps.payments.hyperpay.service import (
     format_test_amount,
 )
 from apps.payments.models import PaymentAttempt
+from apps.payments.payment_links import reconcile_pending_booking
 from apps.payments.views import (
     HyperPayBookingCheckoutView,
     HyperPayModificationCheckoutView,
@@ -996,3 +1001,143 @@ def test_signed_return_token_makes_duplicate_provider_return_idempotent(monkeypa
     assert first.status_code == 200
     assert second.status_code == 200
     assert ResultViewServiceStub.calls == 2
+
+
+@pytest.fixture
+def production_report_checkout(settings):
+    for key, value in HYPERPAY_SETTINGS.items():
+        setattr(settings, key, value)
+    settings.HYPERPAY_ENVIRONMENT = "production"
+    settings.HYPERPAY_ALLOWED_BRANDS = ("MADA", "VISA", "MASTER", "APPLEPAY")
+    settings.HYPERPAY_APPLE_PAY_PRODUCTION_ENABLED = True
+    attempt = SimpleNamespace(
+        provider_checkout_id="checkout-consumed",
+        merchant_transaction_id="LSA-order-current",
+        payment_request_id="request-current",
+        currency="SAR",
+        amount=Decimal("500.00"),
+    )
+    debit = {
+        "merchantTransactionId": attempt.merchant_transaction_id,
+        "paymentType": "DB",
+        "paymentBrand": "VISA",
+        "currency": "SAR",
+        "amount": "500.0000",
+        "id": "debit-original",
+        "result": {"code": "000.000.000"},
+    }
+    return attempt, debit
+
+
+@pytest.mark.parametrize("brand", ("MADA", "VISA", "MASTER", "APPLEPAY"))
+def test_consumed_checkout_recovers_single_existing_debit_for_enabled_brand(
+    production_report_checkout, settings, brand
+):
+    attempt, debit = production_report_checkout
+    debit["paymentBrand"] = brand
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        assert request.method == "GET"
+        assert request.url.params["entityId"] == settings.HYPERPAY_ENTITY_ID
+        if request.url.path == "/v1/checkouts/checkout-consumed/payment":
+            return httpx.Response(400, json={"result": {"code": "200.300.404"}})
+        assert request.url.path == "/v3/query"
+        assert request.url.params["merchantTransactionId"] == attempt.merchant_transaction_id
+        return httpx.Response(
+            200,
+            json={
+                "result": {"code": "000.000.100"},
+                "records": [
+                    debit,
+                    {"paymentType": "RI", "merchantTransactionId": attempt.merchant_transaction_id},
+                ],
+            },
+        )
+
+    with httpx.Client(
+        base_url="https://gateway.example", transport=httpx.MockTransport(handler)
+    ) as http:
+        result = HyperPayService(client=HyperPayClient(http=http)).read_payment_result(attempt)
+
+    assert result == debit
+    assert calls == ["/v1/checkouts/checkout-consumed/payment", "/v3/query"]
+
+
+@pytest.mark.parametrize(
+    "problem", ("empty", "wrong_amount", "refund", "duplicate", "test", "entity")
+)
+def test_transaction_report_cannot_reconcile_ambiguous_or_mismatching_debit(
+    production_report_checkout, problem
+):
+    attempt, debit = production_report_checkout
+    records = [debit]
+    if problem == "empty":
+        records = []
+    elif problem == "wrong_amount":
+        debit["amount"] = "550"
+    elif problem == "refund":
+        records.append({**debit, "id": "refund", "paymentType": "RF"})
+    elif problem == "duplicate":
+        records.append({**debit, "id": "second-debit"})
+    elif problem == "test":
+        debit["testMode"] = "INTERNAL"
+    elif problem == "entity":
+        debit["entityId"] = "foreign-entity"
+
+    def handler(request):
+        assert request.method == "GET" and request.url.path == "/v3/query"
+        return httpx.Response(200, json={"result": {"code": "000.000.100"}, "records": records})
+
+    with (
+        httpx.Client(
+            base_url="https://gateway.example", transport=httpx.MockTransport(handler)
+        ) as http,
+        pytest.raises(HyperPayCheckoutLookupRejected),
+    ):
+        HyperPayService(client=HyperPayClient(http=http)).read_reported_debit(attempt)
+
+
+def test_regular_pending_booking_is_recovered_without_shopper_return(
+    production_report_checkout, monkeypatch
+):
+    _, report_debit = production_report_checkout
+    intent = payable_intent()
+    attempt = PaymentAttempt.objects.create(
+        booking_intent=intent,
+        provider="hyperpay",
+        provider_checkout_id="regular-checkout",
+        merchant_transaction_id="LSA-regular-booking",
+        status="pending",
+        amount=intent.payment_amount_sar,
+        currency="SAR",
+        idempotency_key="regular-booking-test",
+    )
+    PaymentAttempt.objects.filter(pk=attempt.pk).update(
+        updated_at=timezone.now() - timedelta(minutes=4)
+    )
+    calls = []
+
+    def reported_debit(self, pending):
+        calls.append(pending.pk)
+        return {
+            **report_debit,
+            "amount": str(pending.amount),
+            "merchantTransactionId": pending.merchant_transaction_id,
+        }
+
+    monkeypatch.setattr(HyperPayService, "read_reported_debit", reported_debit)
+    monkeypatch.setattr(
+        HyperPayService,
+        "_complete_success",
+        lambda self, paid: VerificationOutcome(paid, HyperPayStatus.SUCCESS),
+    )
+    reconcile_pending_booking()
+    reconcile_pending_booking()
+
+    attempt.refresh_from_db()
+    assert calls == [attempt.pk]
+    assert attempt.status == "succeeded"
+    assert attempt.verified_at is not None
+    assert attempt.provider_payment_id == report_debit["id"]

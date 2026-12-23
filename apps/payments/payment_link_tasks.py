@@ -360,12 +360,13 @@ def deliver_payment_request_task(delivery_id):
 def recover_payment_requests_task():
     from apps.integrations.tasks import distributed_task_lock
 
-    from .payment_links import reconcile_requests
+    from .payment_links import reconcile_pending_booking, reconcile_requests
 
     with distributed_task_lock("reservation-payment-request-recovery") as acquired:
         if not acquired:
             return {"status": "already_running"}
         result = reconcile_requests()
+        reconcile_pending_booking()
         from .morning_payments import reconcile_mornings
 
         reconcile_mornings()
