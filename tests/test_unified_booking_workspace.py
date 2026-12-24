@@ -1,0 +1,135 @@
+"""Operations navigation and availability routing without a live booking."""
+
+from datetime import timedelta
+from unittest.mock import MagicMock
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from django.contrib.auth import get_user_model
+from django.urls import reverse
+from django.utils import timezone
+
+from apps.reservations import booking_workspace
+from tests.test_booking_models_services import make_property
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def operations(client, settings):
+    settings.HOSTAWAY_LIVE_BOOKING_ENABLED = True
+    settings.DAY_USE08_ENABLED = True
+    client.force_login(get_user_model().objects.create_superuser(username="workspace-owner"))
+    return client
+
+
+@pytest.fixture
+def channel(monkeypatch):
+    property_ = make_property()
+    today = timezone.localdate()
+    row = {
+        "id": 90123111,
+        "channelId": 2005,
+        "channelName": "Booking.com",
+        "status": "new",
+        "listingMapId": property_.hostaway_listing_id,
+        "arrivalDate": today.isoformat(),
+        "departureDate": (today + timedelta(days=2)).isoformat(),
+        "guestName": "Sample Guest",
+        "channelReservationId": "sample-reference",
+        "phone": "",
+    }
+    api = MagicMock()
+    api.return_value.__enter__.return_value = api
+    api.guest_contact_search_page.return_value = [row]
+    api.get_paid_source_document.return_value = {"status": "success", "result": row}
+    monkeypatch.setattr(booking_workspace, "HostawayClient", api)
+    return api, row
+
+
+def test_all_channels_with_history_and_follow_up(operations, channel):
+    api, row = channel
+    cancelled = {**row, "id": row["id"] + 1, "status": "cancelled", "channelName": "Airbnb"}
+    api.guest_contact_search_page.return_value = [row, cancelled]
+    response = operations.get(reverse("notifications:booking_list"))
+    assert response.status_code == 200
+    assert "no-store" in response.headers["Cache-Control"]
+    assert [(item["source"], item["status"]) for item in response.context["bookings"]] == [
+        ("Booking.com", "confirmed"),
+        ("Airbnb", "cancelled"),
+    ]
+    assert len(response.context["bookings"]) == 2
+    response = operations.get(reverse("notifications:channel_bookings"), {"view": "follow"})
+    assert [item["id"] for item in response.context["bookings"]] == [row["id"]]
+    response = operations.get(reverse("notifications:channel_booking_detail", args=[row["id"]]))
+    assert response.status_code == 200
+    assert "booking=" + str(row["id"]) in response.content.decode()
+    api.write_reservation_contact.assert_not_called()
+
+
+def test_exact_search_keeps_scope_and_uses_signed_pagination(operations, channel, monkeypatch):
+    api, row = channel
+    monkeypatch.setattr(booking_workspace, "PAGE_LENGTH", 1)
+    second = {**row, "id": row["id"] + 1}
+    api.guest_contact_search_page.side_effect = [[row, second], [second]]
+    url = reverse("notifications:channel_bookings")
+    first = operations.post(url, {"query": "Sample"})
+    token = first.context["cursor"]
+    assert [item["id"] for item in first.context["bookings"]] == [row["id"]]
+    mismatch = operations.post(url, {"query": "different", "cursor": token})
+    assert mismatch.context["load_error"]
+    continuation = operations.post(url, {"query": "Sample", "cursor": token})
+    assert [item["id"] for item in continuation.context["bookings"]] == [second["id"]]
+    api.guest_contact_search_page.assert_called_with(after_id=row["id"])
+
+
+@pytest.mark.parametrize(
+    "nights,start,end,target",
+    [
+        (1, "", "", "manual_booking_create"),
+        (0, "08:30", "12:00", "morning_create"),
+        (0, "11:00", "15:30", "day_use_create"),
+    ],
+)
+def test_unified_booking_routes_without_creating_a_record(operations, nights, start, end, target):
+    today = timezone.localdate()
+    response = operations.post(
+        reverse("notifications:unified_booking_create"),
+        {
+            "check_in": today.isoformat(),
+            "check_out": (today + timedelta(days=nights)).isoformat(),
+            "start_time": start,
+            "end_time": end,
+            "guests": 2,
+        },
+    )
+    assert response.status_code == 302
+    next_url = urlsplit(response.url)
+    assert next_url.path == reverse(f"notifications:{target}")
+    query = parse_qs(next_url.query)
+    assert query["guests"] == ["2"]
+    if nights:
+        assert query["check_in"] == [today.isoformat()]
+        assert "start_time" not in query
+    else:
+        assert query["date"] == [today.isoformat()]
+        assert query["start_time"] == [start]
+        assert query["end_time"] == [end]
+    follow = operations.get(response.url)
+    assert follow.status_code == 200
+    if nights:
+        assert today.isoformat() in follow.content.decode()
+    else:
+        assert follow.context["form"].initial["start_time"] == start
+        assert follow.context["form"].initial["end_time"] == end
+
+
+def test_rejects_reversed_hours_and_past_dates(operations):
+    today = timezone.localdate()
+    url = reverse("notifications:unified_booking_create")
+    response = operations.post(
+        url, {"check_in": today, "check_out": today, "start_time": "10:00", "end_time": "09:00"}
+    )
+    assert "end_time" in response.context["form"].errors
+    response = operations.post(url, {"check_in": today - timedelta(days=1), "check_out": today})
+    assert "check_in" in response.context["form"].errors

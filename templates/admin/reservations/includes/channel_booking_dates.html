@@ -1,0 +1,8 @@
+{% load presentation %}
+{% if booking.service_starts_at %}
+  <strong>{{ booking.service_starts_at|localized_datetime }}</strong>
+  <small>إلى {{ booking.service_ends_at|localized_datetime }}</small>
+{% else %}
+  <strong>{{ booking.arrival|localized_date }}</strong>
+  <small>إلى {{ booking.departure|localized_date }}{% if booking.kind != 'overnight' %} · تواريخ الحجب{% endif %}</small>
+{% endif %}

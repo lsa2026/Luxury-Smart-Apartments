@@ -434,7 +434,8 @@ def test_admin_navigation_and_real_create_form_are_private():
     hub = client.get(reverse("notifications:hub"))
     assert url.encode() not in hub.content
     bookings = client.get(reverse("notifications:booking_list"))
-    assert url.encode() in bookings.content
+    assert reverse("notifications:unified_booking_create").encode() in bookings.content
+    assert url.encode() not in bookings.content
     page = client.get(url)
     key = page.context["form"].initial["request_id"]
     start, _ = window()

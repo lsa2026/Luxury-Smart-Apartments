@@ -634,6 +634,10 @@ def missing_booking_phones(request):
         elif "booking" in request.GET:
             context["edit"] = _edit_context(request, request.GET["booking"])
             context["not_found"] = context["edit"] is None
+            if context["edit"] and settings.HOSTAWAY_LIVE_BOOKING_ENABLED:
+                from .morning_billing import address_context
+
+                context.update(address_context(request))
         else:
             cursor = request.GET.get("after", "")
             after = int(cursor) if re.fullmatch(r"[0-9]{1,19}", cursor) else None

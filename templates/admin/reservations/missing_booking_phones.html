@@ -1,7 +1,7 @@
 {% extends "admin/base_site.html" %}
 {% load i18n l10n presentation static %}
-{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/admin-booking-list.css' %}?v=20261216-workspace">{% endblock %}
-{% block extrahead %}{{ block.super }}<script src="{% static 'js/checkout-phone.js' %}?v=20261216-workspace" defer></script><script src="{% static 'js/admin-booking-workspace.js' %}" defer></script>{% endblock %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/admin-booking-list.css' %}?v=20261216-workspace"><link rel="stylesheet" href="{% static 'css/checkout-address.css' %}">{% endblock %}
+{% block extrahead %}{{ block.super }}<script src="{% static 'js/checkout-phone.js' %}?v=20261216-workspace" defer></script><script src="{% static 'js/admin-booking-workspace.js' %}" defer></script><script type="module" src="{% static 'js/checkout-address.js' %}"></script>{% endblock %}
 {% block content_title %}{% endblock %}
 {% block bodyclass %}{{ block.super }} lsa-booking-workspace-page{% endblock %}
 {% block content %}

@@ -1,0 +1,37 @@
+{% extends "admin/base_site.html" %}
+{% load l10n presentation static %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/channel-booking-workspace.css' %}">{% endblock %}
+{% block content_title %}{% endblock %}
+{% block content %}
+<main class="lsa-channel lsa-channel--narrow" dir="rtl">
+  <header class="lsa-channel__head"><h1>إدارة الحجز</h1><a class="lsa-channel__button" href="{% url 'notifications:channel_bookings' %}">العودة إلى الحجوزات</a></header>
+  {% if load_error %}<p role="alert">تعذرت قراءة تفاصيل الحجز من Hostaway الآن. أعد فتحه بعد قليل.</p>{% endif %}
+  {% if booking %}
+    <article class="lsa-channel__detail" data-channel-booking-detail>
+      <section class="lsa-channel__panel lsa-channel__facts">
+        <h2>{{ booking.name|default:"حجز" }}</h2>
+        <p><bdi>#{{ booking.id|unlocalize }}</bdi> · {{ booking.source|default:"قناة غير محددة" }}</p>
+        <div class="lsa-channel__states">{% include "admin/reservations/includes/channel_booking_status.html" %}</div>
+        <dl>
+          <div><dt>العقار</dt><dd>{% if booking.property %}{{ booking.property|localized_property_name }}{% else %}{{ booking.listing_name|default:booking.listing_id }}{% endif %}</dd></div>
+          <div><dt>الإقامة · {{ booking.kind_label }}</dt><dd>{% include "admin/reservations/includes/channel_booking_dates.html" %}</dd></div>
+          <div><dt>المدفوع</dt><dd>{% for total in booking.paid_totals %}{{ total.amount|format_money:total.currency }}{% if not forloop.last %} · {% endif %}{% empty %}غير موثق في الموقع{% endfor %}</dd></div>
+        </dl>
+      </section>
+      <section class="lsa-channel__panel lsa-channel__detail-actions">
+        <h2>الإجراءات</h2>
+        <a class="lsa-channel__button lsa-channel__button--primary" href="{% url 'notifications:missing_booking_phones' %}?booking={{ booking.id|unlocalize }}">{% if booking.missing_phone %}إضافة رقم الجوال{% else %}تعديل بيانات الضيف{% endif %}</a>
+        {% if booking.can_extend %}<a class="lsa-channel__button" href="{% url 'notifications:stay_extension_sources' %}?source={{ booking.id|unlocalize }}">تمديد الحجز</a>{% endif %}
+        {% if booking.local_url %}<a class="lsa-channel__button" href="{{ booking.local_url }}">تفاصيل الحجز والدفع</a>{% endif %}
+        {% if booking.can_cancel %}
+          <a class="lsa-channel__button lsa-channel__button--danger" href="{{ booking.local_url }}#booking-cancellation">مراجعة إلغاء الحجز</a>
+        {% elif booking.cancel_url %}
+          <a class="lsa-channel__button lsa-channel__button--danger" href="{{ booking.cancel_url }}">مراجعة إلغاء الحجز</a>
+        {% elif booking.status != 'cancelled' and booking.status != 'ended' %}
+          <p class="lsa-channel__notice">راجع الحجوزات غير القابلة للإلغاء هنا في Hostaway أو في المنصة التي أُنشئ منها الحجز.</p>
+        {% endif %}
+      </section>
+    </article>
+  {% endif %}
+</main>
+{% endblock %}

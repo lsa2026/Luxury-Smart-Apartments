@@ -11,6 +11,7 @@
     {% csrf_token %}
     <input type="hidden" name="ticket" value="{{ edit.ticket }}">
     {% include "reservations/_booking_phone.html" with phone_form=edit.phone_form phone_field=edit.phone_form.phone %}
+    {% include "reservations/_address_places.html" with address_guest=True %}
     <div class="lsa-booking-guest-editor__fields">
       {% for field in edit.fields %}
         <label>{{ field.label }}<input name="{{ field.key }}" value="{{ field.value }}" maxlength="{{ field.limit|unlocalize }}" autocomplete="off"{% if field.key == 'guestEmail' %} inputmode="email" dir="ltr"{% elif field.key == 'guestCountry' %} placeholder="SA" dir="ltr"{% endif %}></label>

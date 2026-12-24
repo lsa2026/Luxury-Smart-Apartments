@@ -8,7 +8,13 @@ from apps.loyalty.invitation_api import readiness as invitation_integration_read
 from apps.loyalty.invitation_auth import setup as invitation_credential_setup
 from apps.loyalty.welcome_previews import preview as loyalty_welcome_preview
 from apps.payments import channel_views, owner_payment_links
-from apps.reservations import day_use_views, morning_views, operations_views, stay_extension_views
+from apps.reservations import (
+    booking_workspace,
+    day_use_views,
+    morning_views,
+    operations_views,
+    stay_extension_views,
+)
 from apps.reservations.guest_check_views import guest_classification_check
 from apps.reservations.guest_file_views import guest_file, guest_file_for_booking
 from apps.reservations.missing_booking_phones import missing_booking_phones
@@ -196,6 +202,15 @@ urlpatterns = [
         "admin/operations/bookings/",
         operations_views.booking_list,
         name="booking_list",
+    ),
+    path(
+        "admin/operations/bookings/channel/", booking_workspace.workspace, name="channel_bookings"
+    ),
+    path("admin/operations/bookings/new/", booking_workspace.create, name="unified_booking_create"),
+    path(
+        "admin/operations/bookings/channel/<int:booking_id>/",
+        booking_workspace.workspace_detail,
+        name="channel_booking_detail",
     ),
     path(
         "admin/operations/bookings/missing-phones/",

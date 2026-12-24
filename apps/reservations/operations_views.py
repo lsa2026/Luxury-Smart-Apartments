@@ -334,6 +334,15 @@ def booking_list(request: HttpRequest) -> HttpResponse:
     if request.method == "POST" and request.POST.get("action") == "refresh_guest_classification":
         ensure_refresh(force=True)
         return redirect("notifications:booking_list")
+    if (
+        settings.HOSTAWAY_LIVE_BOOKING_ENABLED
+        and request.method == "GET"
+        and not any(key in request.GET for key in ("local", "q", "guest_type"))
+    ):
+        from .booking_workspace import workspace
+
+        return workspace(request)
+
     classification_state = ensure_refresh()
     query = request.GET.get("q", "").strip()
     guest_type = request.GET.get("guest_type", "")
@@ -973,7 +982,10 @@ def manual_booking_create(request: HttpRequest) -> HttpResponse:
                     "الوحدة غير متاحة أو لا يمكن التحقق منها الآن. لم يُنشأ أي حجز.",
                 )
     else:
+        from .booking_workspace import seed_availability
+
         form = ManualBookingAvailabilityForm()
+        seed_availability(form, request.GET, ("check_in", "check_out"))
     return render(
         request,
         "admin/reservations/manual_booking_create.html",

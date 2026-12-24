@@ -1,0 +1,93 @@
+{% extends "admin/base_site.html" %}
+{% load l10n presentation static %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/channel-booking-workspace.css' %}">{% endblock %}
+{% block extrahead %}{{ block.super }}<script src="{% static 'js/channel-booking-workspace.js' %}" defer></script>{% endblock %}
+{% block content_title %}{% endblock %}
+{% block content %}
+{% url 'notifications:channel_bookings' as workspace_url %}
+<main class="lsa-channel" dir="rtl">
+  <header class="lsa-channel__head">
+    <div><h1>إدارة الحجوزات</h1><p>حجوزات Hostaway من جميع القنوات</p></div>
+    <a class="lsa-channel__button lsa-channel__button--primary" href="{% url 'notifications:unified_booking_create' %}">إنشاء حجز <span aria-hidden="true">+</span></a>
+  </header>
+  <nav class="lsa-channel__tabs" aria-label="تصنيف الحجوزات">
+    {% for key, label in panels.items %}
+      <a href="{{ workspace_url }}?view={{ key }}" {% if active_view == key %}aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  <section class="lsa-channel__panel lsa-channel__filters" aria-label="البحث وتصفية الحجوزات">
+    <form method="post" action="{{ workspace_url }}">
+      {% csrf_token %}
+      <input name="view" type="hidden" value="{{ active_view|default:'all' }}">
+      <div class="lsa-channel__search">
+        <label class="lsa-channel__grow">
+          <span class="visually-hidden">البحث في الحجوزات</span>
+          <input type="search" name="query" value="{{ filters.query|default:'' }}" maxlength="96" autocomplete="off" placeholder="رقم الحجز أو الاسم أو الجوال أو البريد">
+        </label>
+        <button class="lsa-channel__button lsa-channel__button--primary" type="submit">بحث</button>
+      </div>
+      {{ form.non_field_errors }}{{ form.query.errors }}{{ form.listing.errors }}{{ form.channel.errors }}
+      <div class="lsa-channel__filter-fields">
+        <label>الحالة {{ form.status }}</label>
+        <label>نوع الحجز {{ form.stay_kind }}</label>
+        <label>القناة
+          <input name="channel" value="{{ filters.channel|default:'' }}" maxlength="80" placeholder="جميع القنوات" list="channel-booking-sources">
+          <datalist id="channel-booking-sources"><option value="Booking"><option value="Airbnb"><option value="Direct"></datalist>
+        </label>
+        <label>العقار
+          <select name="listing"><option value="">جميع العقارات</option>
+          {% for property in properties %}
+            <option value="{{ property.hostaway_listing_map_id|unlocalize }}"{% if filters.listing == property.hostaway_listing_map_id %} selected{% endif %}>{{ property.name_ar }}</option>
+          {% endfor %}
+          </select>
+        </label>
+      </div>
+    </form>
+  </section>
+  <section class="lsa-channel__panel lsa-channel__results" aria-labelledby="channel-bookings-heading">
+    <header class="lsa-channel__table-head"><h2 id="channel-bookings-heading">{% if active_view == 'today' %}حركة اليوم{% elif active_view == 'follow' %}حجوزات تحتاج متابعة{% else %}حجوزات مدير القنوات{% endif %}</h2></header>
+    {% if load_error %}
+      <p class="lsa-channel__notice" role="alert">تعذرت قراءة هذه الصفحة من Hostaway. أعد البحث أو افتح القائمة من البداية.</p>
+    {% elif bookings %}
+      <div class="lsa-channel__row lsa-channel__labels" aria-hidden="true"><span>الضيف</span><span>العقار والمصدر</span><span>الإقامة</span><span>الحالة والمتابعة</span><span>المبلغ المدفوع</span><span>الإجراء</span></div>
+      <ul class="lsa-channel__bookings" role="list">
+        {% for booking in bookings %}
+        <li class="lsa-channel__row">
+          <div class="lsa-channel__guest"><strong>{{ booking.name|default:"حجز" }}</strong><small><bdi>#{{ booking.id|unlocalize }}</bdi></small></div>
+          <div class="lsa-channel__property"><strong>{% if booking.property %}{{ booking.property|localized_property_name }}{% else %}{{ booking.listing_name|default:booking.listing_id }}{% endif %}</strong><small>{{ booking.source|default:"قناة غير محددة" }} · {{ booking.kind_label }}</small></div>
+          <div class="lsa-channel__stay">{% include "admin/reservations/includes/channel_booking_dates.html" %}</div>
+          <div class="lsa-channel__states">{% include "admin/reservations/includes/channel_booking_status.html" %}</div>
+          <div class="lsa-channel__money">{% for total in booking.paid_totals %}<strong>{{ total.amount|format_money:total.currency }}</strong>{% empty %}<small>غير موثق في الموقع</small>{% endfor %}</div>
+          <a class="lsa-channel__button lsa-channel__row-action" data-channel-booking-open href="{% url 'notifications:channel_booking_detail' booking.id %}">فتح <span aria-hidden="true">‹</span><span class="visually-hidden"> الحجز {{ booking.id|unlocalize }}</span></a>
+        </li>
+        {% endfor %}
+      </ul>
+    {% elif cursor %}
+      <p class="lsa-channel__notice">لا توجد نتائج مطابقة في هذه الدفعة. يمكنك متابعة البحث في الصفحة التالية.</p>
+    {% else %}
+      {% if not form.errors %}<p class="lsa-channel__notice">لا توجد حجوزات مطابقة.</p>{% endif %}
+    {% endif %}
+    {% if cursor %}
+      <form method="post" action="{{ workspace_url }}" class="lsa-channel__next">
+        {% csrf_token %}
+        <input type="hidden" name="cursor" value="{{ cursor }}">
+        <input type="hidden" name="query" value="{{ filters.query|default:'' }}">
+        <input type="hidden" name="view" value="{{ filters.view|default:'' }}">
+        <input type="hidden" name="status" value="{{ filters.status|default:'' }}">
+        <input type="hidden" name="channel" value="{{ filters.channel|default:'' }}">
+        <input type="hidden" name="listing" value="{{ filters.listing|default_if_none:''|unlocalize }}">
+        <input type="hidden" name="stay_kind" value="{{ filters.stay_kind|default:'' }}">
+        <button class="lsa-channel__button" type="submit">الصفحة التالية</button>
+      </form>
+    {% endif %}
+  </section>
+  <footer class="lsa-channel__footer">
+    <a href="{% url 'notifications:booking_list' %}?local=1">سجل عمليات الموقع</a>
+    {% if loyalty_ui_enabled %}<a href="{% url 'loyalty:admin' %}">إدارة برنامج الولاء</a>{% endif %}
+  </footer>
+  <dialog class="lsa-channel__drawer" data-channel-booking-dialog aria-labelledby="channel-booking-drawer-title">
+    <header><h2 id="channel-booking-drawer-title">إدارة الحجز</h2><button type="button" data-channel-booking-close aria-label="إغلاق">×</button></header>
+    <div data-channel-booking-content></div>
+  </dialog>
+</main>
+{% endblock %}

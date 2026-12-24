@@ -71,10 +71,19 @@
     // No preventDefault: genuine POSTs and server validation remain authoritative.
     root.addEventListener("submit", (event) => reveal(event.target));
     root.addEventListener("invalid", (event) => reveal(event.target), true);
-    browser.addEventListener("hashchange", () => activate(hashPanel()));
+    function revealHash() {
+      if (browser.location.hash === "#booking-cancellation") {
+        const cancellation = root.querySelector("#booking-cancellation");
+        if (cancellation) reveal(cancellation);
+        return;
+      }
+      activate(hashPanel());
+    }
+    browser.addEventListener("hashchange", revealHash);
     const initial = root.dataset.defaultPanel;
     activate(initial && initial !== "invoice" && names.includes(initial)
       ? initial : hashPanel() || "invoice");
+    if (browser.location.hash === "#booking-cancellation") revealHash();
     const error = root.querySelector(".errorlist li");
     if (error) reveal(error);
     return {activate, reveal};
