@@ -1,0 +1,3 @@
+<span class="lsa-channel__tag lsa-channel__tag--{{ booking.status }}">{{ booking.status_label }}</span>
+{% if booking.awaiting_payment and booking.status != 'cancelled' and booking.status != 'ended' %}<span class="lsa-channel__tag lsa-channel__tag--pending">بانتظار الدفع</span>{% endif %}
+{% if booking.missing_phone %}<span class="lsa-channel__tag lsa-channel__tag--pending">بلا جوال</span>{% endif %}

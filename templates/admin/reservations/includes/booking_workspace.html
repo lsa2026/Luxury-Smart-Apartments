@@ -5,13 +5,7 @@
     <h1>إدارة الحجوزات</h1>
     <p>الحجوزات المسجّلة في مدير القنوات</p>
   </div>
-  <details class="lsa-booking-workspace__menu">
-    <summary class="lsa-btn lsa-btn--gold">إنشاء حجز <span aria-hidden="true">⌄</span></summary>
-    <div>
-      <a href="{% url 'notifications:manual_booking_create' %}">حجز عادي</a>
-      <a href="{% url 'notifications:morning_create' %}">حجز صباحي</a>
-    </div>
-  </details>
+  <a class="lsa-btn lsa-btn--gold" href="{% url 'notifications:unified_booking_create' %}">إنشاء حجز</a>
 </section>
 <section class="lsa-panel lsa-booking-list__search lsa-booking-workspace__tools">
   <div class="lsa-booking-workspace__navigation">

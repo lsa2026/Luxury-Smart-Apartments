@@ -3,6 +3,7 @@
 {% if not address_details_url %}{% url 'reservations:address_details' quote_reference as address_details_url %}{% endif %}
 <div class="checkout-address" data-checkout-address hidden
      {% if address_profile %}data-address-profile="true"{% endif %}
+     {% if address_guest %}data-address-guest="true"{% endif %}
      data-address-ticket="{{ address_places_ticket }}"
      data-address-suggestions-url="{{ address_suggestions_url }}"
      data-address-details-url="{{ address_details_url }}"

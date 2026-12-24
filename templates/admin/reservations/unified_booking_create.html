@@ -1,0 +1,30 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/channel-booking-workspace.css' %}">{% endblock %}
+{% block extrahead %}{{ block.super }}<script src="{% static 'js/channel-booking-workspace.js' %}" defer></script>{% endblock %}
+{% block content_title %}{% endblock %}
+{% block content %}
+<main class="lsa-channel" dir="rtl">
+  <header class="lsa-channel__head"><div><h1>إنشاء حجز</h1><p>حدد وقت الدخول والخروج ليقترح الموقع نوع الحجز.</p></div><a class="lsa-channel__button" href="{% url 'notifications:channel_bookings' %}">إدارة الحجوزات</a></header>
+  <ol class="lsa-channel__steps" aria-label="خطوات إنشاء الحجز">
+    <li aria-current="step">الإقامة</li><li>بيانات الضيف والعنوان</li><li>المراجعة والتأكيد</li>
+  </ol>
+  <form method="post" class="lsa-channel__create" data-unified-booking>
+    {% csrf_token %}
+    <section class="lsa-channel__panel lsa-channel__fields">
+      <h2>العقار والإقامة</h2>
+      {{ form.non_field_errors }}
+      {% for field in form %}
+        <div class="lsa-channel__field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>
+      {% endfor %}
+      <p class="lsa-channel__wide">توقيت الشقة المحلي. في الحجز العادي تُعتمد ساعات دخول وخروج العقار.</p>
+    </section>
+    <aside class="lsa-channel__panel lsa-channel__summary" aria-labelledby="unified-booking-summary">
+      <h2 id="unified-booking-summary">قبل المتابعة</h2>
+      <p><strong>نوع الحجز</strong> <output data-booking-kind aria-live="polite">يظهر وفق التواريخ والساعات</output></p>
+      <p>تُراجع مدة الإقامة والتوفر والسعر وفترة حجب العقار قبل تأكيد الحجز.</p>
+      <button class="lsa-channel__button lsa-channel__button--primary" type="submit">التالي: فحص التوفر والسعر</button>
+    </aside>
+  </form>
+</main>
+{% endblock %}

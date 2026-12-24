@@ -374,6 +374,10 @@ def day_use_create(request):
             ),
         )
     form = DayUseStayForm(request.POST or None, require_address=True)
+    if request.method == "GET":
+        from .booking_workspace import seed_availability
+
+        seed_availability(form, request.GET, ("date", "start_time", "end_time"))
     if request.method == "POST" and form.is_valid():
         data = form.cleaned_data
         try:
