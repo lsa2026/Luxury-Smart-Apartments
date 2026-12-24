@@ -12,7 +12,7 @@
   </header>
   <nav class="lsa-channel__tabs" aria-label="تصنيف الحجوزات">
     {% for key, label in panels.items %}
-      <a href="{{ workspace_url }}?view={{ key }}" {% if active_view == key %}aria-current="page"{% endif %}>{{ label }}</a>
+      <a href="{{ workspace_url }}?view={{ key }}" {% if active_view == key %}aria-current="page"{% endif %}>{% if key == 'active' %}<span class="lsa-channel__tab-icon" aria-hidden="true">✓</span>{% endif %}{{ label }}</a>
     {% endfor %}
   </nav>
   <section class="lsa-channel__panel lsa-channel__filters" aria-label="البحث وتصفية الحجوزات">
@@ -45,7 +45,7 @@
     </form>
   </section>
   <section class="lsa-channel__panel lsa-channel__results" aria-labelledby="channel-bookings-heading">
-    <header class="lsa-channel__table-head"><h2 id="channel-bookings-heading">{% if active_view == 'today' %}حركة اليوم{% elif active_view == 'follow' %}حجوزات تحتاج متابعة{% else %}حجوزات مدير القنوات{% endif %}</h2></header>
+    <header class="lsa-channel__table-head"><h2 id="channel-bookings-heading">{% if active_view == 'today' %}حركة اليوم{% elif active_view == 'follow' %}حجوزات تحتاج متابعة{% elif active_view == 'active' %}الحجوزات القائمة{% else %}حجوزات مدير القنوات{% endif %}</h2></header>
     {% if load_error %}
       <p class="lsa-channel__notice" role="alert">تعذرت قراءة هذه الصفحة من Hostaway. أعد البحث أو افتح القائمة من البداية.</p>
     {% elif bookings %}

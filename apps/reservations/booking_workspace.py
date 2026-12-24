@@ -46,7 +46,12 @@ from .services.booking_list_summary import attach_booking_list_summaries
 from .services.stay_lifecycle import cancellation_blocker
 
 PAGE_LENGTH = 24
-PANELS = {"all": "كل الحجوزات", "today": "اليوم", "follow": "تحتاج متابعة"}
+PANELS = {
+    "all": "كل الحجوزات",
+    "active": "الحجوزات القائمة",
+    "today": "اليوم",
+    "follow": "تحتاج متابعة",
+}
 STATUS_LABELS = {
     "confirmed": "مؤكد",
     "pending": "قيد التأكيد",
@@ -167,6 +172,7 @@ def _decorate(request, rows):
             and not item["paid_totals"]
             and (booking.payment_status or "").casefold() in {"unpaid", "not_paid", "pending"}
         )
+        item["active"] = item["status"] == "confirmed"
         item["today"] = (
             item["status"] not in {"cancelled", "ended"} and arrival <= today <= departure
         )
