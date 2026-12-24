@@ -98,6 +98,8 @@ def catalogue(language="ar"):
         pk=UUID(int=0),
         language=language,
         amount_sar=Decimal("950.00"),
+        source_currency="SAR",
+        source_amount=Decimal("950.00"),
         reservation=SimpleNamespace(check_in=date(2026, 12, 15), check_out=date(2026, 12, 16)),
     )
     for kind in ("link", "receipt"):
