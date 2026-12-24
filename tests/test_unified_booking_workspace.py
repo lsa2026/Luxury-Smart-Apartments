@@ -67,6 +67,39 @@ def test_all_channels_with_history_and_follow_up(operations, channel):
     api.write_reservation_contact.assert_not_called()
 
 
+def test_active_tab_shows_only_confirmed_current_and_future_bookings(operations, channel):
+    api, row = channel
+    today = timezone.localdate()
+    future = {
+        **row,
+        "id": row["id"] + 1,
+        "arrivalDate": (today + timedelta(days=3)).isoformat(),
+        "departureDate": (today + timedelta(days=4)).isoformat(),
+        "channelName": "Airbnb",
+    }
+    departed = {
+        **row,
+        "id": row["id"] + 2,
+        "arrivalDate": (today - timedelta(days=4)).isoformat(),
+        "departureDate": (today - timedelta(days=1)).isoformat(),
+    }
+    api.guest_contact_search_page.return_value = [
+        row,
+        future,
+        departed,
+        {**row, "id": row["id"] + 3, "status": "cancelled"},
+        {**row, "id": row["id"] + 4, "status": "pending"},
+        {**row, "id": row["id"] + 5, "status": "checkedOut"},
+    ]
+    url = reverse("notifications:channel_bookings")
+    page = operations.get(url, {"view": "active"})
+    assert page.status_code == 200
+    assert page.context["active_view"] == "active"
+    assert [item["id"] for item in page.context["bookings"]] == [row["id"], future["id"]]
+    filtered = operations.post(url, {"view": "active", "channel": "Airbnb"})
+    assert [item["id"] for item in filtered.context["bookings"]] == [future["id"]]
+
+
 def test_exact_search_keeps_scope_and_uses_signed_pagination(operations, channel, monkeypatch):
     api, row = channel
     monkeypatch.setattr(booking_workspace, "PAGE_LENGTH", 1)
