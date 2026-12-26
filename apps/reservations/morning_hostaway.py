@@ -9,6 +9,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.access import require_operations_access
+from apps.core.booking_guest_kind import with_guest_kind
 from apps.integrations.hostaway.client import HostawayClient
 from apps.integrations.hostaway.exceptions import HostawayError
 from apps.properties.models import Property
@@ -104,12 +105,15 @@ def _request(stay):
             ],
             # Guest communication remains in the independent MorningStay journey.
             # Contact details are booking data; no card or collection is sent.
-            "hostNote": (
-                f"MorningStay {stay.pk}; "
-                + ("Payment recorded in website. " if stay.paid_at else "Payment pending. ")
-                + f"ACTUAL arrival {actual_start}; "
-                f"ACTUAL departure {actual_end}. "
-                "Calendar night is the previous date. Check the website payment ledger."
+            "hostNote": with_guest_kind(
+                (
+                    f"MorningStay {stay.pk}; "
+                    + ("Payment recorded in website. " if stay.paid_at else "Payment pending. ")
+                    + f"ACTUAL arrival {actual_start}; "
+                    f"ACTUAL departure {actual_end}. "
+                    "Calendar night is the previous date. Check the website payment ledger."
+                ),
+                stay.admin_guest_kind,
             ),
         }
     )

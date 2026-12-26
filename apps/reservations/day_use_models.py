@@ -7,6 +7,8 @@ from django.db import models, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
+from apps.core.booking_guest_kind import AdminGuestKind
+
 
 class DayUseStay(models.Model):
     class Status(models.TextChoices):
@@ -29,6 +31,9 @@ class DayUseStay(models.Model):
     guest_name = models.CharField(max_length=200)
     guest_phone = models.CharField(max_length=32)
     guest_email = models.EmailField()
+    admin_guest_kind = models.CharField(
+        max_length=9, choices=AdminGuestKind.choices, blank=True, default="", db_default=""
+    )
     guest_language = models.CharField(
         max_length=2,
         default="ar",

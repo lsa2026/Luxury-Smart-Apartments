@@ -5,13 +5,14 @@ from decimal import Decimal
 
 from django.conf import settings
 
+from apps.core.booking_guest_kind import with_guest_kind
 from apps.integrations.hostaway.availability_validators import PriceQuote
 from apps.integrations.hostaway.reservation_validators import (
     HostawayReservationCreateRequest,
     ReservationFinanceField,
 )
 from apps.payments.countries import ISO_ALPHA2_COUNTRY_CODES
-from apps.reservations.models import Reservation, StayExtension
+from apps.reservations.models import ManualBookingDraft, Reservation, StayExtension
 
 
 def build_hostaway_reservation_request(
@@ -55,6 +56,18 @@ def build_hostaway_reservation_request(
             final_total=reservation.total_price,
             allow_component_reduction=extension is not None,
         )
+    if extension:
+        host_note = "EXT01:" + str(extension.pk)
+    else:
+        guest_kind = (
+            ManualBookingDraft.objects.filter(
+                quote_id=intent.quote_id, sama_request_id__isnull=True
+            )
+            .exclude(admin_guest_kind="")
+            .values_list("admin_guest_kind", flat=True)
+            .first()
+        )
+        host_note = with_guest_kind("", guest_kind)
     address = _guest_address_fields(intent)
     return HostawayReservationCreateRequest(
         listing_map_id=listing_map_id,
@@ -72,7 +85,7 @@ def build_hostaway_reservation_request(
         total_price=reservation.total_price,
         finance_fields=finance_fields,
         provider=settings.HOSTAWAY_RESERVATION_PROVIDER,
-        host_note="EXT01:" + str(extension.pk) if extension else "",
+        host_note=host_note,
         **address,
     )
 

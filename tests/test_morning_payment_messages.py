@@ -465,6 +465,7 @@ def test_create_confirmation_does_not_send_payment_message_before_hostaway(setti
         guest_name="Synthetic Guest",
         guest_phone="+16502530000",
         guest_email="morning@example.invalid",
+        admin_guest_kind="NEW",
         guests=1,
         amount_sar="500",
         action="confirm_hostaway",

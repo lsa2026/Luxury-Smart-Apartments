@@ -9,6 +9,7 @@ from django.utils import timezone, translation
 from django.utils.html import strip_tags
 
 from apps.core.attribution_forms import AttributionInputForm
+from apps.core.booking_guest_kind import admin_guest_kind_field
 from apps.core.phone_numbers import InvalidPhoneNumber, normalize_booking_phone
 from apps.properties.models import Property
 
@@ -130,6 +131,7 @@ class ManualBookingFinalizeForm(AttributionInputForm):
         *args: object,
         draft: ManualBookingDraft,
         require_address: bool = False,
+        require_guest_kind: bool = False,
         **kwargs: object,
     ) -> None:
         self.draft = draft
@@ -140,6 +142,9 @@ class ManualBookingFinalizeForm(AttributionInputForm):
         self.fields["guest_phone_country"] = shared.fields["guest_phone_country"]
         self.fields["guest_phone"].label = "رقم الجوال"
         self.fields["guest_phone_country"].label = "دولة رقم الجوال"
+        if require_guest_kind:
+            self.fields["admin_guest_kind"] = admin_guest_kind_field()
+            self.initial["admin_guest_kind"] = draft.admin_guest_kind
         self.initial.setdefault("guest_phone_country", "SA")
         if self.require_address:
             with translation.override("ar"):

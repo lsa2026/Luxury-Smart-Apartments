@@ -452,6 +452,7 @@ def test_admin_navigation_and_real_create_form_are_private():
                 guest_name="Synthetic Guest",
                 guest_phone="+16502530000",
                 guest_email="morning@example.test",
+                admin_guest_kind="RETURNING",
                 guests=2,
                 amount_sar="500",
                 confirm_hostaway="on",
@@ -460,6 +461,7 @@ def test_admin_navigation_and_real_create_form_are_private():
         )
     assert response.status_code == 302
     assert client.get(response.url).status_code == 200
+    assert MorningStay.objects.get(request_id=key).admin_guest_kind == "RETURNING"
     assert not Reservation.objects.exists()
 
 
