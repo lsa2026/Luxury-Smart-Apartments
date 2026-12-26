@@ -242,6 +242,35 @@ def test_quick_editor_navigation_spans_filtered_sorted_pages(operations, channel
     api.write_reservation_classification.assert_not_called()
 
 
+def test_quick_editor_starts_sorted_arrows_from_default_list(operations, channel, monkeypatch):
+    api, first = channel
+    monkeypatch.setattr(booking_workspace, "PAGE_LENGTH", 1)
+    current = {**first, "reservationDate": "2026-12-20 08:00:00"}
+    excluded = {**first, "id": first["id"] + 1, "channelName": "Airbnb"}
+    newer = {**first, "id": first["id"] + 2, "reservationDate": "2026-12-21 08:00:00"}
+    older = {**first, "id": first["id"] + 3, "reservationDate": "2026-12-19"}
+    api.guest_contact_search_page.side_effect = [[current, excluded], [newer, older], []]
+    url = reverse("notifications:channel_booking_detail", args=[current["id"]])
+    editor = operations.get(url)
+    assert 'data-quick-build="previous"' in editor.content.decode()
+    assert 'data-quick-build="next"' in editor.content.decode()
+    api.guest_contact_search_page.assert_not_called()
+    response = operations.post(
+        url, {"action": "navigation", "channel": "Booking", "view": "active", "query": "Sample"}
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert "الأحدث أولًا" in result["sort_label"]
+    assert urlsplit(result["previous_url"]).path.endswith(f"/{newer['id']}/")
+    assert urlsplit(result["next_url"]).path.endswith(f"/{older['id']}/")
+    assert "Sample" not in result["next_url"]
+    response = operations.get(result["current_url"])
+    assert response.context["navigation"]["next_url"] == result["next_url"]
+    assert api.guest_contact_search_page.call_count == 3
+    api.write_reservation_contact.assert_not_called()
+    api.write_reservation_classification.assert_not_called()
+
+
 def quick_editor(operations, channel, note):
     api, row = channel
     row.update(hostNote=note, guestEmail="before@example.invalid")

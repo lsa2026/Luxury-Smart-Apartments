@@ -135,6 +135,8 @@
 .lsa-quick-edit__buttons, .lsa-quick-edit__nav div, [data-quick-confirm] > div { display: flex; flex-wrap: wrap; gap: .5rem; }
 .lsa-quick-edit__nav small { display: block; margin-block: .35rem; color: #526860; }
 .lsa-quick-edit__nav button:disabled { opacity: .45; cursor: default; }
+.lsa-quick-edit__sorted-list, .lsa-channel--narrow .lsa-quick-edit__lazy-nav { display: none; }
+.lsa-channel--narrow .lsa-quick-edit__sorted-list { display: inline; }
 .lsa-quick-edit [data-quick-notice], .lsa-quick-edit [data-quick-confirm] { margin-block-end: .45rem; padding: .5rem; border-radius: .4rem; background: #fff3df; color: #603914; }
 .lsa-quick-edit [hidden] { display: none !important; }
 @media (max-width: 760px) {

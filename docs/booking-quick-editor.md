@@ -2,7 +2,9 @@
 
 The operations booking list opens the editor on the guest name. When the list
 is sorted by creation date, the previous and next links use the same private,
-short-lived result set as the list pagination.
+short-lived result set as the list pagination. With the default list order, the
+first arrow click loads that result set in newest-first order using the applied
+search and filters. The list's chosen order stays in place.
 
 Contact changes use the existing Hostaway contact update and verification
 path. Classification changes are compared with the values displayed at open,
