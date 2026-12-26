@@ -6,6 +6,7 @@ no backlog scanner, capability store, wait payload or automatic network retry.
 
 import re
 from datetime import timedelta
+from time import monotonic
 from uuid import uuid5
 
 import httpx
@@ -350,13 +351,23 @@ def current_event(row):
 
 
 @sensitive_variables()
-def forward_due(*, client=None, limit=1):
+def forward_due(*, client=None, limit=1, deadline=None):
     from apps.notifications.direct_message_worker import forward_due as direct_due
 
     from .morning07_source_update import forward_direct_due
 
-    projections = forward_direct_due(client=client, limit=limit)
-    direct_count = direct_due(client=client, limit=limit)
+    # Data-only projection and direct dispatch share this task's time budget.
+    # Alternate first access to it when both are busy. The targeted morning
+    # task still projects first, and the transport keeps its source checks.
+    options = {"deadline": deadline} if deadline is not None else {}
+    direct_first = deadline is not None and int(timezone.now().timestamp()) // 60 % 2 == 1
+    direct_count = direct_due(client=client, limit=limit, **options) if direct_first else 0
+    projections = 0
+    # post_source uses an existing 5s connect / 40s read allowance.
+    if deadline is None or deadline - monotonic() >= 45:
+        projections = forward_direct_due(client=client, limit=limit)
+    if not direct_first:
+        direct_count = direct_due(client=client, limit=limit, **options)
     direct_result = {"direct_processed": direct_count} if direct_count else {}
     if projections:
         direct_result["direct_projections"] = projections
