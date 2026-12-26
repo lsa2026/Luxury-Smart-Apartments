@@ -656,6 +656,19 @@ class HostawayClient:
 
     def write_reservation_contact(self, reservation_id: int, *, changes: dict[str, str]):
         """Write only allowlisted guest contact fields through a single Hostaway PUT."""
+        self._write_reservation_editor(reservation_id, changes, self.RESERVATION_CONTACT_FIELDS)
+
+    def write_reservation_classification(self, reservation_id: int, *, changes: dict[str, str]):
+        """Apply the editor's verified Host note and any explicitly changed contact values."""
+        if not settings.HOSTAWAY_QUICK_CLASSIFICATION_WRITE_ENABLED:
+            raise HostawayConfigurationError("hostaway_classification_write_disabled")
+        if "hostNote" not in changes:
+            raise HostawayConfigurationError("hostaway_reservation_note_required")
+        self._write_reservation_editor(
+            reservation_id, changes, self.RESERVATION_CONTACT_FIELDS | {"hostNote"}
+        )
+
+    def _write_reservation_editor(self, reservation_id, changes, allowed_fields):
         from apps.core.phone_numbers import normalize_phone_number
 
         _validate_reservation_id(reservation_id)
@@ -663,7 +676,7 @@ class HostawayClient:
             raise HostawayConfigurationError("hostaway_live_booking_disabled")
         if (
             not changes
-            or set(changes) - self.RESERVATION_CONTACT_FIELDS
+            or set(changes) - allowed_fields
             or any(not isinstance(value, str) for value in changes.values())
         ):
             raise HostawayConfigurationError("hostaway_reservation_contact_invalid")

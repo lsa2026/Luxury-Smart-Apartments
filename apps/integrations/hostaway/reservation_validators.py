@@ -175,6 +175,14 @@ class HostawayReservationCreateResult:
     snapshot: HostawayReservationSnapshot
 
 
+def extension_note_reference(note: str) -> str:
+    marker = re.match(
+        r"^EXT01:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:;|\r?\n|$)",
+        note,
+    )
+    return marker.group(1) if marker else ""
+
+
 def validate_reservation_response(payload: Any) -> HostawayReservationSnapshot:
     if not isinstance(payload, dict) or payload.get("status") not in (None, "success"):
         raise HostawayResponseError("Hostaway reservation response reports failure.")
@@ -191,12 +199,8 @@ def validate_reservation_response(payload: Any) -> HostawayReservationSnapshot:
     if check_out <= check_in:
         raise HostawayResponseError("Hostaway reservation dates are invalid.")
     currency = _currency(result.get("currency"))
-    marker = re.match(
-        r"^EXT01:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:;|$)",
-        str(result.get("hostNote") or ""),
-    )
     return HostawayReservationSnapshot(
-        extension_reference=marker.group(1) if marker else "",
+        extension_reference=extension_note_reference(str(result.get("hostNote") or "")),
         reservation_id=reservation_id,
         listing_map_id=listing_map_id,
         channel_id=_optional_positive_int(result.get("channelId"), "reservation.channelId"),

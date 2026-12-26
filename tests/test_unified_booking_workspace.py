@@ -10,6 +10,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.reservations import booking_workspace
+from apps.reservations.booking_note_classification import current_classification
+from apps.reservations.models import HostawayPhoneCorrection
 from tests.test_booking_models_services import make_property
 
 pytestmark = pytest.mark.django_db
@@ -63,7 +65,7 @@ def test_all_channels_with_history_and_follow_up(operations, channel):
     assert [item["id"] for item in response.context["bookings"]] == [row["id"]]
     response = operations.get(reverse("notifications:channel_booking_detail", args=[row["id"]]))
     assert response.status_code == 200
-    assert "booking=" + str(row["id"]) in response.content.decode()
+    assert "data-quick-editor" in response.content.decode()
     api.write_reservation_contact.assert_not_called()
 
 
@@ -201,6 +203,151 @@ def test_creation_date_sort_does_not_show_a_partial_source_scan(operations, chan
     result = operations.post(reverse("notifications:channel_bookings"), {"sort": "created_desc"})
     assert result.context["load_error"]
     assert "bookings" not in result.context
+
+
+def test_quick_editor_navigation_spans_filtered_sorted_pages(operations, channel, monkeypatch):
+    api, row = channel
+    monkeypatch.setattr(booking_workspace, "PAGE_LENGTH", 1)
+    second = {**row, "id": row["id"] + 1, "reservationDate": "2026-12-08 15:00:00"}
+    older = {**row, "reservationDate": "2026-12-01 09:00:00"}
+    excluded = {**row, "id": row["id"] + 2, "channelName": "Airbnb"}
+    api.guest_contact_search_page.side_effect = [[older, excluded], [second], []]
+    api.get_paid_source_document.side_effect = lambda pk: {
+        "status": "success",
+        "result": second if pk == second["id"] else older,
+    }
+    result = operations.post(
+        reverse("notifications:channel_bookings"),
+        {
+            "sort": "created_desc",
+            "query": "Sample",
+            "channel": "Booking",
+        },
+    )
+    token = result.context["navigation"]
+    page = operations.get(
+        reverse("notifications:channel_booking_detail", args=[second["id"]]), {"window": token}
+    )
+    nav = page.context["navigation"]
+    assert not nav["previous_url"]
+    assert urlsplit(nav["next_url"]).path.endswith(f"/{older['id']}/")
+    next_page = operations.get(nav["next_url"])
+    assert next_page.context["navigation"]["previous_url"]
+    assert not next_page.context["navigation"]["next_url"]
+    outsider = operations.get(
+        reverse("notifications:channel_booking_detail", args=[excluded["id"]]), {"window": token}
+    )
+    assert outsider.status_code == 503
+    assert api.guest_contact_search_page.call_count == 3
+    api.write_reservation_classification.assert_not_called()
+
+
+def quick_editor(operations, channel, note):
+    api, row = channel
+    row.update(hostNote=note, guestEmail="before@example.invalid")
+    url = reverse("notifications:channel_booking_detail", args=[row["id"]])
+    page = operations.get(url)
+    assert page.status_code == 200
+    return url, page.context["booking"]["ticket"], page
+
+
+def test_quick_editor_preserves_original_note_and_verifies_explicit_update(
+    operations, channel, settings
+):
+    settings.HOSTAWAY_QUICK_CLASSIFICATION_WRITE_ENABLED = True
+    api, row = channel
+    identity = "ADS01:v1:" + "a" * 64 + ":" + "b" * 40
+    note = "MorningStay 01111111-1111-4111-8111-111111111111; original text\r\n"
+    note += f"GUEST01:KNOWN\r\n{identity}\r\n private notes  "
+    url, ticket, page = quick_editor(operations, channel, note)
+    assert page.context["booking"]["classification"]["stay_type"] == "MORNING"
+    assert 'value="KNOWN" data-classification checked' in page.content.decode()
+
+    def write(pk, *, changes):
+        assert pk == row["id"]
+        assert set(changes) == {"hostNote"}
+        row.update(changes)
+        row["status"] = "modified"
+
+    api.write_reservation_classification.side_effect = write
+    result = operations.post(
+        url,
+        {"ticket": ticket, "stay_type": "DAY", "guest_kind": "RETURNING"},
+        HTTP_ACCEPT="application/json",
+    )
+    assert result.status_code == 200
+    assert (
+        row["hostNote"] == note.replace("GUEST01:KNOWN", "GUEST01:RETURNING") + "\nLSA01:STAY:DAY"
+    )
+    assert HostawayPhoneCorrection.objects.get(pk=row["id"]).verified_at
+    assert current_classification(row)["stay_type"] == "DAY"
+    assert booking_workspace._mode(row) == "morning"
+    api.write_reservation_contact.assert_not_called()
+
+
+def test_quick_editor_contact_save_leaves_missing_or_newer_classification(operations, channel):
+    api, row = channel
+    url, ticket, page = quick_editor(operations, channel, None)
+    assert page.context["booking"]["classification"]["guest_kind"] == ""
+    row["hostNote"] = "new provider note\nGUEST01:KNOWN"
+    api.write_reservation_contact.side_effect = lambda pk, *, changes: row.update(changes)
+    result = operations.post(
+        url, {"ticket": ticket, "guestEmail": "new@example.invalid"}, HTTP_ACCEPT="application/json"
+    )
+    assert result.status_code == 200
+    assert row["hostNote"] == "new provider note\nGUEST01:KNOWN"
+    api.write_reservation_contact.assert_called_once_with(
+        row["id"], changes={"guestEmail": "new@example.invalid"}
+    )
+    api.write_reservation_classification.assert_not_called()
+
+
+@pytest.mark.parametrize("concurrent", [True, False])
+def test_quick_editor_holds_conflicting_or_stale_note(operations, channel, concurrent, settings):
+    settings.HOSTAWAY_QUICK_CLASSIFICATION_WRITE_ENABLED = True
+    api, row = channel
+    initial = "GUEST01:KNOWN" if concurrent else "GUEST01:KNOWN\nGUEST01:RETURNING"
+    url, ticket, _ = quick_editor(operations, channel, initial)
+    if concurrent:
+        row["hostNote"] = "GUEST01:KNOWN\nNew note from Hostaway"
+    result = operations.post(
+        url, {"ticket": ticket, "guest_kind": "NEW"}, HTTP_ACCEPT="application/json"
+    )
+    assert result.status_code == 409
+    api.write_reservation_classification.assert_not_called()
+
+
+def test_quick_editor_preserves_operational_extension_when_editing_classification(
+    operations, channel, settings
+):
+    settings.HOSTAWAY_QUICK_CLASSIFICATION_WRITE_ENABLED = True
+    api, row = channel
+    marker = "EXT01:01111111-1111-4111-8111-111111111111"
+    url, ticket, page = quick_editor(operations, channel, marker)
+    assert page.context["booking"]["classification"]["extension_type"] == "YES"
+    api.write_reservation_classification.side_effect = lambda pk, *, changes: row.update(changes)
+    result = operations.post(
+        url, {"ticket": ticket, "extension_type": "NO"}, HTTP_ACCEPT="application/json"
+    )
+    assert result.status_code == 200
+    assert row["hostNote"] == marker + "\nLSA01:EXTENSION:NONE"
+    assert current_classification(row)["extension_type"] == "NO"
+
+
+def test_quick_editor_holds_provider_note_writes_until_automation_is_safe(operations, channel):
+    api, _ = channel
+    url, ticket, page = quick_editor(operations, channel, "GUEST01:KNOWN")
+    assert "حفظ التصنيفات معلّق" in page.content.decode()
+    result = operations.post(
+        url,
+        {"ticket": ticket, "guest_kind": "NEW", "guestEmail": "edit@example.invalid"},
+        HTTP_ACCEPT="application/json",
+    )
+    assert result.status_code == 409
+    assert "حفظ التصنيفات معلّق" in result.json()["notice"]
+    api.write_reservation_classification.assert_not_called()
+    api.write_reservation_contact.assert_not_called()
+    assert not HostawayPhoneCorrection.objects.exists()
 
 
 @pytest.mark.parametrize(
