@@ -54,7 +54,8 @@
   font: inherit; background: #fff; color: #17342e; border: 1px solid var(--channel-line);
   border-radius: .55rem; padding: .35rem .65rem;
 }
-.lsa-channel__filter-fields { display: grid; gap: .65rem; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-block-start: .75rem; }
+.lsa-channel__filter-fields { display: grid; gap: .65rem; grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(14rem, 1.4fr); margin-block-start: .75rem; }
+.lsa-channel__sort { min-inline-size: 0; }
 .lsa-channel__results { margin-block-start: 1rem; }
 .lsa-channel__table-head { padding: .85rem 1rem; }
 .lsa-channel__bookings { padding: 0; margin: 0; list-style: none; }
@@ -105,6 +106,7 @@
   .lsa-channel__head > .lsa-channel__button { flex: 1 1 100%; }
   .lsa-channel__tabs a, .lsa-channel__steps li { flex: 1; padding-inline: .3rem; font-size: .85rem; }
   .lsa-channel__filter-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lsa-channel__sort { grid-column: 1 / -1; }
   .lsa-channel__labels { display: none; }
   .lsa-channel__row:not(.lsa-channel__labels) { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
   .lsa-channel__guest, .lsa-channel__row-action { grid-column: 1 / -1; }

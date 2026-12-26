@@ -1,21 +1,27 @@
 """Operations entry points for all Hostaway bookings and one availability form."""
 
-from datetime import time
+from datetime import UTC, time
+from time import monotonic
 from urllib.parse import urlencode
+from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django import forms
 from django.conf import settings
 from django.core import signing
+from django.core.cache import cache
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone, translation
 from django.utils.crypto import salted_hmac
+from django.utils.dateparse import parse_datetime
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
+from redis.exceptions import RedisError
 
 from apps.accounts.access import operations_access_required
+from apps.core.templatetags.presentation import localized_property_name
 from apps.integrations.hostaway.client import HostawayClient
 from apps.integrations.hostaway.exceptions import (
     HostawayError,
@@ -60,6 +66,30 @@ STATUS_LABELS = {
 }
 KIND_LABELS = {"overnight": "عادي بالليالي", "morning": "صباحي", "day": "نهاري بالساعات"}
 WINDOW_SALT = "operations.booking-window.v1"
+SORT_OPTIONS = {
+    "created_desc": "تاريخ إنشاء الحجز · الأحدث أولًا",
+    "created_asc": "تاريخ إنشاء الحجز · الأقدم أولًا",
+}
+SORT_TTL = 600
+SORT_DISPLAY_FIELDS = (
+    "id",
+    "name",
+    "listing_id",
+    "listing_name",
+    "source",
+    "arrival",
+    "departure",
+    "kind",
+    "kind_label",
+    "status",
+    "status_label",
+    "service_starts_at",
+    "service_ends_at",
+    "missing_phone",
+    "awaiting_payment",
+    "paid_totals",
+    "source_created_date",
+)
 
 
 def _mode(row):
@@ -200,6 +230,9 @@ class WorkspaceFilters(BookingLookupForm):
     stay_kind = forms.ChoiceField(
         choices=[("", "كل أنواع الحجز"), *KIND_LABELS.items()], required=False
     )
+    sort = forms.ChoiceField(
+        label="الترتيب", choices=[("", "الترتيب الافتراضي"), *SORT_OPTIONS.items()], required=False
+    )
 
 
 def _filter_identity(values):
@@ -207,7 +240,28 @@ def _filter_identity(values):
         values.get(key) or ""
         for key in ("query", "view", "status", "channel", "listing", "stay_kind")
     )
+    if values.get("sort"):
+        values_in_order += (values["sort"],)
     return salted_hmac(WINDOW_SALT, repr(values_in_order), algorithm="sha256").hexdigest()
+
+
+def _matching_items(request, page, values):
+    query = (values.get("query") or "").casefold()
+    rows = [
+        row
+        for row in page
+        if _booking_identity(row)
+        and (not values["listing"] or row["listingMapId"] == values["listing"])
+        and _source_matches(row, query, values.get("phone"))
+    ]
+    for item in _decorate(request, rows):
+        if (
+            (values["view"] == "all" or item[values["view"]])
+            and (not values["status"] or values["status"] == item["status"])
+            and (not values["stay_kind"] or values["stay_kind"] == item["kind"])
+            and (not values["channel"] or values["channel"].casefold() in item["source"].casefold())
+        ):
+            yield item
 
 
 def _list_page(client, request, values, after):
@@ -218,39 +272,91 @@ def _list_page(client, request, values, after):
         if any(row["id"] in visited for row in page):
             raise HostawayResponseError("Reservation lookup repeated a record.")
         visited.update(row["id"] for row in page)
-        query = (values.get("query") or "").casefold()
-        rows = [
-            row
-            for row in page
-            if _booking_identity(row)
-            and (not values["listing"] or row["listingMapId"] == values["listing"])
-            and _source_matches(row, query, values.get("phone"))
-        ]
-        items = _decorate(request, rows)
-        for item in items:
-            if (
-                (values["view"] == "all" or item[values["view"]])
-                and (not values["status"] or values["status"] == item["status"])
-                and (not values["stay_kind"] or values["stay_kind"] == item["kind"])
-                and (
-                    not values["channel"]
-                    or values["channel"].casefold() in item["source"].casefold()
+        for item in _matching_items(request, page, values):
+            matches.append(item)
+            if len(matches) == PAGE_LENGTH:
+                last = (
+                    None if len(page) < PAGE_SIZE and item["id"] == page[-1]["id"] else item["id"]
                 )
-            ):
-                matches.append(item)
-                if len(matches) == PAGE_LENGTH:
-                    last = (
-                        None
-                        if len(page) < PAGE_SIZE and item["id"] == page[-1]["id"]
-                        else item["id"]
-                    )
-                    return matches, last
+                return matches, last
         if len(page) < PAGE_SIZE:
             return matches, None
         after = page[-1]["id"]
         if matches:
             break
     return matches, after
+
+
+def _source_created_at(row):
+    value = row.get("reservationDate")
+    if not isinstance(value, str):
+        return None
+    try:
+        stamp = parse_datetime(value.strip())
+        if stamp is None:
+            return None
+        return (stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)).astimezone(UTC)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _created_order(request, values):
+    dated, undated = [], []
+    after, visited = None, set()
+    deadline = monotonic() + 40
+    with HostawayClient(timeout=7, max_get_attempts=1) as client:
+        while True:
+            if monotonic() >= deadline:
+                raise HostawayResponseError("Booking creation-date scan did not complete.")
+            page = client.guest_contact_search_page(after_id=after)
+            if not page:
+                break
+            dates = {row["id"]: _source_created_at(row) for row in page}
+            if visited.intersection(dates):
+                raise HostawayResponseError("Reservation lookup repeated a record.")
+            visited.update(dates)
+            for item in _matching_items(request, page, values):
+                booking_id = item["id"]
+                stamp = dates[booking_id]
+                item["source_created_date"] = stamp.date() if stamp else None
+                row = {field: item.get(field) for field in SORT_DISPLAY_FIELDS}
+                if item["property"]:
+                    row["property_name"] = localized_property_name(item["property"])
+                if stamp:
+                    dated.append((stamp, booking_id, row))
+                else:
+                    undated.append((booking_id, row))
+            after = page[-1]["id"]
+    dated.sort(key=lambda item: item[:2], reverse=values["sort"] == "created_desc")
+    undated.sort(key=lambda item: item[0], reverse=True)
+    return [row for _, _, row in dated] + [row for _, row in undated]
+
+
+def _sorted_page(request, values, identity, cursor):
+    # Cache only the rendered list fields. Raw provider rows and contact details
+    # are never part of the snapshot or the signed page cursor.
+    if cursor is None:
+        key, offset = uuid4().hex, 0
+        rows = _created_order(request, values)
+    else:
+        key, offset = cursor
+        if (
+            not isinstance(key, str)
+            or len(key) != 32
+            or not _identifier(offset)
+            or offset % PAGE_LENGTH
+        ):
+            raise signing.BadSignature
+    cache_key = f"booking-sort:{identity[0]}:{identity[1]}:{key}"
+    if cursor is not None:
+        rows = cache.get(cache_key)
+        if rows is None or offset >= len(rows):
+            raise signing.BadSignature
+    end = offset + PAGE_LENGTH
+    more = end < len(rows)
+    if cursor is None and more:
+        cache.set(cache_key, rows, SORT_TTL)
+    return rows[offset:end], [key, end] if more else None
 
 
 @operations_access_required
@@ -276,25 +382,29 @@ def workspace(request):
         values = form.cleaned_data
         requested_view = values["view"] or "all"
         context.update(active_view=requested_view, filters=values)
+        current_identity = [str(request.user.pk), _filter_identity(values)]
         try:
             cursor = data.get("cursor")
             after = None
             if cursor:
-                identity, after = signing.loads(cursor, salt=WINDOW_SALT, max_age=1800)
-                if identity != [str(request.user.pk), _filter_identity(values)] or not _identifier(
-                    after
-                ):
+                identity, after = signing.loads(
+                    cursor, salt=WINDOW_SALT, max_age=SORT_TTL if values["sort"] else 1800
+                )
+                if identity != current_identity or (not values["sort"] and not _identifier(after)):
                     raise signing.BadSignature
             selection = {**values, "view": requested_view}
-            with HostawayClient() as client:
-                items, next_id = _list_page(client, request, selection, after)
+            if values["sort"]:
+                items, next_id = _sorted_page(request, selection, current_identity, after)
+            else:
+                with HostawayClient() as client:
+                    items, next_id = _list_page(client, request, selection, after)
             context["bookings"] = items
             if next_id:
                 context["cursor"] = signing.dumps(
-                    [[str(request.user.pk), _filter_identity(values)], next_id],
+                    [current_identity, next_id],
                     salt=WINDOW_SALT,
                 )
-        except (HostawayError, signing.BadSignature, TypeError, ValueError):
+        except (HostawayError, signing.BadSignature, RedisError, TypeError, ValueError):
             context["load_error"] = True
     return render(request, "admin/reservations/channel_booking_workspace.html", context)
 
