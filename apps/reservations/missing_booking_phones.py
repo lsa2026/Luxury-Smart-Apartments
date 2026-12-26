@@ -34,6 +34,11 @@ from apps.notifications.services.audit import record_audit
 from apps.notifications.services.invoice_search import stored_phone
 from apps.properties.models import Property
 
+from .booking_note_classification import (
+    PRESERVED_STAY_FIELDS,
+    current_classification,
+    proposed_note,
+)
 from .models import HostawayPhoneCorrection, Reservation
 from .stay_extensions import extension_dates_current
 
@@ -239,17 +244,19 @@ def _visible_contact(row):
     return {**_contact_snapshot(row), "phone": _phone(row) or plain(row.get("phone"))}
 
 
-def _ticket(request, row, mode):
-    return signing.dumps(
-        dict(
-            actor=str(request.user.pk),
-            id=row["id"],
-            mode=mode,
-            identity=_digest(_booking_identity(row)),
-            snapshot=_digest(_contact_snapshot(row)),
-        ),
-        salt=TICKET_SALT,
+def _ticket(request, row, mode, classification=None):
+    payload = dict(
+        actor=str(request.user.pk),
+        id=row["id"],
+        mode=mode,
+        identity=_digest(_booking_identity(row)),
+        snapshot=_digest(_contact_snapshot(row)),
     )
+    if mode == "quick":
+        payload["note"] = _digest(row.get("hostNote"))
+        payload["stay"] = _digest(_protected_stay(row))
+        payload["classification"] = classification
+    return signing.dumps(payload, salt=TICKET_SALT)
 
 
 def _read_current(client, reservation_id):
@@ -265,11 +272,24 @@ def _read_current(client, reservation_id):
 
 
 def _field_value(row, field):
+    if field == "hostNote":
+        return row.get(field)
     return _phone(row) if field == "phone" else plain(row.get(field))
 
 
+def _protected_stay(row):
+    return {key: row.get(key) for key in PRESERVED_STAY_FIELDS}
+
+
+def _change_digest(row, fields):
+    values = [_booking_identity(row), fields]
+    if "hostNote" in fields:
+        values.append(_protected_stay(row))
+    return _digest(values)
+
+
 def _observed_digest(row, fields):
-    return _digest([_booking_identity(row), {key: _field_value(row, key) for key in fields}])
+    return _change_digest(row, {key: _field_value(row, key) for key in fields})
 
 
 def _matches_readback(claim, row):
@@ -334,7 +354,7 @@ def _proposed_changes(data, row, mode):
 
 
 def _admit(request, row, changes):
-    expected = _digest([_booking_identity(row), changes])
+    expected = _change_digest(row, changes)
     with transaction.atomic(durable=True):
         claim, created = HostawayPhoneCorrection.objects.select_for_update().get_or_create(
             hostaway_reservation_id=row["id"],
@@ -372,6 +392,18 @@ def _correct(request, client, ticket):
     if not constant_time_compare(_digest(_contact_snapshot(before)), ticket["snapshot"]):
         return "changed"
     changes = _proposed_changes(request.POST, before, ticket["mode"])
+    if ticket["mode"] == "quick":
+        proposed = proposed_note(
+            request.POST, before, ticket["classification"], lambda pk: _read_current(client, pk)
+        )
+        if proposed is not None:
+            if not settings.HOSTAWAY_QUICK_CLASSIFICATION_WRITE_ENABLED:
+                return "classification_held"
+            if not constant_time_compare(_digest(before.get("hostNote")), ticket["note"]):
+                return "changed"
+            if not constant_time_compare(_digest(_protected_stay(before)), ticket["stay"]):
+                return "changed"
+            changes["hostNote"] = proposed
     if not changes:
         return "unchanged"
     claim = _admit(request, before, changes)
@@ -391,10 +423,20 @@ def _correct(request, client, ticket):
     ):
         admitted.delete()
         return "changed"
+    if "hostNote" in changes and (
+        "hostNote" not in current
+        or current["hostNote"] != before["hostNote"]
+        or _protected_stay(current) != _protected_stay(before)
+    ):
+        admitted.delete()
+        return "changed"
     if not admitted.exists():
         return "changed"
     try:
-        client.write_reservation_contact(reservation_id, changes=changes)
+        if "hostNote" in changes:
+            client.write_reservation_classification(reservation_id, changes=changes)
+        else:
+            client.write_reservation_contact(reservation_id, changes=changes)
     except HostawayError:
         # A lost response is followed by a read, never another write.
         pass
@@ -580,7 +622,10 @@ def _edit_context(request, booking_id):
         row = _read_current(client, int(booking_id))
     if not _booking_identity(row):
         return None
-    booking = _summaries(request, [row])[0]
+    return _contact_editor(request, row, _summaries(request, [row])[0], "edit")
+
+
+def _contact_editor(request, row, booking, mode):
     if booking["needs_review"]:
         claim = HostawayPhoneCorrection.objects.filter(
             pk=row["id"], verified_at__isnull=True
@@ -594,7 +639,9 @@ def _edit_context(request, booking_id):
         if key != "phone"
     ]
     booking["phone_form"] = ContactPhoneFields(row["id"], phone=contact["phone"][:96])
-    booking["ticket"] = _ticket(request, row, "edit")
+    classification = current_classification(row) if mode == "quick" else None
+    booking["classification"] = classification
+    booking["ticket"] = _ticket(request, row, mode, classification)
     return booking
 
 

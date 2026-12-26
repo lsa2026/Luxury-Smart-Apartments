@@ -8,9 +8,12 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django import forms
 from django.conf import settings
+from django.contrib import messages
 from django.core import signing
 from django.core.cache import cache
-from django.http import Http404
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.http import Http404, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone, translation
@@ -21,6 +24,7 @@ from django.views.decorators.http import require_http_methods
 from redis.exceptions import RedisError
 
 from apps.accounts.access import operations_access_required
+from apps.core.booking_guest_kind import AdminGuestKind
 from apps.core.templatetags.presentation import localized_property_name
 from apps.integrations.hostaway.client import HostawayClient
 from apps.integrations.hostaway.exceptions import (
@@ -31,13 +35,17 @@ from apps.integrations.hostaway.exceptions import (
 from apps.notifications.invoice_forms import plain
 from apps.properties.models import Property
 
+from .booking_note_classification import EXTENSION_CHOICES, STAY_CHOICES
 from .day_use_models import DayUseHostawayOwnership
 from .missing_booking_phones import (
     ACTIVE_STATUSES,
     BOOKING_REFERENCES,
     PAGE_SIZE,
+    TICKET_SALT,
     BookingLookupForm,
     _booking_identity,
+    _contact_editor,
+    _correct,
     _identifier,
     _known_phone_fields,
     _phone,
@@ -45,6 +53,7 @@ from .missing_booking_phones import (
     _summaries,
 )
 from .models import Reservation
+from .morning_billing import address_context
 from .morning_hostaway import KEY as MORNING_HOSTAWAY_KEY
 from .morning_models import MorningStay
 from .operations_forms import ManualBookingAvailabilityForm
@@ -71,6 +80,7 @@ SORT_OPTIONS = {
     "created_asc": "تاريخ إنشاء الحجز · الأقدم أولًا",
 }
 SORT_TTL = 600
+NAV_SALT = "operations.booking-quick-navigation.v1"
 SORT_DISPLAY_FIELDS = (
     "id",
     "name",
@@ -332,6 +342,10 @@ def _created_order(request, values):
     return [row for _, _, row in dated] + [row for _, row in undated]
 
 
+def _sort_cache_key(identity, key):
+    return f"booking-sort:{identity[0]}:{identity[1]}:{key}"
+
+
 def _sorted_page(request, values, identity, cursor):
     # Cache only the rendered list fields. Raw provider rows and contact details
     # are never part of the snapshot or the signed page cursor.
@@ -347,16 +361,45 @@ def _sorted_page(request, values, identity, cursor):
             or offset % PAGE_LENGTH
         ):
             raise signing.BadSignature
-    cache_key = f"booking-sort:{identity[0]}:{identity[1]}:{key}"
+    cache_key = _sort_cache_key(identity, key)
     if cursor is not None:
         rows = cache.get(cache_key)
         if rows is None or offset >= len(rows):
             raise signing.BadSignature
     end = offset + PAGE_LENGTH
     more = end < len(rows)
-    if cursor is None and more:
+    if cursor is None and rows:
         cache.set(cache_key, rows, SORT_TTL)
-    return rows[offset:end], [key, end] if more else None
+    navigation = signing.dumps([identity, key, values["sort"]], salt=NAV_SALT) if rows else ""
+    return rows[offset:end], [key, end] if more else None, navigation
+
+
+def _quick_navigation(request, booking_id):
+    token = request.GET.get("window", "")
+    if not token or len(token) > 512:
+        return {}
+    try:
+        identity, key, direction = signing.loads(token, salt=NAV_SALT, max_age=SORT_TTL)
+        if identity[0] != str(request.user.pk) or direction not in SORT_OPTIONS:
+            return {}
+        rows = cache.get(_sort_cache_key(identity, key)) or []
+        ids = [item["id"] for item in rows]
+        index = ids.index(booking_id)
+    except (signing.BadSignature, RedisError, ValueError, TypeError, IndexError):
+        return {}
+
+    def link(target):
+        return (
+            reverse("notifications:channel_booking_detail", args=[target])
+            + "?"
+            + urlencode({"window": token})
+        )
+
+    return {
+        "sort_label": SORT_OPTIONS[direction],
+        "previous_url": link(ids[index - 1]) if index else "",
+        "next_url": link(ids[index + 1]) if index + 1 < len(ids) else "",
+    }
 
 
 @operations_access_required
@@ -394,7 +437,10 @@ def workspace(request):
                     raise signing.BadSignature
             selection = {**values, "view": requested_view}
             if values["sort"]:
-                items, next_id = _sorted_page(request, selection, current_identity, after)
+                items, next_id, navigation = _sorted_page(
+                    request, selection, current_identity, after
+                )
+                context["navigation"] = navigation
             else:
                 with HostawayClient() as client:
                     items, next_id = _list_page(client, request, selection, after)
@@ -409,19 +455,66 @@ def workspace(request):
     return render(request, "admin/reservations/channel_booking_workspace.html", context)
 
 
+def _quick_save(request, booking_id):
+    status = "changed"
+    notices = {
+        "saved": "تم التحقق من الحفظ في Hostaway.",
+        "unchanged": "لا توجد تغييرات للحفظ.",
+        "changed": "تغيّر الحجز أو انتهت صلاحية التحرير. أعد فتحه وراجع القيم.",
+        "needs_review": "تعذّر تأكيد التحديث. راجع الحجز قبل إعادة المحاولة.",
+        "unavailable": "تعذّر قراءة الحجز من Hostaway.",
+        "disabled": "الحفظ غير متاح حاليًا.",
+        "classification_held": "حفظ التصنيفات معلّق حتى التحقق من عدم تشغيل رسائل الضيوف.",
+    }
+    token = request.POST.get("ticket", "")
+    try:
+        if len(token) <= 1800:
+            ticket = signing.loads(token, salt=TICKET_SALT, max_age=900)
+            if (ticket.get("actor"), ticket.get("id"), ticket.get("mode")) == (
+                str(request.user.pk),
+                booking_id,
+                "quick",
+            ):
+                if settings.HOSTAWAY_LIVE_BOOKING_ENABLED:
+                    with HostawayClient() as client:
+                        status = _correct(request, client, ticket)
+                else:
+                    status = "disabled"
+    except signing.BadSignature:
+        pass
+    except HostawayError:
+        status = "unavailable"
+    except ValidationError as error:
+        status = "invalid"
+        notices[status] = error.messages[0]
+    success = status in {"saved", "unchanged"}
+    if request.headers.get("Accept") == "application/json":
+        return JsonResponse(
+            {"saved": success, "notice": notices[status]}, status=200 if success else 409
+        )
+    (messages.success if success else messages.error)(request, notices[status])
+    return redirect(request.get_full_path())
+
+
+@transaction.non_atomic_requests
 @operations_access_required
 @never_cache
 @translation.override("ar")
-@require_http_methods(["GET"])
+@require_http_methods(["GET", "POST"])
 def workspace_detail(request, booking_id):
     if not _identifier(booking_id):
         raise Http404
+    if request.method == "POST":
+        return _quick_save(request, booking_id)
     try:
         with HostawayClient() as client:
             row = _read_current(client, booking_id)
         if not _booking_identity(row):
             raise Http404
-        booking = _decorate(request, [row])[0]
+        booking = _contact_editor(request, row, _decorate(request, [row])[0], "quick")
+        booking["source_created_date"] = (
+            created.date() if (created := _source_created_at(row)) else None
+        )
     except HostawayNotFoundError as exc:
         raise Http404 from exc
     except HostawayError:
@@ -431,10 +524,23 @@ def workspace_detail(request, booking_id):
             {"title": "إدارة الحجز", "load_error": True},
             status=503,
         )
+    navigation = _quick_navigation(request, booking_id)
     return render(
         request,
         "admin/reservations/channel_booking_detail.html",
-        {"title": "إدارة الحجز", "booking": booking},
+        {
+            "title": "إدارة الحجز",
+            "booking": booking,
+            "editor_url": request.get_full_path(),
+            "navigation": navigation,
+            "navigation_expired": bool(request.GET.get("window")) and not navigation,
+            "guest_kind_choices": AdminGuestKind.choices,
+            "stay_type_choices": STAY_CHOICES,
+            "extension_type_choices": EXTENSION_CHOICES,
+            "writes_enabled": settings.HOSTAWAY_LIVE_BOOKING_ENABLED,
+            "classification_writes_enabled": settings.HOSTAWAY_QUICK_CLASSIFICATION_WRITE_ENABLED,
+            **address_context(request),
+        },
     )
 
 

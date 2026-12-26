@@ -1,36 +1,119 @@
 {% extends "admin/base_site.html" %}
 {% load l10n presentation static %}
-{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/channel-booking-workspace.css' %}">{% endblock %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/channel-booking-workspace.css' %}"><link rel="stylesheet" href="{% static 'css/checkout-address.css' %}">{% endblock %}
+{% block extrahead %}{{ block.super }}<script src="{% static 'js/checkout-phone.js' %}" defer></script><script src="{% static 'js/checkout-address.js' %}" type="module"></script>{% endblock %}
 {% block content_title %}{% endblock %}
 {% block content %}
 <main class="lsa-channel lsa-channel--narrow" dir="rtl">
-  <header class="lsa-channel__head"><h1>إدارة الحجز</h1><a class="lsa-channel__button" href="{% url 'notifications:channel_bookings' %}">العودة إلى الحجوزات</a></header>
+  <header class="lsa-channel__head"><h1>تحرير الحجز</h1><a class="lsa-channel__button" href="{% url 'notifications:channel_bookings' %}">إدارة الحجوزات</a></header>
   {% if load_error %}<p role="alert">تعذرت قراءة تفاصيل الحجز من Hostaway الآن. أعد فتحه بعد قليل.</p>{% endif %}
   {% if booking %}
-    <article class="lsa-channel__detail" data-channel-booking-detail>
-      <section class="lsa-channel__panel lsa-channel__facts">
-        <h2>{{ booking.name|default:"حجز" }}</h2>
-        <p><bdi>#{{ booking.id|unlocalize }}</bdi> · {{ booking.source|default:"قناة غير محددة" }}</p>
-        <div class="lsa-channel__states">{% include "admin/reservations/includes/channel_booking_status.html" %}</div>
-        <dl>
-          <div><dt>العقار</dt><dd>{% if booking.property %}{{ booking.property|localized_property_name }}{% else %}{{ booking.listing_name|default:booking.listing_id }}{% endif %}</dd></div>
-          <div><dt>الإقامة · {{ booking.kind_label }}</dt><dd>{% include "admin/reservations/includes/channel_booking_dates.html" %}</dd></div>
-          <div><dt>المدفوع</dt><dd>{% for total in booking.paid_totals %}{{ total.amount|format_money:total.currency }}{% if not forloop.last %} · {% endif %}{% empty %}غير موثق في الموقع{% endfor %}</dd></div>
-        </dl>
-      </section>
-      <section class="lsa-channel__panel lsa-channel__detail-actions">
-        <h2>الإجراءات</h2>
-        <a class="lsa-channel__button lsa-channel__button--primary" href="{% url 'notifications:missing_booking_phones' %}?booking={{ booking.id|unlocalize }}">{% if booking.missing_phone %}إضافة رقم الجوال{% else %}تعديل بيانات الضيف{% endif %}</a>
-        {% if booking.can_extend %}<a class="lsa-channel__button" href="{% url 'notifications:stay_extension_sources' %}?source={{ booking.id|unlocalize }}">تمديد الحجز</a>{% endif %}
-        {% if booking.local_url %}<a class="lsa-channel__button" href="{{ booking.local_url }}">تفاصيل الحجز والدفع</a>{% endif %}
-        {% if booking.can_cancel %}
-          <a class="lsa-channel__button lsa-channel__button--danger" href="{{ booking.local_url }}#booking-cancellation">مراجعة إلغاء الحجز</a>
-        {% elif booking.cancel_url %}
-          <a class="lsa-channel__button lsa-channel__button--danger" href="{{ booking.cancel_url }}">مراجعة إلغاء الحجز</a>
-        {% elif booking.status != 'cancelled' and booking.status != 'ended' %}
-          <p class="lsa-channel__notice">راجع الحجوزات غير القابلة للإلغاء هنا في Hostaway أو في المنصة التي أُنشئ منها الحجز.</p>
-        {% endif %}
-      </section>
+    {% url 'reservations:booking_phone_format' as phone_check_url %}
+    <article class="lsa-channel__detail lsa-quick-edit" data-channel-booking-detail dir="rtl">
+      <div class="lsa-quick-edit__body">
+        <section>
+          <h2>معلومات الضيف</h2>
+          <div class="lsa-quick-edit__summary">
+            <b>{{ booking.name|default:"حجز" }}</b>
+            <span>{% for key, label in guest_kind_choices %}{% if key == booking.classification.guest_kind %}{{ label }}{% endif %}{% endfor %}{% if not booking.classification.guest_kind %}تصنيف الضيف غير محدد{% endif %}</span>
+          </div>
+        </section>
+        <section>
+          <h2>معلومات الحجز</h2>
+          <dl class="lsa-quick-edit__summary lsa-quick-edit__facts">
+            <div><dt>الحجز</dt><dd><bdi>#{{ booking.id|unlocalize }}</bdi></dd></div>
+            <div><dt>المنصة</dt><dd>{{ booking.source|default:"غير محددة" }}</dd></div>
+            <div><dt>العقار</dt><dd>{% if booking.property %}{{ booking.property|localized_property_name }}{% else %}{{ booking.listing_name|default:booking.listing_id }}{% endif %}</dd></div>
+            <div><dt>نوع الإقامة الحالي</dt><dd>{% for key, label in stay_type_choices %}{% if key == booking.classification.stay_type %}{{ label }}{% endif %}{% endfor %}{% if not booking.classification.stay_type %}غير محدد{% endif %}</dd></div>
+            <div><dt>الإقامة</dt><dd>{% include "admin/reservations/includes/channel_booking_dates.html" %}</dd></div>
+            <div><dt>الحالة</dt><dd>{{ booking.status_label }}</dd></div>
+            <div><dt>تاريخ الإنشاء</dt><dd>{% if booking.source_created_date %}{{ booking.source_created_date|localized_date }}{% else %}غير متاح{% endif %}</dd></div>
+            <div><dt>المدفوع</dt><dd>{% for total in booking.paid_totals %}{{ total.amount|format_money:total.currency }}{% if not forloop.last %} · {% endif %}{% empty %}غير موثق في الموقع{% endfor %}</dd></div>
+          </dl>
+        </section>
+        <section>
+          <h2>المعلومات القابلة للتعديل</h2>
+          {% if booking.needs_review %}<p role="status">تعذّر تأكيد حفظ سابق. راجع الحجز في Hostaway قبل أي تعديل.</p>{% endif %}
+          <form method="post" action="{{ editor_url }}" id="channel-quick-edit" data-quick-editor>
+            {% csrf_token %}
+            <input type="hidden" name="ticket" value="{{ booking.ticket }}">
+            <div class="lsa-quick-edit__columns">
+              <div {% if booking.missing_phone %}class="lsa-quick-edit__missing"{% endif %}>
+                {% if booking.missing_phone %}<small>رقم الجوال ناقص</small>{% endif %}
+                {% include "reservations/_booking_phone.html" with phone_form=booking.phone_form phone_field=booking.phone_form.phone %}
+                {% for field in booking.fields %}{% if field.key == "guestEmail" %}
+                  <label>{{ field.label }}<input name="{{ field.key }}" value="{{ field.value }}" maxlength="{{ field.limit|unlocalize }}" type="email" dir="ltr"></label>
+                {% endif %}{% endfor %}
+                <details><summary>تعديل الاسم</summary>
+                  {% for field in booking.fields %}{% if field.key == "guestFirstName" or field.key == "guestLastName" %}
+                    <label>{{ field.label }}<input name="{{ field.key }}" value="{{ field.value }}" maxlength="{{ field.limit|unlocalize }}"></label>
+                  {% endif %}{% endfor %}
+                </details>
+                <details><summary>تعديل العنوان والدولة</summary>
+                  {% include "reservations/_address_places.html" with address_guest=True %}
+                  {% for field in booking.fields %}{% if field.key != "guestEmail" and field.key != "guestFirstName" and field.key != "guestLastName" %}
+                    <label>{{ field.label }}<input name="{{ field.key }}" value="{{ field.value }}" maxlength="{{ field.limit|unlocalize }}"{% if field.key == "guestCountry" %} dir="ltr" placeholder="SA"{% endif %}></label>
+                  {% endif %}{% endfor %}
+                </details>
+              </div>
+              <div class="lsa-quick-edit__summary lsa-quick-edit__classes">
+                <h3>التصنيفات في <bdi>Host note</bdi></h3>
+                {% if not classification_writes_enabled %}<p role="status">حفظ التصنيفات معلّق لحين التحقق من أثر تحديث Hostaway على رسائل الضيوف.</p>{% endif %}
+                {% if booking.classification.conflict %}<p role="status">يوجد تصنيف متعارض في الملاحظة. راجع القيم قبل الحفظ.</p>{% endif %}
+                {% if not booking.classification.readable %}<p role="status">ملاحظة Hostaway غير متاحة للتحقق.</p>{% endif %}
+                <fieldset class="lsa-quick-edit__choices"><legend>نوع الضيف</legend>
+                  {% for key, label in guest_kind_choices %}<label><input type="radio" name="guest_kind" value="{{ key }}" data-classification{% if key == booking.classification.guest_kind %} checked{% endif %}{% if not classification_writes_enabled %} disabled{% endif %}><span>{{ label }}</span></label>{% endfor %}
+                </fieldset>
+                <fieldset class="lsa-quick-edit__choices"><legend>تصنيف الإقامة</legend>
+                  {% for key, label in stay_type_choices %}<label><input type="radio" name="stay_type" value="{{ key }}" data-classification{% if key == booking.classification.stay_type %} checked{% endif %}{% if not classification_writes_enabled %} disabled{% endif %}><span>{{ label }}</span></label>{% endfor %}
+                </fieldset>
+                <label>تصنيف التمديد
+                  <select name="extension_type" data-classification{% if not classification_writes_enabled %} disabled{% endif %}>
+                    <option value="">غير محدد</option>
+                    {% for key, label in extension_type_choices %}<option value="{{ key }}"{% if key == booking.classification.extension_type %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                  </select>
+                </label>
+                <label>مرجع الحجز الأصلي للتمديد
+                  <input name="extension_parent" value="{{ booking.classification.extension_parent }}" inputmode="numeric" maxlength="19" dir="ltr" data-classification{% if not classification_writes_enabled %} disabled{% endif %}>
+                </label>
+                <small>هذه تصنيفات للعرض والتقارير. تغيير الإقامة فعليًا يتطلب مراجعة التوفر والسعر في مسار تعديل الحجز.</small>
+              </div>
+            </div>
+          </form>
+        </section>
+        <details class="lsa-quick-edit__actions">
+          <summary>إجراءات الحجز</summary>
+          {% if booking.can_extend %}<a class="lsa-channel__button" href="{% url 'notifications:stay_extension_sources' %}?source={{ booking.id|unlocalize }}">تمديد الحجز</a>{% endif %}
+          {% if booking.local_url %}<a class="lsa-channel__button" href="{{ booking.local_url }}">تفاصيل الحجز والدفع</a>{% endif %}
+          {% if booking.can_cancel or booking.cancel_url %}<a class="lsa-channel__button lsa-channel__button--danger" href="{% firstof booking.cancel_url booking.local_url %}{% if booking.can_cancel and not booking.cancel_url %}#booking-cancellation{% endif %}">مراجعة إلغاء الحجز</a>{% endif %}
+        </details>
+      </div>
+      <footer class="lsa-quick-edit__footer">
+        <p data-quick-notice role="status" hidden></p>
+        <div data-quick-confirm hidden>
+          <b>تعديلات غير محفوظة</b>
+          <p>هل تريد حفظ التعديلات قبل المتابعة؟</p>
+          <div>
+            <button type="button" class="lsa-channel__button lsa-channel__button--primary" data-quick-choice="save">حفظ ومتابعة</button>
+            <button type="button" class="lsa-channel__button" data-quick-choice="discard">تجاهل ومتابعة</button>
+            <button type="button" class="lsa-channel__button" data-quick-choice="stay">البقاء في الحجز</button>
+          </div>
+        </div>
+        <div class="lsa-quick-edit__buttons">
+          {% if writes_enabled and not booking.needs_review %}<button type="submit" form="channel-quick-edit" class="lsa-channel__button lsa-channel__button--primary">مراجعة وحفظ</button>{% endif %}
+          <a class="lsa-channel__button" href="{% url 'notifications:channel_bookings' %}" data-quick-close>إغلاق</a>
+        </div>
+        <nav class="lsa-quick-edit__nav" aria-label="التنقل بين الحجوزات">
+          {% if navigation.sort_label %}
+            <small>{{ navigation.sort_label }}</small>
+            <div>
+              {% if navigation.previous_url %}<a class="lsa-channel__button" href="{{ navigation.previous_url }}" data-channel-booking-open>السابق <span aria-hidden="true">⟶</span></a>{% else %}<button type="button" class="lsa-channel__button" disabled>السابق</button>{% endif %}
+              {% if navigation.next_url %}<a class="lsa-channel__button" href="{{ navigation.next_url }}" data-channel-booking-open>التالي <span aria-hidden="true">⟵</span></a>{% else %}<button type="button" class="lsa-channel__button" disabled>التالي</button>{% endif %}
+            </div>
+          {% elif navigation_expired %}<small>انتهت صلاحية قائمة التنقل. أعد البحث في قائمة الحجوزات.</small>
+          {% else %}<small>اختر الترتيب حسب تاريخ الإنشاء للتنقل بين النتائج.</small>{% endif %}
+        </nav>
+      </footer>
     </article>
   {% endif %}
 </main>
