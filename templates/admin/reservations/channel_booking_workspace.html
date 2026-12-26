@@ -12,7 +12,7 @@
   </header>
   <nav class="lsa-channel__tabs" aria-label="تصنيف الحجوزات">
     {% for key, label in panels.items %}
-      <a href="{{ workspace_url }}?view={{ key }}" {% if active_view == key %}aria-current="page"{% endif %}>{% if key == 'active' %}<span class="lsa-channel__tab-icon" aria-hidden="true">✓</span>{% endif %}{{ label }}</a>
+      <a href="{{ workspace_url }}?view={{ key }}{% if filters.sort %}&amp;sort={{ filters.sort }}{% endif %}" {% if active_view == key %}aria-current="page"{% endif %}>{% if key == 'active' %}<span class="lsa-channel__tab-icon" aria-hidden="true">✓</span>{% endif %}{{ label }}</a>
     {% endfor %}
   </nav>
   <section class="lsa-channel__panel lsa-channel__filters" aria-label="البحث وتصفية الحجوزات">
@@ -26,7 +26,7 @@
         </label>
         <button class="lsa-channel__button lsa-channel__button--primary" type="submit">بحث</button>
       </div>
-      {{ form.non_field_errors }}{{ form.query.errors }}{{ form.listing.errors }}{{ form.channel.errors }}
+      {{ form.non_field_errors }}{{ form.query.errors }}{{ form.listing.errors }}{{ form.channel.errors }}{{ form.sort.errors }}
       <div class="lsa-channel__filter-fields">
         <label>الحالة {{ form.status }}</label>
         <label>نوع الحجز {{ form.stay_kind }}</label>
@@ -41,6 +41,7 @@
           {% endfor %}
           </select>
         </label>
+        <label class="lsa-channel__sort">{{ form.sort.label }} {{ form.sort }}</label>
       </div>
     </form>
   </section>
@@ -54,8 +55,11 @@
         {% for booking in bookings %}
         <li class="lsa-channel__row">
           <div class="lsa-channel__guest"><strong>{{ booking.name|default:"حجز" }}</strong><small><bdi>#{{ booking.id|unlocalize }}</bdi></small></div>
-          <div class="lsa-channel__property"><strong>{% if booking.property %}{{ booking.property|localized_property_name }}{% else %}{{ booking.listing_name|default:booking.listing_id }}{% endif %}</strong><small>{{ booking.source|default:"قناة غير محددة" }} · {{ booking.kind_label }}</small></div>
-          <div class="lsa-channel__stay">{% include "admin/reservations/includes/channel_booking_dates.html" %}</div>
+          <div class="lsa-channel__property"><strong>{% if booking.property %}{{ booking.property|localized_property_name }}{% else %}{{ booking.property_name|default:booking.listing_name|default:booking.listing_id }}{% endif %}</strong><small>{{ booking.source|default:"قناة غير محددة" }} · {{ booking.kind_label }}</small></div>
+          <div class="lsa-channel__stay">
+            {% include "admin/reservations/includes/channel_booking_dates.html" %}
+            {% if filters.sort %}<small>{% if booking.source_created_date %}أُنشئ في {{ booking.source_created_date|localized_date }}{% else %}تاريخ الإنشاء غير متاح{% endif %}</small>{% endif %}
+          </div>
           <div class="lsa-channel__states">{% include "admin/reservations/includes/channel_booking_status.html" %}</div>
           <div class="lsa-channel__money">{% for total in booking.paid_totals %}<strong>{{ total.amount|format_money:total.currency }}</strong>{% empty %}<small>غير موثق في الموقع</small>{% endfor %}</div>
           <a class="lsa-channel__button lsa-channel__row-action" data-channel-booking-open href="{% url 'notifications:channel_booking_detail' booking.id %}">فتح <span aria-hidden="true">‹</span><span class="visually-hidden"> الحجز {{ booking.id|unlocalize }}</span></a>
@@ -77,6 +81,7 @@
         <input type="hidden" name="channel" value="{{ filters.channel|default:'' }}">
         <input type="hidden" name="listing" value="{{ filters.listing|default_if_none:''|unlocalize }}">
         <input type="hidden" name="stay_kind" value="{{ filters.stay_kind|default:'' }}">
+        <input type="hidden" name="sort" value="{{ filters.sort|default:'' }}">
         <button class="lsa-channel__button" type="submit">الصفحة التالية</button>
       </form>
     {% endif %}
