@@ -20,6 +20,7 @@
     <p><b>سعر Hostaway عند الفحص:</b> {{ draft.system_total_price|format_money:draft.currency }}</p>
     <p><b>فحص التوفر:</b> <span dir="ltr">{{ draft.availability_checked_at }}</span></p>
     <p><b>صلاحية السعر:</b> <span dir="ltr">{{ draft.expires_at }}</span></p>
+    {% if draft.admin_guest_kind %}<p><b>نوع الضيف</b> {{ draft.get_admin_guest_kind_display }}</p>{% endif %}
     {% if draft.guest_language %}<p><b>لغة الضيف:</b> {{ draft.get_guest_language_display }}</p>{% endif %}
     {% if draft.billing_address %}<p><b>عنوان الضيف:</b> {{ draft.billing_address.billing_street1 }} · {{ draft.billing_address.billing_city }} · {{ draft.billing_address.billing_state }} · {{ draft.billing_address.billing_postcode }} · {{ draft.billing_address.billing_country }}</p>{% endif %}
     {% if draft.status == "quoted" or draft.status == "ready_for_payment" %}

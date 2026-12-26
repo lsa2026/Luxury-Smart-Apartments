@@ -15,6 +15,7 @@ from django.utils import timezone, translation
 
 from apps.accounts.access import operations_access_required
 from apps.core.attribution_forms import AttributionInputForm
+from apps.core.booking_guest_kind import admin_guest_kind_field
 from apps.core.phone_numbers import InvalidPhoneNumber
 from apps.integrations.hostaway.client import HostawayClient
 from apps.integrations.hostaway.exceptions import HostawayError
@@ -211,7 +212,10 @@ class MorningStayForm(AttributionInputForm):
     def __init__(self, *args, **kwargs):
         self.require_address = kwargs.pop("require_address", False)
         self.stay = kwargs.pop("stay", None)
+        require_guest_kind = kwargs.pop("require_guest_kind", False)
         super().__init__(*args, **kwargs)
+        if require_guest_kind:
+            self.fields["admin_guest_kind"] = admin_guest_kind_field()
         with translation.override("ar"):
             shared_phone = GuestDetailsForm()
             self.fields["guest_email"] = MorningBillingFields(customer=True).fields["guest_email"]
@@ -406,7 +410,7 @@ def morning_list(request):
 def morning_create(request):
     if request.method not in {"GET", "POST"}:
         return HttpResponseNotAllowed(["GET", "POST"])
-    form = MorningStayForm(request.POST or None, require_address=True)
+    form = MorningStayForm(request.POST or None, require_address=True, require_guest_kind=True)
     if request.method == "GET":
         from .booking_workspace import seed_availability
 
@@ -434,6 +438,7 @@ def morning_create(request):
                 billing_address=data.get("billing_address"),
                 allow_started=True,
                 hostaway_first=True,
+                admin_guest_kind=data["admin_guest_kind"],
                 attribution_reference=data.get("attribution_reference", ""),
                 attribution_staff_source=data.get("attribution_staff_source") or "unknown",
             )

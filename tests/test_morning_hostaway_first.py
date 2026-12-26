@@ -158,6 +158,7 @@ def test_create_screen_requires_address_and_manager_confirmation_before_remote_i
     page = client.get(url)
     assert page.context["form"].fields["billing_city"].required
     assert page.context["form"].fields["confirm_hostaway"].required
+    assert page.context["form"].fields["admin_guest_kind"].required
     with patch("apps.reservations.morning_views.create_stay") as create:
         assert client.post(url, {}).status_code == 200
         create.assert_not_called()
@@ -165,6 +166,8 @@ def test_create_screen_requires_address_and_manager_confirmation_before_remote_i
 
 def test_create_view_confirms_in_hostaway_before_any_payment_or_direct_guest_send():
     stay, remote, _ = unpaid()
+    stay.admin_guest_kind = "KNOWN"
+    stay.save(update_fields=["admin_guest_kind"])
     client = Client()
     client.force_login(stay.created_by)
     data = dict(
@@ -177,6 +180,7 @@ def test_create_view_confirms_in_hostaway_before_any_payment_or_direct_guest_sen
         guest_phone=stay.guest_phone,
         guest_email=stay.guest_email,
         guest_language=stay.guest_language,
+        admin_guest_kind="KNOWN",
         guests=stay.guests,
         amount_sar=stay.amount_sar,
         confirm_hostaway="on",
@@ -194,6 +198,11 @@ def test_create_view_confirms_in_hostaway_before_any_payment_or_direct_guest_sen
         messages.assert_not_called()
     assert remote.create_reservation_with_price_details.call_count == 1
     stay.refresh_from_db()
+    dto = remote.create_reservation_with_price_details.call_args.args[0]
+    note = dto.to_payload()["hostNote"]
+    assert dto.provider == "LSA_MorningStay"
+    assert note.startswith(f"MorningStay {stay.pk}; ")
+    assert note.endswith("\nGUEST01:KNOWN")
     assert booking_state(stay)["state"] == "confirmed"
     assert stay.communication_events.count() == 1
     assert not stay.paid_at

@@ -65,8 +65,18 @@ const { pathToFileURL } = require("node:url");
             await page.waitForFunction(() => document.querySelector("[data-guest-check-result]").textContent.includes("ضيف عائد"));
             assert.equal(await page.evaluate(() => window.syntheticSubmits), 0, "Check button must never create a booking");
             assert.equal(await page.evaluate(() => window.syntheticLookups), 1);
-            await form.locator('button[type="submit"]').click();
-            assert.equal(await page.evaluate(() => window.syntheticSubmits), 1, "Full valid form can submit after country correction");
+            const guestKind = form.locator('[name="admin_guest_kind"]');
+            assert.deepEqual(
+                await guestKind.locator("option").evaluateAll(options => options.map(option => option.value)),
+                ["", "RETURNING", "KNOWN", "NEW"],
+            );
+            assert.equal(await guestKind.inputValue(), "", "Guest history must not choose a type for the manager");
+            const submit = form.locator('button[type="submit"]');
+            await submit.click();
+            assert.equal(await page.evaluate(() => window.syntheticSubmits), 0, "Guest type must be selected");
+            await guestKind.selectOption("KNOWN");
+            await submit.click();
+            assert.equal(await page.evaluate(() => window.syntheticSubmits), 1, "The completed form can submit");
             await page.screenshot({path: path.join(output, `unified-phone-${width}.png`), fullPage: true});
             const overflow = await page.evaluate(() => [...document.querySelectorAll("body *")].map(el => {
                 const r = el.getBoundingClientRect();

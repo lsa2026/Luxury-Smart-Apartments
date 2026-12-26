@@ -47,10 +47,12 @@ def identity():
     }
 
 
-@pytest.mark.parametrize("extension", ["", "EXT01:11111111-1111-4111-8111-111111111111"])
-def test_real_client_accepts_exact_identity_and_extension_wire(extension, settings):
+@pytest.mark.parametrize(
+    "note", ["", "EXT01:11111111-1111-4111-8111-111111111111", "GUEST01:KNOWN"]
+)
+def test_real_client_preserves_existing_markers_and_accepts_guest_kind(note, settings):
     settings.HOSTAWAY_LIVE_BOOKING_ENABLED = True
-    dto = replace(client_request(), host_note=append_marker(extension, identity()))
+    dto = replace(client_request(), host_note=append_marker(note, identity()))
     posts = []
 
     def provider(request):
@@ -71,6 +73,9 @@ def test_real_client_accepts_exact_identity_and_extension_wire(extension, settin
     [
         "arbitrary guest note",
         "ADS01:v1:bad",
+        "GUEST01:OTHER",
+        "GUEST01:NEW\nGUEST01:KNOWN",
+        "GUEST01:NEW\nplain text",
         "\n" + append_marker("", identity()),
         append_marker("", identity()) + "\n" + append_marker("", identity()),
         append_marker("EXT01:invalid", identity()),

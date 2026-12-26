@@ -15,6 +15,8 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import pgettext_lazy
 
+from apps.core.booking_guest_kind import AdminGuestKind
+
 from .guest_file_models import (  # noqa: F401
     AdminGuestAnchor,
     AdminGuestFile,
@@ -250,6 +252,9 @@ class ManualBookingDraft(models.Model):
     guest_last_name = models.CharField(max_length=100, blank=True)
     guest_email = models.EmailField(max_length=254, blank=True)
     guest_phone = models.CharField(max_length=32, blank=True)
+    admin_guest_kind = models.CharField(
+        max_length=9, choices=AdminGuestKind.choices, blank=True, default="", db_default=""
+    )
     # Legacy drafts stay unspecified; no previous reservation is reclassified.
     guest_language = models.CharField(
         max_length=2,

@@ -291,6 +291,8 @@ def finalize_manual_booking_draft(
         draft.guest_email = str(guest_data["guest_email"])
         draft.guest_phone = str(guest_data["guest_phone"])
         draft.guest_language = str(guest_data.get("guest_language") or "ar")
+        if not extension and draft.sama_request_id is None and "admin_guest_kind" in guest_data:
+            draft.admin_guest_kind = guest_data["admin_guest_kind"]
         draft.special_requests = ""
         draft.final_total_price = final_total
         draft.payment_amount_sar = payment_amount_sar

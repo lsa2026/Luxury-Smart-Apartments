@@ -194,6 +194,48 @@ def test_quote_capability_binds_unit_hours_and_guests(rig):
         reviewed_quote({**data, "quote_token": "bad"})
 
 
+def test_admin_guest_kind_is_required_and_preserved_in_day_use_note(
+    rig, settings, client, monkeypatch
+):
+    settings.DAY_USE08_ENABLED = True
+    client.force_login(rig.actor)
+    pricing = verify_window(rig.p, rig.start, rig.end, client=rig.remote)["pricing"]
+    data = {
+        "request_id": rig.values["request_id"],
+        "property": rig.p.pk,
+        "date": rig.day.isoformat(),
+        "start_time": "09:00",
+        "end_time": "20:00",
+        "guest_name": rig.values["guest_name"],
+        "guest_phone": rig.values["guest_phone"],
+        "guest_email": rig.values["guest_email"],
+        "guests": 1,
+        "quote_token": quote_token(rig.p, rig.start, rig.end, 1, pricing),
+        "confirm_hostaway": "on",
+        **billing(),
+    }
+    monkeypatch.setattr(
+        "apps.reservations.day_use_views.create_stay",
+        lambda **values: create_stay(**values, client=rig.remote),
+    )
+    booking = Mock()
+    monkeypatch.setattr("apps.reservations.day_use_views.record_in_hostaway", booking)
+    url = reverse("notifications:day_use_create")
+    response = client.post(url, data)
+    assert "admin_guest_kind" in response.context["form"].errors
+    booking.assert_not_called()
+    response = client.post(url, data | {"admin_guest_kind": "NEW"})
+    assert response.status_code == 302
+    s = DayUseStay.objects.get(request_id=data["request_id"])
+    assert s.admin_guest_kind == "NEW"
+    assert booking.call_args.kwargs["stay_id"] == s.pk
+    dto = hostaway._request(s)
+    assert dto.provider == "LSA_DayUse"
+    note = dto.to_payload()["hostNote"]
+    assert note.startswith(f"DU08:{s.pk}; ")
+    assert note.endswith("\nGUEST01:NEW")
+
+
 def test_no_ownership_ack_means_no_hostaway_post(rig, settings, monkeypatch):
     s = stay(rig)
     settings.DAY_USE08_ENABLED = True

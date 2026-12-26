@@ -48,6 +48,7 @@ def guest_fields(draft, language="ar"):
         "guest_email": "guest@example.invalid",
         "guest_phone": "+966501234567",
         "guest_language": language,
+        "admin_guest_kind": "NEW",
         "final_total_price": draft.final_total_price,
         "billing_street1": "King Road 10",
         "billing_city": "Riyadh",
@@ -78,14 +79,18 @@ def test_arabic_admin_selection_reaches_hostaway_without_a_payment(language):
     draft = make_draft()
     client = Client()
     client.force_login(draft.created_by)
+    guest_kind = {"ar": "RETURNING", "en": "KNOWN", "fr": "NEW"}[language]
+    url = reverse("notifications:manual_booking_detail", args=[draft.pk])
+    data = guest_fields(draft, language)
     with override("ar"):
-        response = client.post(
-            reverse("notifications:manual_booking_detail", args=[draft.pk]),
-            guest_fields(draft, language),
-        )
+        for invalid_kind in ("", "OTHER"):
+            response = client.post(url, data | {"admin_guest_kind": invalid_kind})
+            assert "admin_guest_kind" in response.context["form"].errors
+        response = client.post(url, data | {"admin_guest_kind": guest_kind})
     assert response.status_code == 302
     draft.refresh_from_db()
     assert draft.guest_language == language
+    assert draft.admin_guest_kind == guest_kind
     assert draft.status == ManualBookingDraft.Status.READY_FOR_PAYMENT
     assert not Reservation.objects.exists()
 
@@ -96,6 +101,7 @@ def test_arabic_admin_selection_reaches_hostaway_without_a_payment(language):
     result = create_manual_booking_in_hostaway(draft_id=draft.pk, booking_service=service)
     assert result.code == "created"
     assert provider.payloads[0]["guestLocale"] == language
+    assert provider.payloads[0]["hostNote"] == f"GUEST01:{guest_kind}"
     intent = BookingIntent.objects.get()
     assert intent.language == language
     assert intent.total_price == draft.final_total_price

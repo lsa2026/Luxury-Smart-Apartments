@@ -9,6 +9,8 @@ from typing import Any
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from apps.core.booking_guest_kind import GUEST_KIND_NOTE_PATTERN
+
 from .availability_validators import PriceComponent
 from .exceptions import HostawayResponseError
 
@@ -142,7 +144,10 @@ class HostawayReservationCreateRequest:
         if self.host_note:
             extension = r"EXT01:[0-9a-f-]{36}"
             identity = r"ADS01:v1:[0-9a-f]{64}:[0-9a-f]{40}"
-            if not re.fullmatch(rf"(?:{extension}(?:\n{identity})?|{identity})", self.host_note):
+            note_pattern = (
+                rf"(?:(?:{extension}|{GUEST_KIND_NOTE_PATTERN})(?:\n{identity})?|{identity})"
+            )
+            if not re.fullmatch(note_pattern, self.host_note):
                 raise ValueError("extension_marker_invalid")
             payload["hostNote"] = self.host_note
         return payload
