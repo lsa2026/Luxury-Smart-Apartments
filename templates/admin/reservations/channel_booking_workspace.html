@@ -91,6 +91,7 @@
     <a href="{% url 'notifications:booking_list' %}?local=1">سجل عمليات الموقع</a>
     {% if loyalty_ui_enabled %}<a href="{% url 'loyalty:admin' %}">إدارة برنامج الولاء</a>{% endif %}
   </footer>
+  {{ navigation_filters|json_script:"channel-navigation-filters" }}
   <dialog class="lsa-channel__drawer" data-channel-booking-dialog aria-labelledby="channel-booking-drawer-title">
     <header><h2 id="channel-booking-drawer-title">تحرير الحجز</h2><button type="button" data-channel-booking-close aria-label="إغلاق">×</button></header>
     <div data-channel-booking-content></div>

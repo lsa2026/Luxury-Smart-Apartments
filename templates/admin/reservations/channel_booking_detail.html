@@ -110,8 +110,14 @@
               {% if navigation.previous_url %}<a class="lsa-channel__button" href="{{ navigation.previous_url }}" data-channel-booking-open>السابق <span aria-hidden="true">⟶</span></a>{% else %}<button type="button" class="lsa-channel__button" disabled>السابق</button>{% endif %}
               {% if navigation.next_url %}<a class="lsa-channel__button" href="{{ navigation.next_url }}" data-channel-booking-open>التالي <span aria-hidden="true">⟵</span></a>{% else %}<button type="button" class="lsa-channel__button" disabled>التالي</button>{% endif %}
             </div>
-          {% elif navigation_expired %}<small>انتهت صلاحية قائمة التنقل. أعد البحث في قائمة الحجوزات.</small>
-          {% else %}<small>اختر الترتيب حسب تاريخ الإنشاء للتنقل بين النتائج.</small>{% endif %}
+          {% else %}
+            <small>التنقل حسب تاريخ إنشاء الحجز</small>
+            <div class="lsa-quick-edit__lazy-nav">
+              <button type="button" class="lsa-channel__button" data-quick-build="previous">السابق <span aria-hidden="true">⟶</span></button>
+              <button type="button" class="lsa-channel__button" data-quick-build="next">التالي <span aria-hidden="true">⟵</span></button>
+            </div>
+            <a class="lsa-quick-edit__sorted-list" href="{% url 'notifications:channel_bookings' %}?sort=created_desc">عرض الحجوزات من الأحدث</a>
+          {% endif %}
         </nav>
       </footer>
     </article>

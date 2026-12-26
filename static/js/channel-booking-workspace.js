@@ -28,7 +28,7 @@
   const drawer = document.querySelector("[data-channel-booking-dialog]");
   if (!drawer || typeof drawer.showModal !== "function") return;
   const panel = drawer.querySelector("[data-channel-booking-content]");
-  let active, opener, initial, busy = false, pendingAction;
+  let active, opener, initial, busy = false, pendingAction, navigationRequest;
   const editor = () => panel.querySelector("[data-quick-editor]");
   const values = form => new URLSearchParams(new FormData(form)).toString();
   const hasChanges = () => editor() && values(editor()) !== initial;
@@ -59,6 +59,7 @@
   });
   drawer.addEventListener("close", () => {
     active?.abort();
+    navigationRequest?.abort();
     panel.replaceChildren();
     pendingAction = null;
     opener?.focus();
@@ -66,6 +67,7 @@
   async function openEditor(url, notice = "") {
     pendingAction = null;
     active?.abort();
+    navigationRequest?.abort();
     const loading = new AbortController();
     active = loading;
     const status = document.createElement("p");
@@ -114,6 +116,43 @@
       busy = false;
     }
   }
+  async function navigateByCreation(direction) {
+    if (navigationRequest) return;
+    const form = editor();
+    const filters = document.getElementById("channel-navigation-filters");
+    if (!form || !filters) return;
+    const controller = new AbortController();
+    navigationRequest = controller;
+    const before = values(form);
+    report("جارٍ ترتيب نتائج البحث حسب تاريخ إنشاء الحجز…");
+    try {
+      const data = new FormData();
+      for (const [key, value] of Object.entries(JSON.parse(filters.textContent) || {})) {
+        if (value !== null) data.set(key, value);
+      }
+      data.set("csrfmiddlewaretoken", form.elements.csrfmiddlewaretoken.value);
+      data.set("action", "navigation");
+      const response = await fetch(form.action, {
+        method: "POST", body: data, signal: controller.signal, cache: "no-store",
+        headers: {Accept: "application/json"},
+      });
+      const result = await response.json();
+      if (controller.signal.aborted || editor() !== form) return;
+      if (!response.ok) {
+        report(result.notice || "تعذّر ترتيب النتائج.");
+        return;
+      }
+      const target = result[direction + "_url"];
+      const boundary = direction === "next" ? "هذا آخر حجز في النتائج." : "هذا أول حجز في النتائج.";
+      const go = () => openEditor(target || result.current_url, target ? "" : boundary);
+      if (values(form) === before) go();
+      else leave(go);
+    } catch (_) {
+      if (!controller.signal.aborted) report("تعذّر ترتيب النتائج. حاول مرة أخرى.");
+    } finally {
+      if (navigationRequest === controller) navigationRequest = null;
+    }
+  }
   drawer.addEventListener("submit", event => {
     if (event.target !== editor()) return;
     event.preventDefault();
@@ -123,6 +162,11 @@
     if (!busy) report(hasChanges() ? "لديك تعديلات غير محفوظة." : "");
   });
   drawer.addEventListener("click", event => {
+    const navigation = event.target.closest("[data-quick-build]");
+    if (navigation) {
+      leave(() => navigateByCreation(navigation.dataset.quickBuild));
+      return;
+    }
     const choice = event.target.closest("[data-quick-choice]");
     if (choice) {
       const action = pendingAction;

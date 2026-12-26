@@ -81,6 +81,7 @@ SORT_OPTIONS = {
 }
 SORT_TTL = 600
 NAV_SALT = "operations.booking-quick-navigation.v1"
+WORKSPACE_FILTERS = ("query", "view", "status", "channel", "listing", "stay_kind", "sort")
 SORT_DISPLAY_FIELDS = (
     "id",
     "name",
@@ -374,19 +375,9 @@ def _sorted_page(request, values, identity, cursor):
     return rows[offset:end], [key, end] if more else None, navigation
 
 
-def _quick_navigation(request, booking_id):
-    token = request.GET.get("window", "")
-    if not token or len(token) > 512:
-        return {}
-    try:
-        identity, key, direction = signing.loads(token, salt=NAV_SALT, max_age=SORT_TTL)
-        if identity[0] != str(request.user.pk) or direction not in SORT_OPTIONS:
-            return {}
-        rows = cache.get(_sort_cache_key(identity, key)) or []
-        ids = [item["id"] for item in rows]
-        index = ids.index(booking_id)
-    except (signing.BadSignature, RedisError, ValueError, TypeError, IndexError):
-        return {}
+def _navigation_links(rows, booking_id, token, direction):
+    ids = [item["id"] for item in rows]
+    index = ids.index(booking_id)
 
     def link(target):
         return (
@@ -397,9 +388,48 @@ def _quick_navigation(request, booking_id):
 
     return {
         "sort_label": SORT_OPTIONS[direction],
+        "current_url": link(booking_id),
         "previous_url": link(ids[index - 1]) if index else "",
         "next_url": link(ids[index + 1]) if index + 1 < len(ids) else "",
     }
+
+
+def _quick_navigation(request, booking_id):
+    token = request.GET.get("window", "")
+    if not token or len(token) > 512:
+        return {}
+    try:
+        identity, key, direction = signing.loads(token, salt=NAV_SALT, max_age=SORT_TTL)
+        if identity[0] != str(request.user.pk) or direction not in SORT_OPTIONS:
+            return {}
+        rows = cache.get(_sort_cache_key(identity, key)) or []
+        return _navigation_links(rows, booking_id, token, direction)
+    except (signing.BadSignature, RedisError, ValueError, TypeError, IndexError):
+        return {}
+
+
+def _start_quick_navigation(request, booking_id):
+    data = {key: request.POST.get(key, "") for key in WORKSPACE_FILTERS}
+    form = WorkspaceFilters({**data, "kind": "auto", "sort": data["sort"] or "created_desc"})
+    if not form.is_valid():
+        return JsonResponse({"notice": "تعذّر قراءة فلاتر البحث."}, status=400)
+    values = form.cleaned_data
+    identity = [str(request.user.pk), _filter_identity(values)]
+    direction = values["sort"]
+    key = uuid4().hex
+    token = signing.dumps([identity, key, direction], salt=NAV_SALT)
+    try:
+        rows = _created_order(request, {**values, "view": values["view"] or "all"})
+        links = _navigation_links(rows, booking_id, token, direction)
+        cache.set(_sort_cache_key(identity, key), rows, SORT_TTL)
+    except ValueError:
+        return JsonResponse({"notice": "الحجز لم يعد ضمن النتائج المطابقة. أعد البحث."}, status=409)
+    except (HostawayError, RedisError):
+        return JsonResponse(
+            {"notice": "تعذّر تحميل ترتيب الحجوزات من Hostaway. حاول مرة أخرى."},
+            status=503,
+        )
+    return JsonResponse(links)
 
 
 @operations_access_required
@@ -425,6 +455,7 @@ def workspace(request):
         values = form.cleaned_data
         requested_view = values["view"] or "all"
         context.update(active_view=requested_view, filters=values)
+        context["navigation_filters"] = {key: values[key] for key in WORKSPACE_FILTERS}
         current_identity = [str(request.user.pk), _filter_identity(values)]
         try:
             cursor = data.get("cursor")
@@ -505,6 +536,8 @@ def workspace_detail(request, booking_id):
     if not _identifier(booking_id):
         raise Http404
     if request.method == "POST":
+        if request.POST.get("action") == "navigation":
+            return _start_quick_navigation(request, booking_id)
         return _quick_save(request, booking_id)
     try:
         with HostawayClient() as client:
@@ -533,7 +566,6 @@ def workspace_detail(request, booking_id):
             "booking": booking,
             "editor_url": request.get_full_path(),
             "navigation": navigation,
-            "navigation_expired": bool(request.GET.get("window")) and not navigation,
             "guest_kind_choices": AdminGuestKind.choices,
             "stay_type_choices": STAY_CHOICES,
             "extension_type_choices": EXTENSION_CHOICES,
