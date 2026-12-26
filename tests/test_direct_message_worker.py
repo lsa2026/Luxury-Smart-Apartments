@@ -23,7 +23,9 @@ KEY = "a" * 64
 fresh = source_tests.fresh
 
 
-def test_n8n_commit_callback_before_response_and_duplicate_worker(fresh, direct_enabled):  # noqa: F811
+@pytest.mark.parametrize("bounded", [False, True])
+def test_callback_before_response_and_duplicate_worker(fresh, direct_enabled, settings, bounded):  # noqa: F811
+    settings.DIRECT_MESSAGE_BOUNDED_RELAY_ENABLED = bounded
     _, request = fresh
     row = journal(request)
     value = observed(snapshot(business_id=str(row.pk)), "sent", 1796342400)
@@ -56,7 +58,9 @@ def test_n8n_commit_callback_before_response_and_duplicate_worker(fresh, direct_
     assert delivery.status == "sent" and delivery.sent_at is not None
 
 
-def test_timeout_reconciles_status_only_same_business(fresh, direct_enabled):  # noqa: F811
+@pytest.mark.parametrize("bounded", [False, True])
+def test_timeout_reconciles_status_only_same_business(fresh, direct_enabled, settings, bounded):  # noqa: F811
+    settings.DIRECT_MESSAGE_BOUNDED_RELAY_ENABLED = bounded
     _, request = fresh
     row = journal(request)
     calls = []

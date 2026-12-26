@@ -29,6 +29,8 @@ class WebsiteMessageRelay(models.Model):
     not_before = models.DateTimeField()
     expires_at = models.DateTimeField()
     state = models.CharField(max_length=16, default="pending")
+    next_forward_at = models.DateTimeField(null=True, editable=False)
+    forward_deferrals = models.PositiveSmallIntegerField(default=0, db_default=0, editable=False)
     status_check_count = models.PositiveSmallIntegerField(default=0, db_default=0, editable=False)
     next_status_check_at = models.DateTimeField(null=True, editable=False)
     request_id = models.CharField(max_length=128, blank=True)

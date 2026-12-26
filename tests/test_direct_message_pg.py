@@ -4,7 +4,7 @@ from threading import Event
 from unittest.mock import patch
 
 import pytest
-from django.db import close_old_connections, connection, connections
+from django.db import close_old_connections, connection, connections, transaction
 from django.utils import timezone
 
 from apps.notifications import direct_message_status as status
@@ -19,11 +19,13 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.mark.parametrize("targeted", [False, True])
-def test_parallel_worker_does_not_check_or_repeat_in_flight_submission(settings, targeted):
+@pytest.mark.parametrize("bounded", [False, True])
+def test_parallel_worker_does_not_check_or_repeat_in_flight_submission(settings, targeted, bounded):
     if connection.vendor != "postgresql":
         pytest.skip("Requires real PostgreSQL locks and independent connections")
     settings.N8N_WEBSITE_MESSAGE_KEY = "a" * 64
     settings.N8N_WEBSITE_MESSAGES_ENABLED = True
+    settings.DIRECT_MESSAGE_BOUNDED_RELAY_ENABLED = bounded
     row = relay()
     if targeted:
         row.scenario, row.financial = "07", False
@@ -118,3 +120,39 @@ def test_parallel_status_workers_check_one_armed_relay_once(settings):
         EmailDelivery.objects.filter(idempotency_key=f"website-message-status:{row.pk}").count()
         == 1
     )
+
+
+def test_locked_head_is_skipped_and_next_ready_row_is_submitted(settings):
+    if connection.vendor != "postgresql":
+        pytest.skip("Requires real PostgreSQL locks and independent connections")
+    settings.N8N_WEBSITE_MESSAGE_KEY = "a" * 64
+    settings.N8N_WEBSITE_MESSAGES_ENABLED = True
+    settings.DIRECT_MESSAGE_BOUNDED_RELAY_ENABLED = True
+    first, other = relay(), relay()
+    for row in (first, other):
+        mark_new_relay(row, "payment_request", created=True)
+    WebsiteMessageRelay.objects.filter(pk=first.pk).update(
+        not_before=timezone.now() - timedelta(minutes=5)
+    )
+
+    def run():
+        close_old_connections()
+        try:
+            return worker.forward_due()
+        finally:
+            connections.close_all()
+
+    with (
+        patch.object(worker, "current", return_value={"state": "ready"}),
+        patch.object(
+            worker.carrier, "call", return_value=snapshot(business_id=str(other.pk))
+        ) as carrier,
+        patch.object(status, "_publish"),
+        ThreadPoolExecutor(1) as pool,
+        transaction.atomic(),
+    ):
+        WebsiteMessageRelay.objects.select_for_update().get(pk=first.pk)
+        assert pool.submit(run).result(timeout=10) == 1
+    carrier.assert_called_once_with("payment_request", other.pk, "submit", client=None)
+    first.refresh_from_db()
+    assert first.state == "pending"

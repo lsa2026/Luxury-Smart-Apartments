@@ -1,3 +1,5 @@
+from time import monotonic
+
 from celery import shared_task
 from celery.exceptions import SoftTimeLimitExceeded
 from django.db import DatabaseError
@@ -72,12 +74,19 @@ def deliver_telegram_stay_notice(self, notice_id):
 
 @shared_task(ignore_result=True, soft_time_limit=55, time_limit=60)
 def forward_due_message_sources():
+    from django.conf import settings
+
+    from apps.notifications.direct_message_worker import CYCLE_SECONDS
+
     from .message_source_relay import forward_due
     from .telegram_stay_transport import recover_due
 
+    deadline = (
+        monotonic() + CYCLE_SECONDS if settings.DIRECT_MESSAGE_BOUNDED_RELAY_ENABLED else None
+    )
     recover_due()
     recover_telegram_website_handoffs.delay()
-    return forward_due()
+    return forward_due(deadline=deadline) if deadline is not None else forward_due()
 
 
 @shared_task(ignore_result=True, soft_time_limit=45, time_limit=50)
