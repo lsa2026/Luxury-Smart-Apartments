@@ -70,6 +70,12 @@ def test_ads_hash_requires_current_independent_consent_and_valid_email():
     assert consented_purchase_email_hash(request, " Synthetic.Guest@GMAIL.COM ") == (
         hashlib.sha256(b"syntheticguest@gmail.com").hexdigest()
     )
+    request.COOKIES["lsa_cookie_consent"] = consent_cookie(
+        userProvidedDataVersion=1, timestamp="2026-12-27T10:48:15.109Z"
+    )
+    assert consented_purchase_email_hash(request, " Synthetic.Guest@GMAIL.COM ") == (
+        hashlib.sha256(b"syntheticguest@gmail.com").hexdigest()
+    )
     for flag in GOOGLE:
         with override_settings(**{flag: False}):
             assert consented_purchase_email_hash(request, "synthetic@example.invalid") == ""

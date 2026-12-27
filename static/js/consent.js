@@ -28,13 +28,17 @@
     }
 
     function providedDataChoiceAt(choice) {
-        if (choice?.userProvidedDataVersion !== providedDataVersion
-            || typeof choice.userProvidedDataAt !== "string") {
+        // Version 1 recorded a distinct affirmative choice with the cookie's timestamp.
+        const legacy = choice?.userProvidedDataVersion === 1 && choice.userProvidedData === true;
+        if (!legacy && choice?.userProvidedDataVersion !== providedDataVersion) {
             return null;
         }
-        const stamp = Date.parse(choice.userProvidedDataAt);
-        return Number.isFinite(stamp) && new Date(stamp).toISOString() === choice.userProvidedDataAt
-            ? choice.userProvidedDataAt : null;
+        const value = legacy ? choice.timestamp : choice.userProvidedDataAt;
+        if (typeof value !== "string") {
+            return null;
+        }
+        const stamp = Date.parse(value);
+        return Number.isFinite(stamp) && new Date(stamp).toISOString() === value ? value : null;
     }
 
     function parseConsent() {
@@ -54,7 +58,7 @@
             ) {
                 return null;
             }
-            // Only the current purpose-specific settings choice can grant identity sharing.
+            // Require a recorded, purpose-specific affirmative choice for identity sharing.
             parsed.userProvidedData = parsed.userProvidedData === true
                 && parsed.analytics && parsed.marketing && providedDataChoiceAt(parsed) !== null;
             // Existing Google choices are not permission for the new Meta destination.

@@ -89,7 +89,7 @@ test('saved opt-in is restored on the next page and can be revoked independently
     next.accept.listeners.click();
     assert.equal(next.choice().userProvidedData, false);
 });
-test('legacy, unversioned, and malformed purpose-specific permissions fail closed', () => {
+test('unversioned, undated and malformed purpose-specific permissions fail closed', () => {
     for (const data of [
         {userProvidedDataVersion: undefined},
         {userProvidedDataVersion: 1},
@@ -101,6 +101,18 @@ test('legacy, unversioned, and malformed purpose-specific permissions fail close
             userProvidedDataVersion: 2, userProvidedDataAt: '2026-12-27T09:05:00.000Z', ...data});
         assert.equal(r.window.LSAConsent.isUserProvidedDataAllowed(), false);
     }
+});
+test('previous independent permission is retained without upgrading general consent', () => {
+    const general = {version: 1, analytics: true, marketing: true,
+        userProvidedDataVersion: 1, timestamp: '2026-12-27T09:05:00.000Z'};
+    const previous = run({...general, userProvidedData: true});
+    assert.equal(previous.window.LSAConsent.isUserProvidedDataAllowed(), true);
+    previous.accept.listeners.click();
+    assert.equal(previous.choice().userProvidedDataAt, general.timestamp);
+    assert.equal(previous.choice().userProvidedDataVersion, 2);
+    assert.equal(run(general).window.LSAConsent.isUserProvidedDataAllowed(), false);
+    assert.equal(run({...general, userProvidedData: true, marketing: false})
+        .window.LSAConsent.isUserProvidedDataAllowed(), false);
 });
 test('general acceptance never grants click capture and rejection in settings revokes both', () => {
     const r = run();
