@@ -106,6 +106,8 @@ class AttributionCaptureMiddleware:
             and match
             and match.view_name in attribution.PUBLIC_NAMES
         ):
+            if any(key.casefold() in whatsapp_ad_click.CLICK_FIELDS for key in request.GET):
+                response["Referrer-Policy"] = "no-referrer"
             if attribution.consent(request):
                 attribution.capture(
                     request, request.GET, property_slug=match.kwargs.get("slug", "")

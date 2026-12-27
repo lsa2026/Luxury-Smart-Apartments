@@ -1,4 +1,5 @@
 import json
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
@@ -20,6 +21,8 @@ from apps.core import whatsapp_ad_click as ads
 from apps.core.attribution_models import BookingAttribution, WhatsAppAdClick
 from apps.core.hostaway_purchase_identity import original_pin
 from apps.core.models import MarketingEventReceipt, SiteSetting
+from apps.core.payment_log_filter import PaymentCapabilityFilter
+from apps.integrations.tasks import expire_booking_objects_task
 from apps.reservations.models import BookingQuote, HostawayReservationOperation
 from tests.test_assisted_attribution import visitor
 from tests.test_reservation_payment_links import isolated_settings  # noqa: F401
@@ -62,6 +65,7 @@ def test_first_party_landing_keeps_click_out_of_whatsapp_session_and_snapshot(cl
     client.cookies["lsa_cookie_consent"] = choice(visitor()).COOKIES["lsa_cookie_consent"]
     resp = client.get("/ar/", {kind: CLICK})
     assert resp.status_code == 200
+    assert resp["Referrer-Policy"] == "no-referrer"
     assert CLICK not in resp.content.decode()
     assert CLICK not in json.dumps(client.session[aa.SESSION_KEY])
     row = WhatsAppAdClick.objects.get()
@@ -202,6 +206,36 @@ def test_optional_choice_is_rendered_without_preselection_and_can_stay_hidden(cl
     assert '<input type="checkbox" data-consent-whatsapp-click>' in response
     settings.ADS_WHATSAPP_CLICK_CONSENT_ENABLED = False
     assert "data-consent-whatsapp-click" not in client.get("/ar/").content.decode()
+
+
+def test_landing_ids_are_redacted_in_request_logging():
+    log = logging.LogRecord(
+        "gunicorn.access",
+        logging.INFO,
+        "",
+        0,
+        '"GET /ar/?gclid=%s&wbraid=%s&gbraid=%s&page=2 HTTP/1.1" 200',
+        (CLICK, CLICK, CLICK),
+        None,
+    )
+    PaymentCapabilityFilter().filter(log)
+    assert CLICK not in log.getMessage()
+    assert log.getMessage().count("[redacted]") == 3
+    assert "page=2 HTTP/1.1" in log.getMessage()
+
+
+def test_existing_expiration_task_removes_expired_clicks_without_export(settings):
+    settings.ADS_WHATSAPP_CLICK_RETENTION_ENABLED = True
+    settings.ADS_WHATSAPP_CLICK_EXPORT_ENABLED = False
+    request = choice(visitor())
+    aa.capture(request, {"gclid": CLICK})
+    aa.capture(choice(visitor()), {"wbraid": "Synthetic-fresh"})
+    WhatsAppAdClick.objects.filter(kind="gclid").update(
+        expires_at=timezone.now() - timedelta(seconds=1)
+    )
+    settings.ADS_WHATSAPP_CLICK_CAPTURE_ENABLED = False
+    assert expire_booking_objects_task.run()["expired_whatsapp_clicks"] == 1
+    assert WhatsAppAdClick.objects.get().kind == "wbraid"
 
 
 def test_post_requires_explicit_ads_consent_and_late_capture_cannot_rearm(client):
