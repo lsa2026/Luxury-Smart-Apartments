@@ -121,6 +121,8 @@
 
     let tagManagerAttempts = 0;
     let tagManagerStarted = false;
+    let gatewayFailed = false;
+    let purchaseTrackerRequested = false;
     function loadTagManager() {
         window.LSAMeasurementPrivacy?.apply();
         const gtmEnabled = body.dataset.gtmEnabled === "true";
@@ -144,11 +146,22 @@
             const script = document.createElement("script");
             script.async = true;
             script.dataset.lsaGoogleScript = "gtm";
-            script.src = `https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(id)}`;
+            const useGateway = !gatewayFailed && !purchaseTrackerRequested
+                && body.dataset.gtmGatewayEnabled === "true"
+                && window.location?.hostname === "luxurysmartapartments.com";
+            const url = useGateway ? "/0s68/" : "https://www.googletagmanager.com/gtm.js";
+            script.src = `${url}?id=${encodeURIComponent(id)}`;
+            if (useGateway) script.referrerPolicy = "no-referrer";
             script.onerror = () => {
                 script.remove();
+                if (useGateway) gatewayFailed = true;
                 if (tagManagerAttempts < 3) {
-                    window.setTimeout(loadTagManager, tagManagerAttempts * 2000);
+                    window.setTimeout(() => {
+                        const choice = parseConsent();
+                        if (purchaseTrackerRequested || choice?.analytics || choice?.marketing) {
+                            loadTagManager();
+                        }
+                    }, tagManagerAttempts * 2000);
                 }
             };
             document.head.append(script);
@@ -158,6 +171,7 @@
 
     function loadPurchaseTracker() {
         // A denied visitor reaches this path only after a verified purchase.
+        purchaseTrackerRequested = true;
         return loadTagManager();
     }
 
