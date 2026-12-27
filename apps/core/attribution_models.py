@@ -86,3 +86,23 @@ class BookingAttribution(models.Model):
         from .assisted_attribution import binding_summary
 
         return binding_summary(self)
+
+
+class WhatsAppAdClick(models.Model):
+    """Private click evidence, separate from the general attribution snapshot."""
+
+    journey_hash = models.CharField(max_length=64, primary_key=True, editable=False)
+    click_digest = models.CharField(max_length=64, unique=True, null=True, editable=False)
+    kind = models.CharField(max_length=6, blank=True, editable=False)
+    ciphertext = models.BinaryField(editable=False)
+    captured_at = models.DateTimeField(editable=False)
+    expires_at = models.DateTimeField(db_index=True, editable=False)
+    consent_version = models.CharField(max_length=36, editable=False)
+    revoked_at = models.DateTimeField(null=True, editable=False)
+    conflicted_at = models.DateTimeField(null=True, editable=False)
+    booking = models.OneToOneField(
+        BookingAttribution, on_delete=models.PROTECT, null=True, editable=False
+    )
+
+    def __str__(self):
+        return "Private WhatsApp ad click"

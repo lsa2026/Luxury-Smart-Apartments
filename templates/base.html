@@ -51,7 +51,7 @@
     <script src="{% static 'js/form-validation.js' %}?v=1" defer></script>
     <script src="{% static 'js/site.js' %}?v=31" defer></script>
     <script src="{% static 'js/prepurchase.js' %}?v=1" defer></script>
-    <script src="{% static 'js/assisted-attribution.js' %}?v=1" defer></script>
+    <script src="{% static 'js/assisted-attribution.js' %}?v=2" defer></script>
     {% json_ld organization_data csp_nonce %}
     {% block structured_data %}{% endblock %}
     {% block extra_head %}{% endblock %}
@@ -62,6 +62,7 @@
     data-prepurchase-page-kind="{{ prepurchase_page_kind }}"
     data-analytics-staff-browser="{{ request.user.is_staff|yesno:'true,false' }}"
     data-attribution-public-page="{{ attribution_public_page|yesno:'true,false' }}"
+    data-whatsapp-click-capture-enabled="{{ whatsapp_click_capture_enabled|yesno:'true,false' }}"
     data-attribution-context-active="{{ attribution_context_active|yesno:'true,false' }}"
     data-attribution-page-kind="{{ attribution_page_kind }}"
     data-attribution-property-id="{{ attribution_property_slug }}"

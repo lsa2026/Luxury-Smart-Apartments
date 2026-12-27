@@ -12,7 +12,11 @@ from django.utils.crypto import salted_hmac
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import pgettext_lazy
 
-from .attribution_models import AttributionHandoff, BookingAttribution  # noqa: F401
+from .attribution_models import (  # noqa: F401
+    AttributionHandoff,
+    BookingAttribution,
+    WhatsAppAdClick,
+)
 from .branding import BRAND_NAME
 from .paid_feed_models import (  # noqa: F401
     PaidPurchaseBatch,
