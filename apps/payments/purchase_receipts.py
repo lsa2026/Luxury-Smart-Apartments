@@ -80,6 +80,10 @@ def receipt_for(attempt):
         return None
     if original and reservation and reservation.hostaway_reservation_id:
         with canonical_purchase_fence(reservation.hostaway_reservation_id) as key:
+            from apps.core.whatsapp_purchase_ownership import browser_claim_pending
+
+            if browser_claim_pending(reservation.pk):
+                return None
             if reservation.source_type == "direct_website":
                 first = (
                     PaymentAttempt.objects.filter(
