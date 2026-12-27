@@ -67,6 +67,18 @@
             clarityMeasurement: choice.analytics === true && choice.clarityMeasurement === true,
             timestamp: new Date().toISOString(),
         };
+        const prior = parseConsent();
+        const explicitClickChoice = typeof choice.whatsappClick === "boolean";
+        if (explicitClickChoice || prior?.whatsappClickConsentVersion === 1) {
+            const previouslyGranted = prior?.ad_storage === true && prior?.ad_user_data === true;
+            const granted = value.analytics && value.marketing
+                && (explicitClickChoice ? choice.whatsappClick : previouslyGranted);
+            value.whatsappClickConsentVersion = 1;
+            value.ad_storage = granted;
+            value.ad_user_data = granted;
+            value.whatsappClickConsentAt = previouslyGranted === granted && prior?.whatsappClickConsentAt
+                ? prior.whatsappClickConsentAt : value.timestamp;
+        }
         const attributes = [
             `${cookieName}=${encodeURIComponent(JSON.stringify(value))}`,
             "path=/",
@@ -154,6 +166,7 @@
     const analyticsInput = dialog?.querySelector("[data-consent-analytics]");
     const marketingInput = dialog?.querySelector("[data-consent-marketing]");
     const clarityInput = dialog?.querySelector("[data-consent-clarity]");
+    const whatsappClickInput = dialog?.querySelector("[data-consent-whatsapp-click]");
     const providedDataInputs = [...document.querySelectorAll("[data-consent-upd]")];
     const dialogProvidedDataInput = dialog?.querySelector("[data-consent-upd]");
     let returnFocus = null;
@@ -178,6 +191,11 @@
         analyticsInput.checked = current.analytics;
         marketingInput.checked = current.marketing;
         if (clarityInput) clarityInput.checked = current.clarityMeasurement === true;
+        if (whatsappClickInput) {
+            whatsappClickInput.checked = current.whatsappClickConsentVersion === 1
+                && current.ad_storage === true && current.ad_user_data === true;
+            syncWhatsAppClickInput();
+        }
         syncProvidedDataControls(current);
         returnFocus = document.activeElement;
         dialog.showModal();
@@ -191,9 +209,21 @@
         }
     }
 
-    function choose(analytics, marketing, userProvidedData = false, clarityMeasurement = false) {
+    function syncWhatsAppClickInput() {
+        const enabled = analyticsInput.checked && marketingInput.checked;
+        whatsappClickInput.disabled = !enabled;
+        if (!enabled) whatsappClickInput.checked = false;
+    }
+
+    if (whatsappClickInput) {
+        analyticsInput.addEventListener("change", syncWhatsAppClickInput);
+        marketingInput.addEventListener("change", syncWhatsAppClickInput);
+    }
+
+    function choose(analytics, marketing, userProvidedData = false, clarityMeasurement = false,
+        whatsappClick = undefined) {
         const choice = writeConsent({analytics, marketing, userProvidedData,
-            metaMeasurement: marketing, clarityMeasurement});
+            metaMeasurement: marketing, clarityMeasurement, whatsappClick});
         syncProvidedDataControls(choice);
         applyConsent(choice, true);
         if (banner) {
@@ -222,7 +252,8 @@
     dialog?.querySelector("[data-consent-save]")?.addEventListener(
         "click",
         () => choose(analyticsInput.checked, marketingInput.checked,
-            dialogProvidedDataInput?.checked === true, clarityInput?.checked === true),
+            dialogProvidedDataInput?.checked === true, clarityInput?.checked === true,
+            whatsappClickInput?.checked),
     );
     providedDataInputs.filter((input) => input !== dialogProvidedDataInput).forEach((input) => {
         input.addEventListener("change", () => {

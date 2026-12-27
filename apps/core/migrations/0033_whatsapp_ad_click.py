@@ -21,6 +21,7 @@ class Migration(migrations.Migration):
                 ('captured_at', models.DateTimeField(editable=False)),
                 ('expires_at', models.DateTimeField(db_index=True, editable=False)),
                 ('consent_version', models.CharField(editable=False, max_length=36)),
+                ('consent_granted_at', models.DateTimeField(editable=False, null=True)),
                 ('revoked_at', models.DateTimeField(editable=False, null=True)),
                 ('conflicted_at', models.DateTimeField(editable=False, null=True)),
                 ('booking', models.OneToOneField(editable=False, null=True, on_delete=django.db.models.deletion.PROTECT, to='core.bookingattribution')),

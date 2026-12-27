@@ -53,6 +53,9 @@ def _consent_from_cookie(request: HttpRequest) -> dict[str, object] | None:
         "whatsapp_click_choice_present": explicit_click_choice,
         "whatsapp_click_storage": value.get("ad_storage") is True and explicit_click_choice,
         "whatsapp_click_user_data": value.get("ad_user_data") is True and explicit_click_choice,
+        "whatsapp_click_choice_at": value.get("whatsappClickConsentAt")
+        if explicit_click_choice
+        else None,
     }
 
 
@@ -201,6 +204,8 @@ def site_context(request: HttpRequest) -> dict[str, object]:
         ),
         "attribution_public_page": attribution_public,
         "whatsapp_click_capture_enabled": attribution_public and whatsapp_click_capture_enabled(),
+        "whatsapp_click_consent_available": settings.ADS_WHATSAPP_CLICK_CONSENT_ENABLED
+        or bool(consent and consent["whatsapp_click_choice_present"]),
         "attribution_page_kind": "contact"
         if match and match.view_name == "core:contact"
         else page_kind(request),

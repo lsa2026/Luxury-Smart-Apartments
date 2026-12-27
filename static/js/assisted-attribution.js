@@ -21,8 +21,9 @@
         const current = ++sequence;
         const choice = window.LSAConsent?.parseConsent();
         const allowed = choice?.analytics === true;
-        const adsAllowed = allowed && choice?.ad_storage === true && choice?.ad_user_data === true
-            && choice?.whatsappClickConsentVersion === 1;
+        const adsAllowed = allowed && choice?.marketing === true && choice?.ad_storage === true
+            && choice?.ad_user_data === true && choice?.whatsappClickConsentVersion === 1
+            && typeof choice?.whatsappClickConsentAt === "string";
         const publicPage = body.dataset.attributionPublicPage === "true";
         if (!allowed && original) links().forEach(link => { link.href = original; });
         if (!allowed && !contextMayExist && pending === 0) return;

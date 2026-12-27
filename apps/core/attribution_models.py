@@ -98,6 +98,7 @@ class WhatsAppAdClick(models.Model):
     captured_at = models.DateTimeField(editable=False)
     expires_at = models.DateTimeField(db_index=True, editable=False)
     consent_version = models.CharField(max_length=36, editable=False)
+    consent_granted_at = models.DateTimeField(null=True, editable=False)
     revoked_at = models.DateTimeField(null=True, editable=False)
     conflicted_at = models.DateTimeField(null=True, editable=False)
     booking = models.OneToOneField(

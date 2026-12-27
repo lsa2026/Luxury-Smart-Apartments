@@ -36,6 +36,23 @@
         {% if google_config.gtm_enabled and google_config.ga4_enabled %}
         {% include "includes/user_provided_data_choice.html" %}
         {% endif %}
+        {% if whatsapp_click_consent_available %}
+        <label class="consent-choice">
+            <input type="checkbox" data-consent-whatsapp-click>
+            <span>
+                {% if current_language_code == "ar" %}
+                <strong>قياس الحجوزات بعد استفسار واتساب</strong>
+                <small>أوافق على تخزين معرّف نقرتي على إعلان Google لمدة تصل إلى ٣٠ يومًا، واستخدامه وإرساله إلى Google Ads لقياس حجزي إذا دفعته بعد الاستفسار عبر واتساب. يلزم تفعيل التحليل والقياس الإعلاني. يمكنك الحجز دون الموافقة وسحبها هنا في أي وقت.</small>
+                {% elif current_language_code == "fr" %}
+                <strong>Mesure des réservations après une demande WhatsApp</strong>
+                <small>J’accepte que l’identifiant de mon clic sur une annonce Google soit conservé jusqu’à 30 jours, utilisé et transmis à Google Ads pour mesurer ma réservation si je la paie après une demande sur WhatsApp. Les options d’analyse et de mesure publicitaire doivent être activées. Vous pouvez réserver sans accepter et retirer votre accord ici à tout moment.</small>
+                {% else %}
+                <strong>Booking measurement after a WhatsApp enquiry</strong>
+                <small>I agree to let the site store my Google ad click identifier for up to 30 days, use it, and send it to Google Ads to measure my booking if I pay after a WhatsApp enquiry. Analytics and advertising measurement must be enabled. You can book without agreeing and withdraw here at any time.</small>
+                {% endif %}
+            </span>
+        </label>
+        {% endif %}
         <div class="consent-actions">
             <button class="button button--secondary" value="cancel" type="button" data-consent-close>{% trans "Close" %}</button>
             <button class="button" value="save" type="button" data-consent-save>{% trans "Save choices" %}</button>

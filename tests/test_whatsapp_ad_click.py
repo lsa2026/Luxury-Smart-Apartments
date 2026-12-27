@@ -1,21 +1,26 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Barrier
 from unittest.mock import Mock
 from urllib.parse import parse_qs, quote, urlsplit
+from uuid import uuid4
 
 import pytest
 from cryptography.fernet import Fernet
 from django.conf import settings as django_settings
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
+from django.db import connection, connections
 from django.urls import reverse
 from django.utils import timezone
 
 from apps.core import assisted_attribution as aa
 from apps.core import whatsapp_ad_click as ads
-from apps.core.attribution_models import WhatsAppAdClick
+from apps.core.attribution_models import BookingAttribution, WhatsAppAdClick
 from apps.core.hostaway_purchase_identity import original_pin
 from apps.core.models import MarketingEventReceipt, SiteSetting
-from apps.reservations.models import HostawayReservationOperation
+from apps.reservations.models import BookingQuote, HostawayReservationOperation
 from tests.test_assisted_attribution import visitor
 from tests.test_reservation_payment_links import isolated_settings  # noqa: F401
 from tests.test_site_paid_purchase import source_settings, stay  # noqa: F401
@@ -26,6 +31,7 @@ CLICK = "Synthetic_ads_click-57"
 
 @pytest.fixture(autouse=True)
 def enable(settings, monkeypatch):
+    settings.ADS_WHATSAPP_CLICK_CONSENT_ENABLED = True
     settings.ADS_WHATSAPP_CLICK_CAPTURE_ENABLED = True
     settings.ADS_WHATSAPP_CLICK_EXPORT_ENABLED = True
     settings.ADS_WHATSAPP_CLICK_PURCHASE_WINDOW_DAYS = 30
@@ -44,6 +50,7 @@ def choice(request, *, storage=True, user_data=True, version=1):
         "ad_storage": storage,
         "ad_user_data": user_data,
         "whatsappClickConsentVersion": version,
+        "whatsappClickConsentAt": timezone.now().isoformat(),
     }
     request.COOKIES["lsa_cookie_consent"] = quote(json.dumps(data))
     return request
@@ -128,8 +135,24 @@ def test_verified_card_purchase_reads_same_existing_order_repeatedly_without_sen
     assert evidence.click_id == CLICK and evidence.paid_at == attempt.verified_at
     assert evidence.value == booking.total_price and evidence.currency == booking.currency
     assert CLICK not in repr(evidence) and ref not in repr(evidence)
-    assert ads.purchase_candidate(booking) == evidence
+    wire = evidence.receiver_payload(revision=1)
+    again = ads.purchase_candidate(booking).receiver_payload(revision=1)
+    assert again.pop("consent_checked_at") >= wire.pop("consent_checked_at")
+    assert again == wire
+    assert wire["order_id"] == pin["order_id"] and wire["value"] == "1250.00"
+    assert wire["ad_storage"] is True and wire["ad_user_data"] is True
+    assert len(wire["consent_ref"]) == 64 and CLICK == wire["click_id"]
+    assert ref not in json.dumps(wire)
     assert not MarketingEventReceipt.objects.exists()
+
+
+def test_withdrawal_blocks_previously_qualified_paid_booking():
+    _, ref, booking, _, _ = candidate_fixture()
+    assert ads.purchase_candidate(booking) is not None
+    handoff = aa.lookup(ref)
+    ads.revoke(handoff.journey_hash, explicit=True)
+    assert ads.purchase_candidate(booking) is None
+    assert aa.lookup(ref).binding.quote_id == booking.booking_intent.quote_id
 
 
 @pytest.mark.parametrize("reason", ["not_paid", "refunded", "test", "expired", "bad_blob", "off"])
@@ -173,17 +196,70 @@ def test_ad_withdrawal_keeps_basic_inquiry_without_click(client):
     assert aa.SESSION_KEY in client.session
 
 
+def test_optional_choice_is_rendered_without_preselection_and_can_stay_hidden(client, settings):
+    settings.COOKIE_CONSENT_ENABLED = True
+    response = client.get("/ar/").content.decode()
+    assert '<input type="checkbox" data-consent-whatsapp-click>' in response
+    settings.ADS_WHATSAPP_CLICK_CONSENT_ENABLED = False
+    assert "data-consent-whatsapp-click" not in client.get("/ar/").content.decode()
+
+
 def test_post_requires_explicit_ads_consent_and_late_capture_cannot_rearm(client):
     endpoint = reverse("marketing:attribution_consent")
     client.cookies["lsa_cookie_consent"] = visitor().COOKIES["lsa_cookie_consent"]
     data = {"page_kind": "home", "wbraid": CLICK}
     assert client.post(endpoint, data).status_code == 200
     assert not WhatsAppAdClick.objects.exists()
+    earlier_grant = choice(visitor()).COOKIES["lsa_cookie_consent"]
     client.cookies["lsa_cookie_consent"] = choice(visitor(), storage=False).COOKIES[
         "lsa_cookie_consent"
     ]
     assert client.post(endpoint, {"page_kind": "home"}).status_code == 200
-    client.cookies["lsa_cookie_consent"] = choice(visitor()).COOKIES["lsa_cookie_consent"]
+    client.cookies["lsa_cookie_consent"] = earlier_grant
     assert client.post(endpoint, data).status_code == 200
     click = WhatsAppAdClick.objects.get()
     assert click.revoked_at and not click.ciphertext
+    client.cookies["lsa_cookie_consent"] = choice(visitor()).COOKIES["lsa_cookie_consent"]
+    assert client.post(endpoint, data).status_code == 200
+    click.refresh_from_db()
+    assert click.revoked_at is None and click.ciphertext and click.consent_granted_at
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("same_reference", [True, False])
+def test_postgres_claims_one_click_under_concurrent_reference_binding(same_reference):
+    if connection.vendor != "postgresql":
+        pytest.skip("Row lock and unique constraint interop require PostgreSQL")
+    request = choice(visitor())
+    aa.capture(request, {"gclid": CLICK})
+    first_reference = aa.handoff(request)
+    second_reference = first_reference if same_reference else aa.handoff(request)
+    reservation, _, _ = stay(offline=True)
+    original_quote = reservation.booking_intent.quote
+    second_quote = BookingQuote.objects.get(pk=original_quote.pk)
+    second_quote.pk = uuid4()
+    second_quote.save(force_insert=True)
+    simultaneous = Barrier(2, timeout=10)
+
+    def bind(quote_id, code):
+        try:
+            anchor = BookingQuote.objects.get(pk=quote_id)
+            simultaneous.wait()
+            aa.bind_admin(anchor, code=code)
+            return "linked"
+        except ValidationError:
+            return "reference_in_use"
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(bind, original_quote.pk, first_reference)
+        second = pool.submit(bind, second_quote.pk, second_reference)
+        outcomes = sorted([first.result(timeout=20), second.result(timeout=20)])
+    assert outcomes == (["linked", "reference_in_use"] if same_reference else ["linked"] * 2)
+    click = WhatsAppAdClick.objects.get()
+    assert click.booking_id
+    assert WhatsAppAdClick.objects.filter(booking__isnull=False).count() == 1
+    assert BookingAttribution.objects.filter(handoff__isnull=False).count() == (
+        1 if same_reference else 2
+    )
