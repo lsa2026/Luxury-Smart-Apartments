@@ -12,6 +12,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import DatabaseError
 from django.db.models import Q
 
 from apps.integrations.hostaway.client import HostawayClient
@@ -115,12 +116,20 @@ def process_hostaway_webhooks_task(limit: int = 50) -> dict[str, int | str]:
 def expire_booking_objects_task() -> dict[str, Any]:
     """Expire local objects without Hostaway or payment calls."""
     result = expire_booking_objects()
-    return {
+    counts = {
         "status": "completed",
         "quotes": result.quotes,
         "intents": result.intents,
         "modifications": result.modifications,
     }
+    if settings.ADS_WHATSAPP_CLICK_RETENTION_ENABLED:
+        from apps.core.whatsapp_ad_click import purge_expired
+
+        try:
+            counts["expired_whatsapp_clicks"] = purge_expired(limit=500)
+        except DatabaseError:
+            logger.warning("WhatsApp click retention cleanup deferred")
+    return counts
 
 
 @shared_task(

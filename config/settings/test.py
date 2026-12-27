@@ -16,6 +16,12 @@ os.environ["ADS_HOSTAWAY_IDENTITY_ENABLED"] = "false"
 os.environ["ADS_SITE_FACTS_ENABLED"] = "false"
 os.environ["ADS_SITE_OWNER_ACCEPTANCE_ENABLED"] = "false"
 os.environ["ADS_SITE_FACTS_URL"] = ""
+os.environ["ADS_WHATSAPP_CLICK_CONSENT_ENABLED"] = "false"
+os.environ["ADS_WHATSAPP_CLICK_CAPTURE_ENABLED"] = "false"
+os.environ["ADS_WHATSAPP_CLICK_RETENTION_ENABLED"] = "false"
+os.environ["ADS_WHATSAPP_CLICK_EXPORT_ENABLED"] = "false"
+os.environ["ADS_WHATSAPP_CLICK_KEY"] = ""
+os.environ["ADS_WHATSAPP_CLICK_PURCHASE_WINDOW_DAYS"] = "0"
 
 os.environ.setdefault("DJANGO_SECRET_KEY", "test-only-secret-key-not-for-production")
 os.environ.setdefault("DJANGO_DEBUG", "False")

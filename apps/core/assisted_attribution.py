@@ -2,6 +2,7 @@
 
 import copy
 import json
+import logging
 import re
 import secrets
 from datetime import datetime, timedelta
@@ -9,11 +10,14 @@ from urllib.parse import unquote
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
+from . import whatsapp_ad_click
 from .attribution_models import AttributionHandoff, BookingAttribution
+
+logger = logging.getLogger(__name__)
 
 SESSION_KEY = "advertising_context_aa1"
 TTL = timedelta(days=30)
@@ -169,6 +173,10 @@ def capture(request, params, *, property_slug=""):
         data["origin_captured"] = True
     data["last"] = touch
     request.session[SESSION_KEY] = data
+    try:
+        whatsapp_ad_click.record(request, params, data, observed=now)
+    except DatabaseError:
+        logger.warning("Optional WhatsApp click evidence capture unavailable")
     return True
 
 
@@ -189,6 +197,7 @@ def withdraw(request):
             BookingAttribution.objects.filter(journey_hash=journey, revoked_at=None).update(
                 revoked_at=now
             )
+            whatsapp_ad_click.revoke(journey, explicit=True)
             if settings.ADS_SITE_FACTS_ENABLED and quotes:
                 from apps.reservations.models import Reservation
 
@@ -259,7 +268,7 @@ def bind_admin(anchor, *, code="", staff_source="unknown", actor=None):
             ):
                 raise ValidationError("مصدر الطلب محفوظ؛ لا يُستبدل ضمن اعتماد بيانات الضيف.")
             return existing
-        return BookingAttribution.objects.create(
+        binding = BookingAttribution.objects.create(
             **{key: anchor},
             handoff=row,
             journey_hash=row.journey_hash if row else "",
@@ -273,6 +282,8 @@ def bind_admin(anchor, *, code="", staff_source="unknown", actor=None):
             staff_source=staff_source,
             recorded_by=actor,
         )
+        whatsapp_ad_click.claim(binding, row)
+        return binding
 
 
 def bind_session(request, quote):
@@ -354,6 +365,7 @@ def bind_existing_booking_reference(hostaway_id, *, code, actor):
     binding.closure_method = "admin_whatsapp"
     binding.recorded_by = actor
     binding.save()
+    whatsapp_ad_click.claim(binding, handoff)
     return binding
 
 
