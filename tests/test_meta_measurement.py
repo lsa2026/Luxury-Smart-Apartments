@@ -73,4 +73,5 @@ def test_meta_measurement_disclosure_is_present_in_each_policy(language, page):
     content = Client().get(f"/{language}/legal/{page}/").content.decode()
     assert "Meta Pixel" in content
     assert "facebook.com/privacy/policy/" in content
-    assert "SHA-256" in content  # Existing Google disclosure remains.
+    assert 'id="google-email-matching"' in content
+    assert "policies.google.com/privacy" in content
