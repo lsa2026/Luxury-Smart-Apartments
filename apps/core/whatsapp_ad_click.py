@@ -8,7 +8,7 @@ from decimal import Decimal
 
 from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
-from django.db import DatabaseError, IntegrityError, transaction
+from django.db import DatabaseError, transaction
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 from django.utils.dateparse import parse_datetime
@@ -106,49 +106,34 @@ def record(request, params, journey, *, observed):
         "consent_granted_at": granted_at,
         "conflicted_at": observed if conflict else None,
     }
-    try:
-        with transaction.atomic():
-            row, created = WhatsAppAdClick.objects.select_for_update().get_or_create(
-                journey_hash=journey["journey_hash"],
-                defaults=defaults,
-            )
-            if (
-                not created
-                and row.revoked_at
-                and not row.click_digest
-                and not row.conflicted_at
-                and granted_at > row.revoked_at
-            ):
-                # A fresh explicit choice can replace only an empty denial record.
-                # Evidence already erased by withdrawal can never be reactivated.
-                for name, value in defaults.items():
-                    setattr(row, name, value)
-                row.revoked_at = None
-                row.save(update_fields=[*defaults, "revoked_at"])
-                return
-            if (
-                not created
-                and not row.revoked_at
-                and not row.conflicted_at
-                and (conflict or row.click_digest != defaults["click_digest"])
-            ):
-                row.conflicted_at = observed
-                row.ciphertext = b""
-                row.save(update_fields=["conflicted_at", "ciphertext"])
-    except IntegrityError:
-        digest = defaults["click_digest"]
-        if not digest or not WhatsAppAdClick.objects.filter(click_digest=digest).exists():
-            raise
-        WhatsAppAdClick.objects.get_or_create(
+    with transaction.atomic():
+        row, created = WhatsAppAdClick.objects.select_for_update().get_or_create(
             journey_hash=journey["journey_hash"],
-            defaults={
-                **defaults,
-                "click_digest": None,
-                "kind": "",
-                "ciphertext": b"",
-                "conflicted_at": observed,
-            },
+            defaults=defaults,
         )
+        if (
+            not created
+            and row.revoked_at
+            and not row.click_digest
+            and not row.conflicted_at
+            and granted_at > row.revoked_at
+        ):
+            # A fresh explicit choice can replace only an empty denial record.
+            # Evidence already erased by withdrawal can never be reactivated.
+            for name, value in defaults.items():
+                setattr(row, name, value)
+            row.revoked_at = None
+            row.save(update_fields=[*defaults, "revoked_at"])
+            return
+        if (
+            not created
+            and not row.revoked_at
+            and not row.conflicted_at
+            and (conflict or row.click_digest != defaults["click_digest"])
+        ):
+            row.conflicted_at = observed
+            row.ciphertext = b""
+            row.save(update_fields=["conflicted_at", "ciphertext"])
 
 
 def claim(binding, handoff):

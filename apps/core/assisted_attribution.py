@@ -214,13 +214,23 @@ def handoff(request):
     data = context(request)
     if not data:
         return ""
-    code = "LSA-" + secrets.token_hex(16).upper()
-    AttributionHandoff.objects.create(
+    # Derive an opaque reference per browser journey. A retry returns the
+    # original snapshot and does not create a second bookable reference.
+    code = "LSA-" + _digest("handoff-code-v2", data["journey_hash"])[:32].upper()
+    row, _ = AttributionHandoff.objects.get_or_create(
         reference_hash=_digest("handoff", code),
-        journey_hash=data["journey_hash"],
-        snapshot=copy.deepcopy(data),
-        expires_at=min(timezone.now() + TTL, datetime.fromisoformat(data["expires_at"])),
+        defaults={
+            "journey_hash": data["journey_hash"],
+            "snapshot": copy.deepcopy(data),
+            "expires_at": min(timezone.now() + TTL, datetime.fromisoformat(data["expires_at"])),
+        },
     )
+    if (
+        row.journey_hash != data["journey_hash"]
+        or row.revoked_at
+        or row.expires_at <= timezone.now()
+    ):
+        return ""
     return code
 
 

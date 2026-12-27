@@ -92,7 +92,7 @@ class WhatsAppAdClick(models.Model):
     """Private click evidence, separate from the general attribution snapshot."""
 
     journey_hash = models.CharField(max_length=64, primary_key=True, editable=False)
-    click_digest = models.CharField(max_length=64, unique=True, null=True, editable=False)
+    click_digest = models.CharField(max_length=64, null=True, editable=False)
     kind = models.CharField(max_length=6, blank=True, editable=False)
     ciphertext = models.BinaryField(editable=False)
     captured_at = models.DateTimeField(editable=False)
