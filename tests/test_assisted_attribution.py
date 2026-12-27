@@ -293,7 +293,10 @@ def test_existing_booking_reference_rejects_ineligible_or_conflicting_evidence()
     reservation.save(update_fields=["source_type"])
     quote_ = reservation.booking_intent.quote
     hostaway_id = reservation.hostaway_reservation_id
-    later = aa.handoff(r)
+    later_visit = visitor()
+    source(later_visit)
+    later = aa.handoff(later_visit)
+    assert aa.handoff(r) == code
     with pytest.raises(ValidationError, match="أحدث"):
         aa.bind_existing_booking_reference(hostaway_id, code=later, actor=None)
     aa.bind_session(r, quote_)

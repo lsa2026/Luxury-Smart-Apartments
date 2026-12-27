@@ -104,14 +104,16 @@ def test_conflicting_landing_destroys_click_and_never_reenables_it():
     assert click.conflicted_at and not click.ciphertext
 
 
-def test_distinct_later_click_conflicts_and_global_duplicate_is_withheld():
+def test_distinct_later_click_conflicts_only_in_its_own_journey():
     a, b = choice(visitor()), choice(visitor())
     aa.capture(a, {"gclid": CLICK})
     aa.capture(a, {"gclid": CLICK})
     assert WhatsAppAdClick.objects.get().conflicted_at is None
     aa.capture(b, {"gclid": CLICK})
+    assert WhatsAppAdClick.objects.filter(conflicted_at__isnull=True).count() == 2
     aa.capture(a, {"wbraid": "Other-Synthetic-Id"})
-    assert WhatsAppAdClick.objects.filter(conflicted_at__isnull=False, ciphertext=b"").count() == 2
+    assert WhatsAppAdClick.objects.filter(conflicted_at__isnull=False, ciphertext=b"").count() == 1
+    assert WhatsAppAdClick.objects.get(conflicted_at__isnull=True).ciphertext
 
 
 def candidate_fixture(*, offline=False):
@@ -260,14 +262,24 @@ def test_post_requires_explicit_ads_consent_and_late_capture_cannot_rearm(client
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("same_reference", [True, False])
-def test_postgres_claims_one_click_under_concurrent_reference_binding(same_reference):
+def test_postgres_one_browser_reference_under_concurrent_reference_binding():
     if connection.vendor != "postgresql":
         pytest.skip("Row lock and unique constraint interop require PostgreSQL")
     request = choice(visitor())
     aa.capture(request, {"gclid": CLICK})
-    first_reference = aa.handoff(request)
-    second_reference = first_reference if same_reference else aa.handoff(request)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+
+        def issue_reference():
+            try:
+                return aa.handoff(request)
+            finally:
+                connections.close_all()
+
+        first_issue = pool.submit(issue_reference)
+        second_issue = pool.submit(issue_reference)
+        first_reference = first_issue.result(timeout=20)
+        second_reference = second_issue.result(timeout=20)
+    assert first_reference and first_reference == second_reference
     reservation, _, _ = stay(offline=True)
     original_quote = reservation.booking_intent.quote
     second_quote = BookingQuote.objects.get(pk=original_quote.pk)
@@ -290,10 +302,48 @@ def test_postgres_claims_one_click_under_concurrent_reference_binding(same_refer
         first = pool.submit(bind, original_quote.pk, first_reference)
         second = pool.submit(bind, second_quote.pk, second_reference)
         outcomes = sorted([first.result(timeout=20), second.result(timeout=20)])
-    assert outcomes == (["linked", "reference_in_use"] if same_reference else ["linked"] * 2)
+    assert outcomes == ["linked", "reference_in_use"]
     click = WhatsAppAdClick.objects.get()
     assert click.booking_id
     assert WhatsAppAdClick.objects.filter(booking__isnull=False).count() == 1
-    assert BookingAttribution.objects.filter(handoff__isnull=False).count() == (
-        1 if same_reference else 2
-    )
+    assert BookingAttribution.objects.filter(handoff__isnull=False).count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_postgres_shared_wbraid_can_link_independently_and_withdraw_once():
+    if connection.vendor != "postgresql":
+        pytest.skip("Concurrent click capture requires PostgreSQL")
+    requests = [choice(visitor()), choice(visitor())]
+    concurrent_landing = Barrier(2, timeout=10)
+
+    def land(request):
+        try:
+            concurrent_landing.wait()
+            assert aa.capture(request, {"wbraid": CLICK})
+            return aa.handoff(request)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [pool.submit(land, request) for request in requests]
+        refs = [result.result(timeout=20) for result in results]
+    assert all(refs) and refs[0] != refs[1]
+    assert [aa.handoff(request) for request in requests] == refs
+
+    reservation, _, _ = stay(offline=True)
+    original_quote = reservation.booking_intent.quote
+    second_quote = BookingQuote.objects.get(pk=original_quote.pk)
+    second_quote.pk = uuid4()
+    second_quote.save(force_insert=True)
+    bindings = [
+        aa.bind_admin(quote, code=code)
+        for quote, code in zip((original_quote, second_quote), refs, strict=True)
+    ]
+    first, second = [WhatsAppAdClick.objects.get(booking=binding) for binding in bindings]
+    assert first.click_digest == second.click_digest and first.ciphertext != second.ciphertext
+    aa.withdraw(requests[0])
+    first.refresh_from_db()
+    second.refresh_from_db()
+    assert first.revoked_at and not first.ciphertext
+    assert second.revoked_at is None and second.ciphertext
+    assert aa.lookup(refs[1]).binding == bindings[1]

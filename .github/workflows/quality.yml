@@ -62,6 +62,7 @@ jobs:
           tests/test_site_business_events.py
           tests/test_site_business_facts.py
           tests/test_site_owner_acceptance.py
+          tests/test_whatsapp_ad_click.py
           tests/test_whatsapp_purchase_consent.py
           tests/test_whatsapp_purchase_ownership.py
           tests/test_phone_input_normalization.py
