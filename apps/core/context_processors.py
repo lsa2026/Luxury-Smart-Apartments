@@ -229,6 +229,12 @@ def site_context(request: HttpRequest) -> dict[str, object]:
         "google_config": {
             "google_integrations_enabled": integrations_enabled,
             "gtm_enabled": integrations_enabled and settings.GOOGLE_TAG_MANAGER_ENABLED,
+            "gtm_gateway_enabled": (
+                integrations_enabled
+                and settings.GOOGLE_TAG_MANAGER_ENABLED
+                and settings.GOOGLE_TAG_GATEWAY_ENABLED
+                and view_name in PUBLIC_LOCALIZED_VIEW_NAMES
+            ),
             "gtm_container_id": (
                 settings.GOOGLE_TAG_MANAGER_CONTAINER_ID
                 if integrations_enabled and settings.GOOGLE_TAG_MANAGER_ENABLED

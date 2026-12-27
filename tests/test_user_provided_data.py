@@ -64,11 +64,12 @@ def test_independent_opt_in_is_translated_unchecked_and_not_required(language, l
 def test_checkout_has_no_matching_prompt_and_keeps_the_booking_fields(language):
     client, _quote, reference = owned_client_quote()
     client.cookies[settings.LANGUAGE_COOKIE_NAME] = language
-    with override_settings(**GOOGLE):
+    with override_settings(**GOOGLE, GOOGLE_TAG_GATEWAY_ENABLED=True):
         response = client.get(f"/reservations/quotes/{reference}/")
     content = response.content.decode()
     assert response.status_code == 200
     assert "data-upd-guest-form" in content
+    assert 'data-gtm-gateway-enabled="false"' in content
     assert "js/user-provided-data.js" in content
     assert content.count("data-consent-upd") == 1
     main = content.split('<main id="main-content"', 1)[1].split("</main>", 1)[0]

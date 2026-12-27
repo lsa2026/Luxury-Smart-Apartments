@@ -9,7 +9,8 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 
 function run({consent = true, storage = new Map(), results = [204], noPurchase = false,
     storageFails = false, value = '1090.0', kind, containerId = 'GTM-TEST123',
-    gtmEnabled = 'true', googleEnabled = 'true'} = {}) {
+    gtmEnabled = 'true', googleEnabled = 'true', gateway = false,
+    hostname = 'luxurysmartapartments.com'} = {}) {
     const handlers = {}, timers = new Map(), scripts = [];
     let nextTimer = 1, acknowledgements = 0;
     const purchase = {dataset: {analyticsValue:value, analyticsTransactionId:'test-booking',
@@ -28,6 +29,7 @@ function run({consent = true, storage = new Map(), results = [204], noPurchase =
             cookie:`lsa_cookie_consent=${encodeURIComponent(JSON.stringify({version:1,analytics:consent,marketing:consent}))}`,
             body:{dataset:{googleIntegrationsEnabled:googleEnabled,gtmEnabled,gtmContainerId:containerId,
                 ga4Enabled:'true',ga4MeasurementId:'G-LEGACY123',
+                gtmGatewayEnabled:String(gateway),
                 cookieConsentEnabled:'true',consentModeEnabled:'true'}},
             head:{append:s=>scripts.push(s)},
             createElement:()=>{const s={dataset:{},remove:()=>scripts.splice(scripts.indexOf(s),1)};return s;},
@@ -36,7 +38,7 @@ function run({consent = true, storage = new Map(), results = [204], noPurchase =
                 : s==="script[data-lsa-google-script='gtm']" ? (scripts[0]||null) : null,
             addEventListener:(name,fn)=>{handlers[name]=fn;},
         },
-        window:{dataLayer:[],addEventListener:(name,fn)=>{handlers[name]=fn;},
+        window:{dataLayer:[],location:{hostname},addEventListener:(name,fn)=>{handlers[name]=fn;},
             setTimeout:(fn,delay)=>{const id=nextTimer++;timers.set(id,{fn,delay});return id;},
             clearTimeout:id=>timers.delete(id),
             sessionStorage:{
@@ -118,6 +120,36 @@ test('storage denied still deduplicates repeated callbacks within page',async()=
 });
 test('denied ordinary page never loads GTM',()=>{
     const r=run({consent:false,noPurchase:true});assert.equal(r.scripts.length,0);assert.equal(r.purchases.length,0);
+});
+test('the optional gateway only loads on the apex with an ordinary approved choice',()=>{
+    const r=run({noPurchase:true,gateway:true});
+    assert.equal(r.scripts.length,1);
+    assert.equal(r.scripts[0].src,'/0s68/?id=GTM-TEST123');
+    assert.equal(r.scripts[0].referrerPolicy,'no-referrer');
+    assert.equal(run({consent:false,noPurchase:true,gateway:true}).scripts.length,0);
+    assert.match(run({noPurchase:true,gateway:true,hostname:'preview.example.invalid'})
+        .scripts[0].src,/^https:\/\/www\.googletagmanager\.com\//);
+    const receipt=run({consent:false,gateway:true,kind:'payment_link'});
+    assert.match(receipt.scripts[0].src,/^https:\/\/www\.googletagmanager\.com\//);
+    assert.equal(receipt.purchases[0].ecommerce.transaction_id,'test-booking');
+});
+test('gateway load error retries the original container once without replaying startup',()=>{
+    const r=run({noPurchase:true,gateway:true});
+    r.scripts[0].onerror();
+    assert.equal(r.scripts.length,0);
+    r.tick(2000);
+    assert.equal(r.scripts.length,1);
+    assert.equal(r.scripts[0].src,'https://www.googletagmanager.com/gtm.js?id=GTM-TEST123');
+    assert.equal(r.context.window.dataLayer.filter(x=>x.event==='gtm.js').length,1);
+});
+test('an optional retry is suppressed after the saved consent is withdrawn',()=>{
+    const r=run({noPurchase:true,gateway:true});
+    r.scripts[0].onerror();
+    r.context.document.cookie='lsa_cookie_consent='+encodeURIComponent(
+        JSON.stringify({version:1,analytics:false,marketing:false}));
+    r.tick(2000);
+    assert.equal(r.scripts.length,0);
+    assert.equal(r.purchases.length,0);
 });
 test('verified purchase with denied consent does not grant consent or prematurely ACK',()=>{
     const r=run({consent:false});assert.equal(r.scripts.length,1);assert.equal(r.purchases.length,1);

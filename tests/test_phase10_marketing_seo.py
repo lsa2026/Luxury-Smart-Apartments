@@ -213,6 +213,19 @@ def test_consent_banner_is_rtl_in_arabic() -> None:
     assert "data-consent-banner" in content
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_google_gateway_is_optional_on_public_pages(enabled) -> None:
+    with override_settings(
+        GOOGLE_INTEGRATIONS_ENABLED=True,
+        GOOGLE_TAG_MANAGER_ENABLED=True,
+        GOOGLE_TAG_MANAGER_CONTAINER_ID="GTM-ABCD1",
+        GOOGLE_TAG_GATEWAY_ENABLED=enabled,
+    ):
+        content = Client().get("/ar/").content.decode()
+    assert f'data-gtm-gateway-enabled="{str(enabled).lower()}"' in content
+    assert "/0s68/?id=" not in content
+
+
 def test_consent_banner_is_ltr_in_english() -> None:
     client = Client()
     client.post("/i18n/setlang/", {"language": "en", "next": "/ar/"})
