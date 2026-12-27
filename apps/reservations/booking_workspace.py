@@ -20,10 +20,18 @@ from django.utils import timezone, translation
 from django.utils.crypto import salted_hmac
 from django.utils.dateparse import parse_datetime
 from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 from redis.exceptions import RedisError
 
 from apps.accounts.access import operations_access_required
+from apps.core.assisted_attribution import (
+    bind_existing_booking_reference,
+    can_add_booking_reference,
+    existing_booking_reference_targets,
+)
+from apps.core.attribution_forms import ExistingBookingReferenceForm
+from apps.core.attribution_models import BookingAttribution
 from apps.core.booking_guest_kind import AdminGuestKind
 from apps.core.templatetags.presentation import localized_property_name
 from apps.integrations.hostaway.client import HostawayClient
@@ -527,9 +535,30 @@ def _quick_save(request, booking_id):
     return redirect(request.get_full_path())
 
 
+def _save_booking_reference(request, booking_id):
+    form = ExistingBookingReferenceForm(request.POST)
+    success = False
+    notice = "أدخل مرجع الاستفسار من رسالة واتساب."
+    if form.is_valid():
+        try:
+            bind_existing_booking_reference(
+                booking_id, code=form.cleaned_data["attribution_reference"], actor=request.user
+            )
+        except ValidationError as error:
+            notice = error.messages[0]
+        else:
+            success = True
+            notice = "تم ربط الحجز بمرجع الاستفسار من واتساب."
+    if request.headers.get("Accept") == "application/json":
+        return JsonResponse({"saved": success, "notice": notice}, status=200 if success else 409)
+    (messages.success if success else messages.error)(request, notice)
+    return redirect(request.get_full_path())
+
+
 @transaction.non_atomic_requests
 @operations_access_required
 @never_cache
+@sensitive_post_parameters("attribution_reference")
 @translation.override("ar")
 @require_http_methods(["GET", "POST"])
 def workspace_detail(request, booking_id):
@@ -538,6 +567,8 @@ def workspace_detail(request, booking_id):
     if request.method == "POST":
         if request.POST.get("action") == "navigation":
             return _start_quick_navigation(request, booking_id)
+        if request.POST.get("action") == "link_inquiry_reference":
+            return _save_booking_reference(request, booking_id)
         return _quick_save(request, booking_id)
     try:
         with HostawayClient() as client:
@@ -558,6 +589,20 @@ def workspace_detail(request, booking_id):
             status=503,
         )
     navigation = _quick_navigation(request, booking_id)
+    attribution_form = None
+    attribution_summary = None
+    quote_id = (
+        existing_booking_reference_targets()
+        .filter(hostaway_reservation_id=booking_id)
+        .values_list("booking_intent__quote_id", flat=True)
+        .first()
+    )
+    if quote_id:
+        attribution = BookingAttribution.objects.filter(quote_id=quote_id).first()
+        if can_add_booking_reference(attribution):
+            attribution_form = ExistingBookingReferenceForm()
+        else:
+            attribution_summary = attribution.summary
     return render(
         request,
         "admin/reservations/channel_booking_detail.html",
@@ -566,6 +611,8 @@ def workspace_detail(request, booking_id):
             "booking": booking,
             "editor_url": request.get_full_path(),
             "navigation": navigation,
+            "attribution_form": attribution_form,
+            "attribution_summary": attribution_summary,
             "guest_kind_choices": AdminGuestKind.choices,
             "stay_type_choices": STAY_CHOICES,
             "extension_type_choices": EXTENSION_CHOICES,

@@ -178,13 +178,13 @@ def withdraw(request):
     if journey:
         now = timezone.now()
         with transaction.atomic():
+            AttributionHandoff.objects.filter(journey_hash=journey, revoked_at=None).update(
+                revoked_at=now
+            )
             quotes = list(
                 BookingAttribution.objects.filter(
                     journey_hash=journey, revoked_at=None
                 ).values_list("quote_id", flat=True)
-            )
-            AttributionHandoff.objects.filter(journey_hash=journey, revoked_at=None).update(
-                revoked_at=now
             )
             BookingAttribution.objects.filter(journey_hash=journey, revoked_at=None).update(
                 revoked_at=now
@@ -215,11 +215,14 @@ def handoff(request):
     return code
 
 
-def lookup(code):
+def lookup(code, *, for_update=False):
     code = str(code or "").strip().upper()
     if not re.fullmatch(r"LSA-[A-F0-9]{32}", code):
         raise ValidationError("تحقق من مرجع واتساب؛ لا تستخدم رقم الجوال أو رقم الحجز.")
-    row = AttributionHandoff.objects.filter(reference_hash=_digest("handoff", code)).first()
+    handoffs = AttributionHandoff.objects
+    if for_update:
+        handoffs = handoffs.select_for_update()
+    row = handoffs.filter(reference_hash=_digest("handoff", code)).first()
     if row is None or row.revoked_at or row.expires_at <= timezone.now():
         raise ValidationError("مرجع واتساب غير صالح أو انتهت صلاحيته؛ لم يُثبت مصدر الإعلان.")
     return row
@@ -284,6 +287,74 @@ def bind_session(request, quote):
                 "closure_method": "self_service",
             },
         )
+
+
+def existing_booking_reference_targets():
+    from apps.reservations.models import Reservation
+
+    return Reservation.objects.filter(
+        hostaway_reservation_id__isnull=False,
+        source_type=Reservation.SourceType.DIRECT_WEBSITE,
+        normalized_status__in=Reservation.ACTIVE_STATUSES,
+        is_test=False,
+        booking_intent__isnull=False,
+        stay_extension__isnull=True,
+    )
+
+
+def can_add_booking_reference(binding):
+    return binding is None or (
+        binding.linkage in {"unknown", "staff_reported"}
+        and not binding.revoked_at
+        and not binding.handoff_id
+        and not binding.journey_hash
+        and not binding.snapshot
+    )
+
+
+@transaction.atomic
+def bind_existing_booking_reference(hostaway_id, *, code, actor):
+    """Add a prior consented source to an existing booking without replacing evidence."""
+    handoff = lookup(code, for_update=True)
+    reservation = (
+        existing_booking_reference_targets()
+        .select_for_update(of=("self",))
+        .select_related("booking_intent__quote")
+        .filter(hostaway_reservation_id=hostaway_id)
+        .first()
+    )
+    if reservation is None:
+        raise ValidationError("ربط المرجع متاح لحجز موقع مؤكد وله طلب أصلي.")
+
+    quote = reservation.booking_intent.quote
+    if handoff.created_at > quote.created_at:
+        raise ValidationError("مرجع الاستفسار أحدث من طلب الحجز.")
+    consent_evidence = handoff.snapshot.get("consent", {})
+    if (
+        consent_evidence.get("analytics") is not True
+        or consent_evidence.get("version") != settings.COOKIE_CONSENT_VERSION
+    ):
+        raise ValidationError("لا توجد موافقة قياس صالحة لهذا المرجع.")
+
+    binding = BookingAttribution.objects.select_for_update().filter(quote=quote).first()
+    if binding and binding.revoked_at:
+        raise ValidationError("أُلغي إذن القياس لهذا الحجز.")
+    if binding and binding.handoff_id == handoff.pk:
+        return binding
+    if BookingAttribution.objects.filter(handoff=handoff).exists():
+        raise ValidationError("استُخدم هذا المرجع لحجز آخر.")
+    if not can_add_booking_reference(binding):
+        raise ValidationError("يوجد مصدر موثق لهذا الحجز بالفعل.")
+
+    binding = binding or BookingAttribution(quote=quote)
+    binding.handoff = handoff
+    binding.journey_hash = handoff.journey_hash
+    binding.snapshot = handoff.snapshot
+    binding.linkage = "reference_linked"
+    binding.closure_method = "admin_whatsapp"
+    binding.recorded_by = actor
+    binding.save()
+    return binding
 
 
 def replace_quote_binding(old, new, *, manual_draft_id=None):

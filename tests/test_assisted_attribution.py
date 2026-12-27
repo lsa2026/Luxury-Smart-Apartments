@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 import pytest
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
@@ -20,6 +21,8 @@ from apps.core.attribution_models import AttributionHandoff, BookingAttribution
 from apps.core.marketing import EVENT_SCHEMAS, prepare_purchase_event, sanitize_analytics_event
 from apps.core.models import MarketingEventReceipt, SiteSetting
 from apps.payments.purchase_receipts import receipt_for, redirect_verified_purchase
+from apps.reservations import booking_workspace
+from apps.reservations.models import Reservation
 from tests.test_day_use08 import rig as day_use_rig  # noqa: F401
 from tests.test_hyperpay import HYPERPAY_SETTINGS
 from tests.test_payment_link_purchase_receipts import callback, paid
@@ -223,6 +226,84 @@ def test_code_cannot_be_bound_to_a_different_booking_anchor():
     with pytest.raises(ValidationError, match="طلب آخر"):
         aa.bind_admin(other, code=code)
     assert BookingAttribution.objects.get(quote=reservation.booking_intent.quote).handoff_id
+
+
+def test_operations_links_booking_without_touching_provider_or_receipts(client, monkeypatch):
+    r = visitor()
+    source(r)
+    code = aa.handoff(r)
+    reservation, _, _ = paid()
+    reservation.source_type = Reservation.SourceType.DIRECT_WEBSITE
+    reservation.save(update_fields=["source_type"])
+    quote_ = reservation.booking_intent.quote
+    previous = aa.bind_admin(quote_, staff_source="referral")
+    owner = get_user_model().objects.create_superuser(username="source-owner")
+    client.force_login(owner)
+    hostaway_id = reservation.hostaway_reservation_id
+    url = reverse("notifications:channel_booking_detail", args=[hostaway_id])
+    row = {
+        "id": hostaway_id,
+        "channelId": 2018,
+        "channelName": "direct",
+        "status": "new",
+        "listingMapId": reservation.hostaway_listing_map_id,
+        "arrivalDate": reservation.check_in.isoformat(),
+        "departureDate": reservation.check_out.isoformat(),
+        "phone": "",
+    }
+    provider = Mock()
+    provider.return_value.__enter__ = Mock(return_value=provider)
+    provider.return_value.__exit__ = Mock(return_value=False)
+    provider.get_paid_source_document.return_value = {"status": "success", "result": row}
+    monkeypatch.setattr(booking_workspace, "HostawayClient", provider)
+    assert b"data-booking-reference-form" in client.get(url).content
+    booking_before = Reservation.objects.values().get(pk=reservation.pk)
+    receipt_count = MarketingEventReceipt.objects.count()
+    data = {
+        "action": "link_inquiry_reference",
+        "attribution_reference": code[:22] + "\n " + code[22:],
+        "phone": "+16502530001",
+    }
+    provider.reset_mock()
+    for _ in range(2):
+        result = client.post(url, data, HTTP_ACCEPT="application/json")
+        assert result.status_code == 200 and result.json()["saved"]
+        assert code not in result.content.decode()
+    provider.assert_not_called()
+    previous.refresh_from_db()
+    assert previous.linkage == "reference_linked"
+    assert previous.staff_source == "referral"
+    assert previous.recorded_by == owner
+    assert previous.snapshot["first"]["campaign_id"] == CAMPAIGN
+    assert Reservation.objects.values().get(pk=reservation.pk) == booking_before
+    assert MarketingEventReceipt.objects.count() == receipt_count
+
+    page = client.get(url).content.decode()
+    assert "مرتبط بمرجع واتساب" in page
+    assert "data-booking-reference-form" not in page
+    assert code not in page
+
+
+def test_existing_booking_reference_rejects_ineligible_or_conflicting_evidence():
+    r = visitor()
+    source(r)
+    code = aa.handoff(r)
+    reservation, _, _ = paid()
+    reservation.source_type = Reservation.SourceType.DIRECT_WEBSITE
+    reservation.save(update_fields=["source_type"])
+    quote_ = reservation.booking_intent.quote
+    hostaway_id = reservation.hostaway_reservation_id
+    later = aa.handoff(r)
+    with pytest.raises(ValidationError, match="أحدث"):
+        aa.bind_existing_booking_reference(hostaway_id, code=later, actor=None)
+    aa.bind_session(r, quote_)
+    with pytest.raises(ValidationError, match="مصدر موثق"):
+        aa.bind_existing_booking_reference(hostaway_id, code=code, actor=None)
+    reservation.normalized_status = Reservation.Status.CANCELLED
+    reservation.save(update_fields=["normalized_status"])
+    with pytest.raises(ValidationError, match="حجز موقع مؤكد"):
+        aa.bind_existing_booking_reference(hostaway_id, code=code, actor=None)
+    assert not hasattr(aa.lookup(code), "binding")
 
 
 def test_withdrawal_revokes_private_bridge_and_suppresses_future_enrichment():

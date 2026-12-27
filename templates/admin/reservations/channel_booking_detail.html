@@ -80,6 +80,26 @@
               </div>
             </div>
           </form>
+          {% if attribution_form or attribution_summary %}
+            <div class="lsa-quick-edit__summary">
+              <h3>مصدر الاستفسار</h3>
+              {% if attribution_form %}
+                <form method="post" action="{{ editor_url }}" data-booking-reference-form>
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="link_inquiry_reference">
+                  <label>{{ attribution_form.attribution_reference.label }} {{ attribution_form.attribution_reference }}</label>
+                  <button type="submit" class="lsa-channel__button">ربط المرجع</button>
+                </form>
+                <p data-booking-reference-notice role="status" hidden></p>
+              {% elif attribution_summary.revoked %}
+                <p>أُلغي إذن القياس لهذا الحجز.</p>
+              {% else %}
+                <p>{{ attribution_summary.label }}</p>
+                <p>المصدر الأول {{ attribution_summary.first_source }} · آخر مصدر {{ attribution_summary.last_source }}</p>
+                <p>الحملة الأولى {{ attribution_summary.first_campaign }} · آخر حملة {{ attribution_summary.last_campaign }}</p>
+              {% endif %}
+            </div>
+          {% endif %}
         </section>
         <details class="lsa-quick-edit__actions">
           <summary>إجراءات الحجز</summary>
