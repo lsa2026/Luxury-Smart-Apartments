@@ -4,6 +4,17 @@ from django.core.exceptions import ValidationError
 from .assisted_attribution import lookup
 
 
+class ExistingBookingReferenceForm(forms.Form):
+    attribution_reference = forms.CharField(
+        label="مرجع الاستفسار من رسالة واتساب",
+        max_length=80,
+        widget=forms.TextInput(attrs={"dir": "ltr", "autocomplete": "off", "placeholder": "LSA-…"}),
+    )
+
+    def clean_attribution_reference(self):
+        return "".join(self.cleaned_data["attribution_reference"].split()).upper()
+
+
 class AttributionInputForm(forms.Form):
     attribution_reference = forms.CharField(
         required=False,

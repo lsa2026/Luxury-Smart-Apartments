@@ -154,10 +154,37 @@
     }
   }
   drawer.addEventListener("submit", event => {
+    if (event.target.matches("[data-booking-reference-form]")) {
+      event.preventDefault();
+      linkReference(event.target);
+      return;
+    }
     if (event.target !== editor()) return;
     event.preventDefault();
     save(event.target);
   });
+  async function linkReference(form) {
+    if (busy || !form.reportValidity()) return;
+    const notice = form.parentElement.querySelector("[data-booking-reference-notice]");
+    busy = true;
+    notice.hidden = false;
+    notice.textContent = "جارٍ التحقق من المرجع…";
+    try {
+      const response = await fetch(form.action, {
+        method: "POST", body: new FormData(form), headers: {Accept: "application/json"}, cache: "no-store",
+      });
+      const result = await response.json();
+      notice.textContent = result.notice;
+      if (response.ok && result.saved) {
+        form.reset();
+        form.hidden = true;
+      }
+    } catch (_) {
+      notice.textContent = "تعذّر تأكيد الربط. أعد فتح الحجز للتحقق من المصدر.";
+    } finally {
+      busy = false;
+    }
+  }
   drawer.addEventListener("input", () => {
     if (!busy) report(hasChanges() ? "لديك تعديلات غير محفوظة." : "");
   });
