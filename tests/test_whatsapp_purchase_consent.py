@@ -203,6 +203,8 @@ def test_unknown_signature_staleness_duplicates_and_closed_feature_fail_closed(
     assert client.post(url, {}, content_type="application/json").status_code == 405
     assert client.head(url, headers={REQUEST_HEADER: "AQ=="}).status_code == 400
     settings.ADS_WHATSAPP_CLICK_EXPORT_ENABLED = False
+    assert authorization(query(client, [key]))["allowed"] == []
+    settings.ADS_WHATSAPP_PURCHASE_CONSENT_KEY = ""
     response = query(client, [key])
     assert response.status_code == 503 and HEADER not in response
 

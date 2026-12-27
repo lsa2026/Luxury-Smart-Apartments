@@ -147,11 +147,7 @@ def current_consent(request):
     request._disable_google_integrations = True
     secret = settings.ADS_WHATSAPP_PURCHASE_CONSENT_KEY
     starts_at = _stamp(settings.ADS_WHATSAPP_PURCHASE_EXPORT_FROM)
-    if (
-        not settings.ADS_WHATSAPP_CLICK_EXPORT_ENABLED
-        or not HEX64.fullmatch(secret)
-        or starts_at is None
-    ):
+    if not HEX64.fullmatch(secret) or starts_at is None:
         return _json({"state": "unavailable"}, status=503)
     if request.GET:
         return _json({"state": "invalid"}, status=400)
@@ -175,7 +171,13 @@ def current_consent(request):
     if packet is None:
         return _json({"state": "invalid"}, status=400)
     try:
-        allowed = _allowed(packet["keys"], starts_at)
+        # Prove the authenticated read with a signed empty response before
+        # either the receiver or real Purchase delivery is enabled.
+        allowed = (
+            _allowed(packet["keys"], starts_at)
+            if settings.ADS_WHATSAPP_CLICK_EXPORT_ENABLED
+            else []
+        )
     except DatabaseError:
         return _json({"state": "unavailable"}, status=503)
     checked_at = timezone.now()
