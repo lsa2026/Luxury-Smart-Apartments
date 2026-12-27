@@ -1,5 +1,6 @@
 from django.urls import path
 
+from apps.core import whatsapp_purchase_consent
 from apps.loyalty import invitation_api
 from apps.payments import aseel_website_link, payment_request_source
 from apps.reservations import (
@@ -28,6 +29,11 @@ from .views import hostaway_unified_webhook
 app_name = "integrations"
 
 urlpatterns = [
+    path(
+        "ads-whatsapp/consent-current/",
+        whatsapp_purchase_consent.current_consent,
+        name="ads_whatsapp_purchase_consent",
+    ),
     path(
         "aseel/website-payment-link/",
         aseel_website_link.lookup,

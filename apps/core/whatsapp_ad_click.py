@@ -249,28 +249,7 @@ class PurchaseClick:
 
 
 @sensitive_variables()
-def purchase_candidate(reservation):
-    """Single canonical order and original HyperPay receipt evidence, without sending."""
-    from apps.payments.models import PaymentAttempt
-    from apps.reservations.models import Reservation
-
-    from .hostaway_purchase_identity import in_scope, stored_pin
-    from .site_business_facts import financial_facts
-
-    window_days = settings.ADS_WHATSAPP_CLICK_PURCHASE_WINDOW_DAYS
-    if (
-        not settings.ADS_WHATSAPP_CLICK_EXPORT_ENABLED
-        or not capture_enabled()
-        or not 1 <= window_days <= 90
-        or reservation.is_test
-        or not reservation.hostaway_reservation_id
-        or not reservation.booking_intent_id
-        or reservation.normalized_status not in Reservation.ACTIVE_STATUSES
-        or not in_scope(reservation)
-        or hasattr(reservation, "stay_extension")
-    ):
-        return None
-    now = timezone.now()
+def current_click(reservation, *, now):
     click = (
         WhatsAppAdClick.objects.select_related("booking__handoff")
         .filter(
@@ -297,6 +276,63 @@ def purchase_candidate(reservation):
         or not click.captured_at <= handoff.created_at <= quote_created_at
     ):
         return None
+    return click
+
+
+@sensitive_variables()
+def checked_click(click, *, window_days):
+    try:
+        raw = _cipher().decrypt(bytes(click.ciphertext)).decode("ascii")
+    except (InvalidToken, ValueError):
+        return None
+    if not CLICK_FORMAT.fullmatch(raw) or not constant_time_compare(
+        click.click_digest or "", _click_digest(click.kind, raw)
+    ):
+        return None
+    checked_at = timezone.now()
+    expires_at = min(click.expires_at, click.captured_at + timedelta(days=window_days))
+    if (
+        checked_at >= expires_at
+        or not WhatsAppAdClick.objects.filter(
+            pk=click.pk,
+            booking_id=click.booking_id,
+            revoked_at__isnull=True,
+            conflicted_at__isnull=True,
+            booking__revoked_at__isnull=True,
+            booking__handoff__revoked_at__isnull=True,
+        ).exists()
+    ):
+        return None
+    return raw, checked_at, expires_at
+
+
+@sensitive_variables()
+def purchase_candidate(reservation):
+    """Single canonical order and original HyperPay receipt evidence, without sending."""
+    from apps.payments.models import PaymentAttempt
+    from apps.reservations.models import Reservation
+
+    from .hostaway_purchase_identity import in_scope, stored_pin
+    from .site_business_facts import financial_facts
+
+    window_days = settings.ADS_WHATSAPP_CLICK_PURCHASE_WINDOW_DAYS
+    if (
+        not settings.ADS_WHATSAPP_CLICK_EXPORT_ENABLED
+        or not capture_enabled()
+        or not 1 <= window_days <= 90
+        or reservation.is_test
+        or not reservation.hostaway_reservation_id
+        or not reservation.booking_intent_id
+        or reservation.normalized_status not in Reservation.ACTIVE_STATUSES
+        or not in_scope(reservation)
+        or hasattr(reservation, "stay_extension")
+    ):
+        return None
+    now = timezone.now()
+    click = current_click(reservation, now=now)
+    if click is None:
+        return None
+    handoff = click.booking.handoff
     attempts = list(
         PaymentAttempt.objects.filter(
             booking_intent_id=reservation.booking_intent_id,
@@ -321,29 +357,12 @@ def purchase_candidate(reservation):
         return None
     try:
         pin = stored_pin(reservation)
-        raw = _cipher().decrypt(bytes(click.ciphertext)).decode("ascii")
-    except (InvalidToken, ValueError):
+    except ValueError:
         return None
-    if (
-        not pin
-        or not CLICK_FORMAT.fullmatch(raw)
-        or not constant_time_compare(click.click_digest or "", _click_digest(click.kind, raw))
-    ):
+    checked = checked_click(click, window_days=window_days)
+    if not pin or not checked:
         return None
-    checked_at = timezone.now()
-    expires_at = min(click.expires_at, click.captured_at + timedelta(days=window_days))
-    if (
-        checked_at >= expires_at
-        or not WhatsAppAdClick.objects.filter(
-            pk=click.pk,
-            booking_id=click.booking_id,
-            revoked_at__isnull=True,
-            conflicted_at__isnull=True,
-            booking__revoked_at__isnull=True,
-            booking__handoff__revoked_at__isnull=True,
-        ).exists()
-    ):
-        return None
+    raw, checked_at, expires_at = checked
     return PurchaseClick(
         site_alias=pin["site_alias"],
         order_id=pin["order_id"],
