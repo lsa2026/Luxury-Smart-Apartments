@@ -1,5 +1,7 @@
 """Authenticated, current Site authorization evaluated during the connector's read."""
 
+import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -13,21 +15,25 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.debug import sensitive_variables
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_http_methods
 
 from apps.reservations.models import HostawayReservationOperation
 
 from .whatsapp_admin_purchase import admin_purchase
 
 HEADER = "X-LSA-Ads-Consent-Signature"
+REQUEST_HEADER = "X-LSA-Ads-Consent-Request"
+RESPONSE_HEADER = "X-LSA-Ads-Consent-Response"
 REQUEST_DOMAIN = b"lsa01.whatsapp.google.consent.request.v1\n"
 RESPONSE_DOMAIN = b"lsa01.whatsapp.google.consent.response.v1\n"
 MAX_KEYS = 20
 MAX_BODY = 1800
+MAX_HEADER = 2400
 CLOCK_TOLERANCE = timedelta(seconds=30)
 READ_BUDGET = timedelta(seconds=2)
 HEX32 = re.compile(r"[0-9a-f]{32}")
 HEX64 = re.compile(r"[0-9a-f]{64}")
+BASE64URL = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def _json(data, *, status=200):
@@ -58,6 +64,20 @@ def _unique_object(pairs):
 @sensitive_variables()
 def sign(key, domain, body):
     return hmac.new(key, domain + body, hashlib.sha256).hexdigest()
+
+
+def encode_packet(body):
+    return base64.urlsafe_b64encode(body).decode("ascii").rstrip("=")
+
+
+def _decode_packet(value):
+    if not 0 < len(value) <= MAX_HEADER or not BASE64URL.fullmatch(value):
+        return None
+    try:
+        body = base64.b64decode(value + "=" * (-len(value) % 4), altchars=b"-_", validate=True)
+    except (ValueError, binascii.Error):
+        return None
+    return body if 0 < len(body) <= MAX_BODY and encode_packet(body) == value else None
 
 
 def _packet(body, now):
@@ -121,7 +141,7 @@ def _allowed(keys, starts_at):
 
 
 @csrf_exempt
-@require_POST
+@require_http_methods(["HEAD"])
 @sensitive_variables()
 def current_consent(request):
     request._disable_google_integrations = True
@@ -133,16 +153,16 @@ def current_consent(request):
         or starts_at is None
     ):
         return _json({"state": "unavailable"}, status=503)
-    if request.content_type != "application/json" or request.GET:
+    if request.GET:
         return _json({"state": "invalid"}, status=400)
     try:
         declared_length = int(request.META.get("CONTENT_LENGTH", "0"))
     except ValueError:
         return _json({"state": "invalid"}, status=400)
-    if declared_length < 0 or declared_length > MAX_BODY:
+    if declared_length or request.META.get("HTTP_TRANSFER_ENCODING"):
         return _json({"state": "invalid"}, status=400)
-    body = request.read(MAX_BODY + 1)
-    if not body or len(body) > MAX_BODY:
+    body = _decode_packet(request.headers.get(REQUEST_HEADER, ""))
+    if not body:
         return _json({"state": "invalid"}, status=400)
     key = bytes.fromhex(secret)
     signature = request.headers.get(HEADER, "")
@@ -161,7 +181,7 @@ def current_consent(request):
     checked_at = timezone.now()
     if checked_at - now > READ_BUDGET:
         return _json({"state": "unavailable"}, status=503)
-    response: HttpResponse = _json(
+    encoded_response = _json(
         {
             "v": 1,
             "nonce": packet["nonce"],
@@ -169,5 +189,9 @@ def current_consent(request):
             "allowed": allowed,
         }
     )
-    response[HEADER] = sign(key, RESPONSE_DOMAIN, response.content)
+    response = HttpResponse(status=200)
+    for header in ("Cache-Control", "Referrer-Policy", "X-Robots-Tag"):
+        response[header] = encoded_response[header]
+    response[RESPONSE_HEADER] = encode_packet(encoded_response.content)
+    response[HEADER] = sign(key, RESPONSE_DOMAIN, encoded_response.content)
     return response

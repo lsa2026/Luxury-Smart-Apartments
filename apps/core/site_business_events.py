@@ -15,6 +15,7 @@ from django.utils import timezone
 
 from apps.reservations.models import HostawayReservationOperation, Reservation
 
+from . import whatsapp_purchase_route as whatsapp_route
 from .direct_ads_business_facts import sign_facts, signing_key
 from .hostaway_purchase_identity import in_scope, metadata_operation_locked
 from .site_business_facts import build_site_facts
@@ -129,12 +130,17 @@ def _finish(pk, lease, *, ack=None, error="", blocked=False):
                 original_paid_at=ctx.get("original_paid_at") or payload["financial"]["paid_at"],
                 last_ack_digest=pending["digest"],
             )
+            whatsapp_route.after_facts_ack(op, ctx, payload)
         op.ads_context = ctx
         op.status = (
             "blocked"
             if blocked
             else "succeeded"
-            if (ack and ctx.get("acked_hint", 0) >= ctx.get("hint_generation", 0))
+            if (
+                ack
+                and ctx.get("acked_hint", 0) >= ctx.get("hint_generation", 0)
+                and not whatsapp_route.needs_outbox_work(ctx)
+            )
             else "prepared"
         )
         op.error_code = error
@@ -144,6 +150,28 @@ def _finish(pk, lease, *, ack=None, error="", blocked=False):
         "status": "blocked" if blocked else "succeeded" if op.status == "succeeded" else "pending",
         "code": error,
     }
+
+
+def _finish_whatsapp(pk, lease, kind, result):
+    with transaction.atomic():
+        op = HostawayReservationOperation.objects.select_for_update().get(pk=pk)
+        ctx = dict(op.ads_context)
+        if ctx.get("lease") != lease:
+            return {"status": "stale"}
+        ctx.pop("lease", None)
+        error = whatsapp_route.save_ack(op, ctx, kind, result)
+        route = ctx[whatsapp_route.CONTEXT]
+        route["failures"] = route.get("failures", 0) + 1 if error else 0
+        stop = bool(error and (result in {"rejected", "suppressed"} or route["failures"] >= 8))
+        done = bool(
+            not error
+            and not whatsapp_route.needs_outbox_work(ctx)
+            and ctx["acked_hint"] >= ctx["hint_generation"]
+        )
+        op.status = "blocked" if stop else "succeeded" if done else "prepared"
+        op.ads_context, op.error_code = ctx, error
+        op.save(update_fields=["ads_context", "status", "error_code", "updated_at"])
+    return {"status": "blocked" if stop else "succeeded" if done else "pending", "code": error}
 
 
 def deliver_site_event(operation_id, *, client=None):
@@ -176,7 +204,8 @@ def deliver_site_event(operation_id, *, client=None):
             # must be reviewed rather than silently re-owned by this transport.
             return {"status": "blocked", "code": "site_facts_previous_transport_pending"}
         pending = ctx.get("pending_event")
-        if not pending:
+        route_work = whatsapp_route.command(ctx) if not pending else None
+        if not pending and not route_work:
             if ctx.get("acked_hint", 0) >= ctx.get("hint_generation", 1):
                 return {"status": "succeeded"}
             # The sole historical case001 was revision1. The new event profile
@@ -203,6 +232,10 @@ def deliver_site_event(operation_id, *, client=None):
         op.save(
             update_fields=["ads_context", "status", "started_at", "attempt_count", "updated_at"]
         )
+    if route_work:
+        kind, data = route_work
+        result = whatsapp_route.transmit(kind, data, op.pk, lease)
+        return _finish_whatsapp(op.pk, lease, kind, result)
     try:
         body = canonical(pending["envelope"]).encode()
         if len(body) > 16384:

@@ -1,3 +1,4 @@
+import base64
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -15,7 +16,15 @@ from apps.core.models import MarketingEventReceipt
 from apps.core.paid_feed_models import PaidPurchaseIdentity
 from apps.core.paid_source_identity import canonical_purchase_fence
 from apps.core.whatsapp_admin_purchase import POLICY, admin_purchase
-from apps.core.whatsapp_purchase_consent import HEADER, REQUEST_DOMAIN, RESPONSE_DOMAIN, sign
+from apps.core.whatsapp_purchase_consent import (
+    HEADER,
+    REQUEST_DOMAIN,
+    REQUEST_HEADER,
+    RESPONSE_DOMAIN,
+    RESPONSE_HEADER,
+    encode_packet,
+    sign,
+)
 from apps.payments.models import OfflinePaymentReceipt
 from apps.payments.purchase_receipts import receipt_for
 from apps.reservations.manual_bookings import _manual_intent_idempotency_key
@@ -88,12 +97,21 @@ def query(client, keys, *, sent_at=None, signature=None, nonce="c" * 32):
             "sent_at": (sent_at or timezone.now()).isoformat(),
         }
     ).encode()
-    return client.post(
+    return client.head(
         reverse("integrations:ads_whatsapp_purchase_consent"),
-        data=body,
-        content_type="application/json",
-        headers={HEADER: signature or sign(KEY, REQUEST_DOMAIN, body)},
+        headers={
+            HEADER: signature or sign(KEY, REQUEST_DOMAIN, body),
+            REQUEST_HEADER: encode_packet(body),
+        },
     )
+
+
+def authorization(response):
+    packed = response[RESPONSE_HEADER]
+    body = base64.urlsafe_b64decode(packed + "=" * (-len(packed) % 4))
+    assert response[HEADER] == sign(KEY, RESPONSE_DOMAIN, body)
+    assert response.content == b""
+    return json.loads(body)
 
 
 def test_admin_owner_and_current_consent_do_not_create_a_browser_receipt(
@@ -115,19 +133,18 @@ def test_admin_owner_and_current_consent_do_not_create_a_browser_receipt(
     assert str(reservation.hostaway_reservation_id) not in json.dumps(private_body)
     response = query(client, sorted([pin["site_alias"], "a" * 64]))
     assert response.status_code == 200
-    assert response.json()["allowed"] == [pin["site_alias"]]
-    assert response.json()["nonce"] == "c" * 32
-    assert response[HEADER] == sign(KEY, RESPONSE_DOMAIN, response.content)
+    assert authorization(response)["allowed"] == [pin["site_alias"]]
+    assert authorization(response)["nonce"] == "c" * 32
     assert response["Cache-Control"] == "no-store, private"
-    assert CLICK.encode() not in response.content
-    assert pin["order_id"].encode() not in response.content
+    assert CLICK not in json.dumps(authorization(response))
+    assert pin["order_id"] not in json.dumps(authorization(response))
 
     assert receipt_for(attempt) is None
     assert not MarketingEventReceipt.objects.exists()
 
     assisted_attribution.withdraw(session)
     result = query(client, [pin["site_alias"]], nonce="b" * 32)
-    assert result.status_code == 200 and result.json()["allowed"] == []
+    assert result.status_code == 200 and authorization(result)["allowed"] == []
     assert not whatsapp_ad_click.WhatsAppAdClick.objects.get().ciphertext
     assert receipt_for(attempt) is None
     assert PaidPurchaseIdentity.objects.count() == 1
@@ -145,7 +162,7 @@ def test_other_flows_do_not_authorize_route2(client, enabled_current_read, setti
         reservation.booking_intent.save(update_fields=["idempotency_key"])
     response = query(client, [pin["site_alias"]])
     assert response.status_code == 200
-    assert response.json()["allowed"] == []
+    assert authorization(response)["allowed"] == []
     if state == "direct":
         receipt = receipt_for(attempt)
         assert receipt.object_reference_hash == pin["order_id"] and receipt.status == "prepared"
@@ -160,17 +177,17 @@ def test_preexisting_browser_purchase_is_not_adopted(client, enabled_current_rea
         object_reference_hash=MarketingEventReceipt.reference_hmac(reservation.public_reference),
         status=status,
     )
-    assert query(client, [pin["site_alias"]]).json()["allowed"] == []
+    assert authorization(query(client, [pin["site_alias"]]))["allowed"] == []
     receipt.refresh_from_db()
     assert receipt.status == status
 
 
 def test_refund_or_suspension_prevents_read_time_authorization(client, enabled_current_read):
     _, reservation, attempt, pin = booking()
-    assert query(client, [pin["site_alias"]]).json()["allowed"] == [pin["site_alias"]]
+    assert authorization(query(client, [pin["site_alias"]]))["allowed"] == [pin["site_alias"]]
     attempt.status = "refunded"
     attempt.save(update_fields=["status"])
-    assert query(client, [pin["site_alias"]]).json()["allowed"] == []
+    assert authorization(query(client, [pin["site_alias"]]))["allowed"] == []
 
 
 def test_unknown_signature_staleness_duplicates_and_closed_feature_fail_closed(
@@ -182,6 +199,9 @@ def test_unknown_signature_staleness_duplicates_and_closed_feature_fail_closed(
     assert query(client, [key, key]).status_code == 400
     assert query(client, [key] * 21).status_code == 400
     assert query(client, [key], nonce="not-a-nonce").status_code == 400
+    url = reverse("integrations:ads_whatsapp_purchase_consent")
+    assert client.post(url, {}, content_type="application/json").status_code == 405
+    assert client.head(url, headers={REQUEST_HEADER: "AQ=="}).status_code == 400
     settings.ADS_WHATSAPP_CLICK_EXPORT_ENABLED = False
     response = query(client, [key])
     assert response.status_code == 503 and HEADER not in response
@@ -216,5 +236,5 @@ def test_withdrawal_committed_before_final_read_wins(enabled_current_read, monke
         finally:
             withdrawn.set()
         response = result.result(timeout=6)
-    assert response.status_code == 200 and response.json()["allowed"] == []
+    assert response.status_code == 200 and authorization(response)["allowed"] == []
     assert not MarketingEventReceipt.objects.exists()

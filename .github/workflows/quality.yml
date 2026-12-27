@@ -63,6 +63,7 @@ jobs:
           tests/test_site_business_facts.py
           tests/test_site_owner_acceptance.py
           tests/test_whatsapp_purchase_consent.py
+          tests/test_whatsapp_purchase_ownership.py
           tests/test_phone_input_normalization.py
           tests/test_missing_booking_phones.py
           tests/test_unified_booking_workspace.py
