@@ -21,17 +21,38 @@ GOOGLE = {
 
 
 @pytest.mark.parametrize(
-    ("language", "label"),
+    ("language", "label", "banner_copy"),
     [
-        ("ar", "مطابقة البريد لتحسين القياس — اختياري"),
-        ("en", "Email matching for measurement — optional"),
-        ("fr", "Correspondance de l’e-mail pour la mesure — facultatif"),
+        (
+            "ar",
+            "مطابقة البريد مع Google لقياس الإعلانات",
+            "نستخدم ملفات تعريف الارتباط لتشغيل الموقع وقياس استخدامه، "
+            "يمكنك اختيار إعدادات الخصوصية المناسبة لك.",
+        ),
+        (
+            "en",
+            "Email matching with Google for ad measurement",
+            "We use cookies to run the site and measure how it is used.",
+        ),
+        (
+            "fr",
+            "Correspondance de l’e-mail avec Google pour la mesure publicitaire",
+            "Nous utilisons des cookies pour faire fonctionner le site et mesurer son utilisation.",
+        ),
     ],
 )
-def test_independent_opt_in_is_translated_unchecked_and_not_required(language, label):
+def test_independent_opt_in_is_translated_unchecked_and_not_required(language, label, banner_copy):
     with override_settings(**GOOGLE):
         content = Client().get(f"/{language}/").content.decode()
-    assert label in content
+    banner, dialog = content.split("data-consent-banner", 1)[1].split("data-consent-dialog", 1)
+    assert banner_copy in banner
+    assert "Google" not in banner and "SHA-256" not in banner and "data-consent-upd" not in banner
+    assert content.count("data-consent-reject") == 1
+    assert "data-consent-settings-reject" in dialog
+    if language == "ar":
+        for text in ("قبول الكل", "رفض اختياري", "تخصيص"):
+            assert text in banner
+    assert label in dialog and "Google Analytics" in dialog and "Google Ads" in dialog
     controls = re.findall(r"<input[^>]*data-consent-upd[^>]*>", content)
     assert len(controls) == 1
     assert "checked" not in controls[0] and "required" not in controls[0]
@@ -40,7 +61,7 @@ def test_independent_opt_in_is_translated_unchecked_and_not_required(language, l
 
 
 @pytest.mark.parametrize("language", ["ar", "en", "fr"])
-def test_checkout_scope_has_optional_controls_without_changing_booking_fields(language):
+def test_checkout_has_no_matching_prompt_and_keeps_the_booking_fields(language):
     client, _quote, reference = owned_client_quote()
     client.cookies[settings.LANGUAGE_COOKIE_NAME] = language
     with override_settings(**GOOGLE):
@@ -49,8 +70,12 @@ def test_checkout_scope_has_optional_controls_without_changing_booking_fields(la
     assert response.status_code == 200
     assert "data-upd-guest-form" in content
     assert "js/user-provided-data.js" in content
-    assert content.count("data-consent-upd") == 2  # Same preference, form and dialog.
-    assert 'name="guest_email"' in content
+    assert content.count("data-consent-upd") == 1
+    main = content.split('<main id="main-content"', 1)[1].split("</main>", 1)[0]
+    assert "data-consent-upd" not in main and "data-consent-settings" not in main
+    assert "Google Ads" not in main and "SHA-256" not in main
+    for field in ("guest_first_name", "guest_last_name", "guest_email", "guest_phone"):
+        assert f'name="{field}"' in main
     assert 'name="terms_accepted"' in content and 'name="house_rules_accepted"' in content
     assert 'data-analytics-event="begin_checkout"' in content
     assert "js/analytics.js" in content and "?v=20" in content
@@ -61,8 +86,9 @@ def test_checkout_scope_has_optional_controls_without_changing_booking_fields(la
 @pytest.mark.parametrize("page", ["privacy", "cookies"])
 def test_privacy_and_cookie_policies_describe_hashing_and_withdrawal(language, page):
     content = Client().get(f"/{language}/legal/{page}/").content.decode()
-    assert "SHA-256" in content
+    assert "SHA-256" not in content
     assert "Google Ads" in content
+    assert "data-consent-settings" in content
     assert "policies.google.com/privacy" in content
 
 

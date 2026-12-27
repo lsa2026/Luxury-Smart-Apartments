@@ -155,7 +155,7 @@
                             <path d="m5 12 4 4L19 6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"/>
                         </svg>
                     </span>
-                    <p>{% if current_language_code == "ar" %}بياناتك محمية وتُستخدم لإعداد الحجز. مشاركة بصمة البريد مع Google اختيارية وتتطلب موافقة مستقلة أدناه.{% elif current_language_code == "fr" %}Vos informations sont protégées et servent à préparer la réservation. Le partage de l’empreinte de votre e-mail avec Google est facultatif et nécessite un consentement distinct ci-dessous.{% else %}Your details are protected and used to prepare your booking. Sharing your email fingerprint with Google is optional and requires the separate consent below.{% endif %}</p>
+                    <p>{% if current_language_code == "ar" %}نستخدم بيانات التواصل لإتمام حجزك.{% elif current_language_code == "fr" %}Vos coordonnées nous permettent de finaliser votre réservation.{% else %}We use your contact details to complete your booking.{% endif %}</p>
                 </div>
 
                 {% if quote_is_usable %}
@@ -244,15 +244,6 @@
                                 {% if guest_form.guest_phone.help_text %}<small id="guest-phone-help">{{ guest_form.guest_phone.help_text }}</small>{% endif %}
                             </div>
                         </div>
-
-                        {% if google_config.gtm_enabled and google_config.ga4_enabled %}
-                        <div class="quote-review__privacy-note">
-                            <div>
-                                {% include "includes/user_provided_data_choice.html" %}
-                                <button type="button" class="button button--secondary" data-consent-settings>{% trans "Cookie settings" %}</button>
-                            </div>
-                        </div>
-                        {% endif %}
 
                         <details class="guest-journey__optional"{% if guest_form.special_requests.errors %} open{% endif %}>
                             <summary>

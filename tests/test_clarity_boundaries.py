@@ -71,4 +71,5 @@ def test_disclosure_is_in_all_policy_languages(language, page):
     content = Client().get(f"/{language}/legal/{page}/").content.decode()
     assert "Microsoft Clarity" in content
     assert "privacy.microsoft.com/privacystatement" in content
-    assert "SHA-256" in content  # Existing Google disclosure remains.
+    assert 'id="google-email-matching"' in content
+    assert "policies.google.com/privacy" in content

@@ -33,7 +33,8 @@ def consent_cookie(**changes):
                 "analytics": True,
                 "marketing": True,
                 "userProvidedData": True,
-                "userProvidedDataVersion": 1,
+                "userProvidedDataVersion": 2,
+                "userProvidedDataAt": "2026-12-27T10:48:15.109Z",
                 **changes,
             }
         )
@@ -48,7 +49,11 @@ def test_ads_hash_requires_current_independent_consent_and_valid_email():
         {"analytics": False},
         {"marketing": False},
         {"userProvidedData": False},
+        {"userProvidedDataVersion": 1},
         {"userProvidedDataVersion": 0},
+        {"userProvidedDataAt": None},
+        {"userProvidedDataAt": "2026-02-30T09:05:00.000Z"},
+        {"userProvidedDataAt": "2026-12-27T10:48:15.109+03:00"},
         {"version": 999},
         {"userProvidedData": "true"},
         {"userProvidedDataVersion": True},
@@ -62,6 +67,12 @@ def test_ads_hash_requires_current_independent_consent_and_valid_email():
     request.COOKIES["lsa_cookie_consent"] = consent_cookie()
     for email in ("", "broken", "x @gmail.com"):
         assert consented_purchase_email_hash(request, email) == ""
+    assert consented_purchase_email_hash(request, " Synthetic.Guest@GMAIL.COM ") == (
+        hashlib.sha256(b"syntheticguest@gmail.com").hexdigest()
+    )
+    request.COOKIES["lsa_cookie_consent"] = consent_cookie(
+        userProvidedDataVersion=1, timestamp="2026-12-27T10:48:15.109Z"
+    )
     assert consented_purchase_email_hash(request, " Synthetic.Guest@GMAIL.COM ") == (
         hashlib.sha256(b"syntheticguest@gmail.com").hexdigest()
     )
