@@ -47,6 +47,8 @@ def test_independent_opt_in_is_translated_unchecked_and_not_required(language, l
     banner, dialog = content.split("data-consent-banner", 1)[1].split("data-consent-dialog", 1)
     assert banner_copy in banner
     assert "Google" not in banner and "SHA-256" not in banner and "data-consent-upd" not in banner
+    assert content.count("data-consent-reject") == 1
+    assert "data-consent-settings-reject" in dialog
     if language == "ar":
         for text in ("قبول الكل", "رفض اختياري", "تخصيص"):
             assert text in banner

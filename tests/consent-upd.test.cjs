@@ -14,7 +14,7 @@ function run(stored, session = new Map()) {
         querySelector(s) {return {'[data-consent-analytics]': analytics,
             '[data-consent-marketing]': marketing, '[data-consent-upd]': upd,
             '[data-consent-clarity]': clarity,
-            '[data-consent-whatsapp-click]': whatsapp, '[data-consent-reject]': rejectSettings,
+            '[data-consent-whatsapp-click]': whatsapp, '[data-consent-settings-reject]': rejectSettings,
             '[data-consent-save]': save}[s] || null;}
         querySelectorAll() {return [];}
         addEventListener() {} showModal() {this.open = true;} close() {this.open = false;}

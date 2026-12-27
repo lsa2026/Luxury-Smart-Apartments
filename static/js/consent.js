@@ -255,7 +255,7 @@
     );
     const reject = () => choose(false, false, {userProvidedData: false});
     banner?.querySelector("[data-consent-reject]")?.addEventListener("click", reject);
-    dialog?.querySelector("[data-consent-reject]")?.addEventListener("click", reject);
+    dialog?.querySelector("[data-consent-settings-reject]")?.addEventListener("click", reject);
     banner?.querySelector("[data-consent-customize]")?.addEventListener(
         "click",
         openSettings,
