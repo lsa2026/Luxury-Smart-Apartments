@@ -9,6 +9,7 @@
     const maxAge = Number(body.dataset.cookieConsentMaxAge || "15552000");
     const secure = body.dataset.cookieConsentSecure === "true";
     const cookieName = "lsa_cookie_consent";
+    const providedDataVersion = 2;
 
     window.dataLayer = window.dataLayer || [];
     window.gtag = window.gtag || function gtag() {
@@ -24,6 +25,16 @@
     };
     if (consentModeEnabled) {
         window.gtag("consent", "default", defaultConsent);
+    }
+
+    function providedDataChoiceAt(choice) {
+        if (choice?.userProvidedDataVersion !== providedDataVersion
+            || typeof choice.userProvidedDataAt !== "string") {
+            return null;
+        }
+        const stamp = Date.parse(choice.userProvidedDataAt);
+        return Number.isFinite(stamp) && new Date(stamp).toISOString() === choice.userProvidedDataAt
+            ? choice.userProvidedDataAt : null;
     }
 
     function parseConsent() {
@@ -43,9 +54,9 @@
             ) {
                 return null;
             }
-            // Legacy cookie choices never grant the new, independent opt-in.
+            // Only the current purpose-specific settings choice can grant identity sharing.
             parsed.userProvidedData = parsed.userProvidedData === true
-                && parsed.userProvidedDataVersion === 1;
+                && parsed.analytics && parsed.marketing && providedDataChoiceAt(parsed) !== null;
             // Existing Google choices are not permission for the new Meta destination.
             parsed.metaMeasurement = parsed.metaMeasurement === true;
             // Existing choices are not permission for the new recording destination.
@@ -57,17 +68,29 @@
     }
 
     function writeConsent(choice) {
+        const prior = parseConsent();
+        const timestamp = new Date().toISOString();
+        const explicitProvidedDataChoice = typeof choice.userProvidedData === "boolean";
+        const providedData = choice.analytics && choice.marketing
+            && (explicitProvidedDataChoice ? choice.userProvidedData : prior?.userProvidedData === true);
+        let providedDataAt = providedDataChoiceAt(prior);
+        if ((explicitProvidedDataChoice || prior?.userProvidedData === true)
+            && (!providedDataAt || prior.userProvidedData !== providedData)) {
+            providedDataAt = timestamp;
+        }
         const value = {
             version,
             analytics: Boolean(choice.analytics),
             marketing: Boolean(choice.marketing),
-            userProvidedData: choice.userProvidedData === true,
-            userProvidedDataVersion: 1,
-            metaMeasurement: choice.marketing === true && choice.metaMeasurement === true,
-            clarityMeasurement: choice.analytics === true && choice.clarityMeasurement === true,
-            timestamp: new Date().toISOString(),
+            userProvidedData: providedData,
+            userProvidedDataVersion: providedDataVersion,
+            userProvidedDataAt: providedDataAt,
+            metaMeasurement: choice.marketing === true
+                && (choice.metaMeasurement ?? prior?.metaMeasurement) === true,
+            clarityMeasurement: choice.analytics === true
+                && (choice.clarityMeasurement ?? prior?.clarityMeasurement) === true,
+            timestamp,
         };
-        const prior = parseConsent();
         const explicitClickChoice = typeof choice.whatsappClick === "boolean";
         if (explicitClickChoice || prior?.whatsappClickConsentVersion === 1) {
             const previouslyGranted = prior?.ad_storage === true && prior?.ad_user_data === true;
@@ -167,20 +190,11 @@
     const marketingInput = dialog?.querySelector("[data-consent-marketing]");
     const clarityInput = dialog?.querySelector("[data-consent-clarity]");
     const whatsappClickInput = dialog?.querySelector("[data-consent-whatsapp-click]");
-    const providedDataInputs = [...document.querySelectorAll("[data-consent-upd]")];
-    const dialogProvidedDataInput = dialog?.querySelector("[data-consent-upd]");
+    const providedDataInput = dialog?.querySelector("[data-consent-upd]");
     let returnFocus = null;
 
-    function syncProvidedDataControls(choice) {
-        providedDataInputs.forEach((input) => {
-            input.checked = choice?.userProvidedData === true;
-        });
-    }
-
     function isUserProvidedDataAllowed() {
-        const choice = parseConsent();
-        return googleEnabled && consentEnabled && choice?.analytics === true
-            && choice?.marketing === true && choice?.userProvidedData === true;
+        return googleEnabled && consentEnabled && parseConsent()?.userProvidedData === true;
     }
 
     function openSettings() {
@@ -194,9 +208,9 @@
         if (whatsappClickInput) {
             whatsappClickInput.checked = current.whatsappClickConsentVersion === 1
                 && current.ad_storage === true && current.ad_user_data === true;
-            syncWhatsAppClickInput();
         }
-        syncProvidedDataControls(current);
+        if (providedDataInput) providedDataInput.checked = current.userProvidedData === true;
+        syncDependentChoices();
         returnFocus = document.activeElement;
         dialog.showModal();
         analyticsInput.focus();
@@ -209,22 +223,21 @@
         }
     }
 
-    function syncWhatsAppClickInput() {
+    function syncDependentChoices() {
         const enabled = analyticsInput.checked && marketingInput.checked;
-        whatsappClickInput.disabled = !enabled;
-        if (!enabled) whatsappClickInput.checked = false;
+        for (const input of [providedDataInput, whatsappClickInput]) {
+            if (input) {
+                input.disabled = !enabled;
+                if (!enabled) input.checked = false;
+            }
+        }
     }
 
-    if (whatsappClickInput) {
-        analyticsInput.addEventListener("change", syncWhatsAppClickInput);
-        marketingInput.addEventListener("change", syncWhatsAppClickInput);
-    }
+    analyticsInput?.addEventListener("change", syncDependentChoices);
+    marketingInput?.addEventListener("change", syncDependentChoices);
 
-    function choose(analytics, marketing, userProvidedData = false, clarityMeasurement = false,
-        whatsappClick = undefined) {
-        const choice = writeConsent({analytics, marketing, userProvidedData,
-            metaMeasurement: marketing, clarityMeasurement, whatsappClick});
-        syncProvidedDataControls(choice);
+    function choose(analytics, marketing, options = {}) {
+        const choice = writeConsent({analytics, marketing, ...options});
         applyConsent(choice, true);
         if (banner) {
             banner.hidden = true;
@@ -237,13 +250,12 @@
     });
     banner?.querySelector("[data-consent-accept]")?.addEventListener(
         "click",
-        // Accepting cookies is not consent to share first-party identity data.
-        () => choose(true, true, parseConsent()?.userProvidedData === true, true),
+        // The short notice doesn't disclose separate providers or identity sharing.
+        () => choose(true, true),
     );
-    banner?.querySelector("[data-consent-reject]")?.addEventListener(
-        "click",
-        () => choose(false, false),
-    );
+    const reject = () => choose(false, false, {userProvidedData: false});
+    banner?.querySelector("[data-consent-reject]")?.addEventListener("click", reject);
+    dialog?.querySelector("[data-consent-reject]")?.addEventListener("click", reject);
     banner?.querySelector("[data-consent-customize]")?.addEventListener(
         "click",
         openSettings,
@@ -251,18 +263,13 @@
     dialog?.querySelector("[data-consent-close]")?.addEventListener("click", closeSettings);
     dialog?.querySelector("[data-consent-save]")?.addEventListener(
         "click",
-        () => choose(analyticsInput.checked, marketingInput.checked,
-            dialogProvidedDataInput?.checked === true, clarityInput?.checked === true,
-            whatsappClickInput?.checked),
+        () => choose(analyticsInput.checked, marketingInput.checked, {
+            userProvidedData: providedDataInput?.checked,
+            clarityMeasurement: clarityInput?.checked,
+            metaMeasurement: marketingInput.checked,
+            whatsappClick: whatsappClickInput?.checked,
+        }),
     );
-    providedDataInputs.filter((input) => input !== dialogProvidedDataInput).forEach((input) => {
-        input.addEventListener("change", () => {
-            const current = parseConsent() || {analytics: false, marketing: false};
-            const choice = writeConsent({...current, userProvidedData: input.checked === true});
-            syncProvidedDataControls(choice);
-            applyConsent(choice, true);
-        });
-    });
     dialog?.addEventListener("cancel", (event) => {
         event.preventDefault();
         closeSettings();
@@ -271,7 +278,7 @@
         if (event.key !== "Tab") {
             return;
         }
-        const controls = [...dialog.querySelectorAll("button,input:not([disabled])")];
+        const controls = [...dialog.querySelectorAll("button,a[href],input:not([disabled])")];
         const first = controls[0];
         const last = controls[controls.length - 1];
         if (event.shiftKey && document.activeElement === first) {
@@ -283,11 +290,24 @@
         }
     });
 
+    function firstBannerView() {
+        // This session marker dismisses repeated notices without recording consent.
+        try {
+            const key = "lsa:privacy-banner-seen";
+            if (window.sessionStorage.getItem(key)) {
+                return false;
+            }
+            window.sessionStorage.setItem(key, "1");
+        } catch {
+            // If storage is unavailable, keep the privacy controls accessible.
+        }
+        return true;
+    }
+
     const stored = parseConsent();
-    syncProvidedDataControls(stored);
     if (stored) {
         applyConsent(stored, false);
-    } else if (consentEnabled && banner) {
+    } else if (consentEnabled && banner && firstBannerView()) {
         banner.hidden = false;
     }
     window.LSAConsent = {

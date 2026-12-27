@@ -2,12 +2,25 @@
 
 import hashlib
 import json
+from datetime import datetime
 from urllib.parse import unquote
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.http import HttpRequest
+
+USER_PROVIDED_DATA_CONSENT_VERSION = 2
+
+
+def _has_current_choice_time(value: object) -> bool:
+    if not isinstance(value, str) or len(value) != 24 or not value.endswith("Z"):
+        return False
+    try:
+        stamp = datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return stamp.isoformat(timespec="milliseconds") == value[:-1] + "+00:00"
 
 
 def consented_purchase_email_hash(request: HttpRequest, email: str) -> str:
@@ -34,7 +47,8 @@ def consented_purchase_email_hash(request: HttpRequest, email: str) -> str:
         and choice.get("marketing") is True
         and choice.get("userProvidedData") is True
         and type(choice.get("userProvidedDataVersion")) is int
-        and choice.get("userProvidedDataVersion") == 1
+        and choice.get("userProvidedDataVersion") == USER_PROVIDED_DATA_CONSENT_VERSION
+        and _has_current_choice_time(choice.get("userProvidedDataAt"))
     ):
         return ""
     normalized = str(email or "").strip().lower()

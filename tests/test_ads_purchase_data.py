@@ -33,7 +33,8 @@ def consent_cookie(**changes):
                 "analytics": True,
                 "marketing": True,
                 "userProvidedData": True,
-                "userProvidedDataVersion": 1,
+                "userProvidedDataVersion": 2,
+                "userProvidedDataAt": "2026-12-27T10:48:15.109Z",
                 **changes,
             }
         )
@@ -48,7 +49,11 @@ def test_ads_hash_requires_current_independent_consent_and_valid_email():
         {"analytics": False},
         {"marketing": False},
         {"userProvidedData": False},
+        {"userProvidedDataVersion": 1},
         {"userProvidedDataVersion": 0},
+        {"userProvidedDataAt": None},
+        {"userProvidedDataAt": "2026-02-30T09:05:00.000Z"},
+        {"userProvidedDataAt": "2026-12-27T10:48:15.109+03:00"},
         {"version": 999},
         {"userProvidedData": "true"},
         {"userProvidedDataVersion": True},

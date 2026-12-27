@@ -1,16 +1,13 @@
 {% load i18n %}
 <section class="consent-banner" data-consent-banner hidden aria-labelledby="consent-title">
     <div>
-        <h2 id="consent-title">{% trans "Your privacy choices" %}</h2>
-        <p>{% trans "Essential cookies keep the site working. Analytics and marketing remain off unless you choose otherwise." %}</p>
-        {% include "includes/meta_consent_description.html" %}
-        {% include "includes/clarity_consent_description.html" %}
-        <a href="{% url 'core:cookies' %}">{% trans "Cookie policy" %}</a>
+        <h2 class="sr-only" id="consent-title">{% trans "Your privacy choices" %}</h2>
+        <p>{% if current_language_code == "ar" %}نستخدم ملفات تعريف الارتباط لتشغيل الموقع وقياس استخدامه، يمكنك اختيار إعدادات الخصوصية المناسبة لك.{% elif current_language_code == "fr" %}Nous utilisons des cookies pour faire fonctionner le site et mesurer son utilisation. Vous pouvez choisir vos réglages de confidentialité.{% else %}We use cookies to run the site and measure how it is used. You can choose your privacy settings.{% endif %}</p>
     </div>
     <div class="consent-actions">
-        <button class="button button--secondary" type="button" data-consent-reject>{% trans "Reject non-essential" %}</button>
-        <button class="button button--secondary" type="button" data-consent-customize>{% trans "Customize" %}</button>
         <button class="button button--secondary" type="button" data-consent-accept>{% trans "Accept all" %}</button>
+        <button class="button button--secondary" type="button" data-consent-reject>{% if current_language_code == "ar" %}رفض اختياري{% else %}{% trans "Reject non-essential" %}{% endif %}</button>
+        <button class="button button--secondary" type="button" data-consent-customize>{% trans "Customize" %}</button>
     </div>
 </section>
 <dialog class="consent-dialog" data-consent-dialog aria-labelledby="consent-settings-title">
@@ -53,7 +50,9 @@
             </span>
         </label>
         {% endif %}
+        <p><a href="{% url 'core:privacy' %}">{% trans "Privacy policy" %}</a> · <a href="{% url 'core:cookies' %}">{% trans "Cookie policy" %}</a></p>
         <div class="consent-actions">
+            <button class="button button--secondary" type="button" data-consent-reject>{% if current_language_code == "ar" %}رفض اختياري{% else %}{% trans "Reject non-essential" %}{% endif %}</button>
             <button class="button button--secondary" value="cancel" type="button" data-consent-close>{% trans "Close" %}</button>
             <button class="button" value="save" type="button" data-consent-save>{% trans "Save choices" %}</button>
         </div>
