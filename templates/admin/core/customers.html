@@ -7,7 +7,7 @@
 <main class="lsa-dashboard lsa-customer-screen">
   <section class="lsa-page-head">
     <div><span class="lsa-kicker"><i></i> {% trans "Customer centre" %}</span><h1>{% trans "Customers and bookings" %}</h1><p>{% trans "A unified view of the customer journey from booking request to Hostaway confirmation and payment." %}</p></div>
-    <a href="{% url 'admin:reservations_reservation_changelist' %}" class="lsa-btn lsa-btn--ghost">{% trans "Booking log" %}</a>
+    <a href="{% if can_view_system_tools %}{% url 'admin:reservations_reservation_changelist' %}{% else %}{% url 'notifications:booking_list' %}{% endif %}" class="lsa-btn lsa-btn--ghost">{% trans "Booking log" %}</a>
   </section>
 
   <form method="get" class="lsa-filter-bar">
@@ -32,7 +32,7 @@
             <td>{% if row.reservation %}<span class="lsa-badge lsa-badge--{{ row.reservation.normalized_status }}">{{ row.reservation.get_normalized_status_display }}</span>{% if row.reservation.hostaway_reservation_id %}<small>HA-{{ row.reservation.hostaway_reservation_id }}</small>{% endif %}{% else %}<span class="lsa-badge lsa-badge--none">{% trans "Not created" %}</span>{% endif %}</td>
             <td>{% if row.payment %}<span class="lsa-badge lsa-badge--{{ row.payment.status }}">{{ row.payment.get_status_display }}</span><small>{{ row.payment.provider }}</small>{% else %}<span class="lsa-badge lsa-badge--none">{% trans "Not started" %}</span>{% endif %}</td>
             <td>{{ row.intent.total_price|localized_money:row.intent.currency }}</td>
-            <td><a class="lsa-row-link" href="{% url 'admin:reservations_bookingintent_change' row.intent.pk %}">←</a></td>
+            <td>{% if can_view_system_tools %}<a class="lsa-row-link" href="{% url 'admin:reservations_bookingintent_change' row.intent.pk %}">←</a>{% elif row.reservation %}<a class="lsa-row-link" href="{% url 'notifications:booking_detail' row.reservation.pk %}">←</a>{% endif %}</td>
           </tr>
         {% empty %}<tr><td colspan="7" class="lsa-empty">{% trans "No matching results." %}</td></tr>{% endfor %}
         </tbody>

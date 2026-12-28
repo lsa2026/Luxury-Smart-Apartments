@@ -7,10 +7,11 @@ The operations owner remains the configured `OPERATIONS_OWNER_EMAIL`, with the e
 - Grants accept explicitly confirmed `@gmail.com` addresses, normalized to lowercase.
 - A grant does not create an account or send an invitation. The manager signs in normally with the approved Google identity.
 - Manager authorization requires a verified Google identity and an authenticated server-side session proof. Email-code, password, and other-provider logins cannot establish that proof.
-- Managers can operate bookings, manual bookings, cancellation/refund requests, and guest invoices. They cannot manage users, use unrestricted Django administration, change system settings, access operational reports, or administer loyalty.
+- Standard managers can operate bookings, manual bookings, cancellation/refund requests, and guest invoices. The owner can grant an individual manager full operations access from the same user management page. This adds the unified creation and channel booking pages, operational reports and alerts, the customer overview, the contact inbox, and the loyalty ledger and tree.
+- Full operations access does not grant user administration, system tools, Django model administration, contact deletion, or exceptional owner-only loyalty/account actions.
 - Manager accounts are not promoted to Django staff or superuser.
 - Revocation is checked against the database on every subsequent request. It does not retroactively cancel an already executing request or delete accounts, bookings, invoices, or audit evidence.
-- Re-enabling a grant changes its version: an old session does not regain access; a fresh Google sign-in is required.
+- A scope change or reactivation invalidates the old session proof. Revoking access also clears full operations access. The manager must sign in with Google again after a change.
 - Grant and revoke actions require owner authorization and CSRF-protected confirmation and are recorded in the audit log.
 
 ## Account chooser

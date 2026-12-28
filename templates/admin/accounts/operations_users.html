@@ -14,6 +14,18 @@
     {% for manager in managers %}<article class="lsa-manager-card">
       <h3>{{ manager.display_name|default:"مدير" }}</h3><p dir="ltr">{{ manager.email }}</p><p>{% if manager.is_enabled %}الوصول مفعّل{% else %}الوصول ملغى{% endif %}</p>
       {% if manager.last_google_login_at %}<p>آخر دخول عبر Google: {{ manager.last_google_login_at }}</p>{% else %}<p class="help">لم يسجل الدخول عبر Google بعد.</p>{% endif %}
+      {% if manager.is_enabled %}
+        <p>نطاق التشغيل {% if manager.full_operations %}كامل{% else %}أساسي{% endif %}</p>
+        <form method="post" action="{% url 'accounts:operations_user_scope' manager.pk %}">
+          {% csrf_token %}
+          <input type="hidden" name="version" value="{{ manager.access_version }}">
+          {% if manager.full_operations %}
+            <button class="lsa-btn lsa-btn--ghost" type="submit" name="scope" value="standard">إرجاع التشغيل الأساسي</button>
+          {% else %}
+            <button class="lsa-btn lsa-btn--ghost" type="submit" name="scope" value="full">منح التشغيل الكامل</button>
+          {% endif %}
+        </form>
+      {% endif %}
       {% if manager.is_enabled %}<form method="post" action="{% url 'accounts:operations_user_revoke' manager.pk %}">{% csrf_token %}<label class="lsa-manager-confirm"><input type="checkbox" name="confirm_revoke" required><span>أؤكد إلغاء وصول هذا المدير.</span></label><button class="lsa-btn lsa-btn--ghost" type="submit">إلغاء الوصول</button></form>{% else %}<p class="help">لإعادة السماح له، أضف البريد نفسه أعلاه. ستلزمه جلسة Google جديدة.</p>{% endif %}
     </article>{% empty %}<p>لم تضف أي مدير بعد.</p>{% endfor %}
   </section>

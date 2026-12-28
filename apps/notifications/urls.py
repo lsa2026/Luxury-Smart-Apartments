@@ -1,7 +1,7 @@
 from django.urls import path
 
 from apps.accounts.access import operations_access_required
-from apps.core import contact_draft_api
+from apps.core import contact_draft_api, contact_inbox
 from apps.loyalty.booking_invitation_previews import preview as loyalty_invitation_preview
 from apps.loyalty.copy_review_previews import preview as loyalty_copy_review_preview
 from apps.loyalty.invitation_api import readiness as invitation_integration_readiness
@@ -25,6 +25,12 @@ from . import health, invoice_views, manual_guest_views, views
 app_name = "notifications"
 
 urlpatterns = [
+    path("admin/operations/contact/", contact_inbox.operations_inbox, name="contact_inbox"),
+    path(
+        "admin/operations/contact/<int:object_id>/",
+        contact_inbox.operations_detail,
+        name="contact_detail",
+    ),
     path(
         "admin/operations/guest-messages/<uuid:request_id>/media/",
         manual_guest_views.message_media,

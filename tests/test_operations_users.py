@@ -19,6 +19,7 @@ from django.urls import reverse
 from apps.accounts.access import MANAGER_SESSION_KEY, is_operations_owner
 from apps.accounts.models import OperationsManager
 from apps.accounts.social_adapters import LuxurySocialAccountAdapter
+from apps.core.models import ContactMessage
 from apps.notifications.models import AuditLog
 
 pytestmark = pytest.mark.django_db
@@ -251,6 +252,70 @@ def test_non_google_relogin_clears_existing_manager_proof():
     request.session.save()
     assert MANAGER_SESSION_KEY not in client.session
     assert client.get(reverse("notifications:hub")).status_code == 403
+
+
+@pytest.mark.parametrize("full", [False, True])
+@override_settings(LOYALTY_ENABLED=True, LOYALTY_UI_ENABLED=True)
+def test_operations_scope_controls_the_new_workspace_and_business_pages(full):
+    grant = OperationsManager.objects.create(email=MANAGER, full_operations=full)
+    user, client = login_manager()
+    routes = [
+        "notifications:channel_bookings",
+        "notifications:unified_booking_create",
+        "notifications:dashboard",
+        "notifications:center",
+        "notifications:contact_inbox",
+        "admin_customers",
+        "loyalty:admin",
+        "loyalty:tree",
+    ]
+    with patch("apps.reservations.booking_workspace.HostawayClient") as provider:
+        for name in routes:
+            response = client.get(reverse(name))
+            assert response.status_code == (200 if full else 403), name
+        if full:
+            provider.return_value.__enter__.return_value.guest_contact_search_page.assert_called_once()
+        else:
+            provider.assert_not_called()
+    if full:
+        assert (
+            client.post(reverse("notifications:contact_inbox"), {"action": "delete"}).status_code
+            == 403
+        )
+        assert not ContactMessage.objects.exists()
+    for method in ("get", "post"):
+        for path in (
+            reverse("accounts:operations_users"),
+            reverse("accounts:operations_user_scope", args=[grant.pk]),
+            reverse("notifications:system_status"),
+            reverse("loyalty:identity"),
+            "/admin/auth/user/",
+            "/admin/core/sitesetting/",
+        ):
+            assert getattr(client, method)(path).status_code == 403, path
+    user.refresh_from_db()
+    assert not user.is_staff and not user.is_superuser
+
+
+def test_only_owner_changes_scope_and_stale_google_sessions_do_not_inherit_it(owner):
+    grant = OperationsManager.objects.create(email=MANAGER)
+    other = OperationsManager.objects.create(email="second.manager@gmail.com")
+    _, client = login_manager()
+    path = reverse("accounts:operations_user_scope", args=[grant.pk])
+    owner_client = Client()
+    owner_client.force_login(owner)
+    assert client.post(path, {"scope": "full", "version": "1"}).status_code == 403
+    assert owner_client.post(path, {"scope": "full", "version": "1"}).status_code == 302
+    assert client.get(reverse("notifications:hub")).status_code == 403
+    assert owner_client.post(path, {"scope": "standard", "version": "1"}).status_code == 302
+    grant.refresh_from_db()
+    other.refresh_from_db()
+    assert grant.full_operations and grant.access_version == 2
+    assert not other.full_operations and other.access_version == 1
+    assert AuditLog.objects.filter(action="operations_manager.full_scope_granted").count() == 1
+    assert owner_client.post(path, {"scope": "standard", "version": "2"}).status_code == 302
+    grant.refresh_from_db()
+    assert not grant.full_operations and grant.access_version == 3
 
 
 def test_owner_access_survives_manager_changes_and_csrf_is_required(owner):

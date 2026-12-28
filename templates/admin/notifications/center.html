@@ -9,7 +9,7 @@
     <nav class="lsa-section-nav" aria-label="{% trans "Operations screens" %}">
       <a href="{% url 'notifications:dashboard' %}">{% trans "Reports" %}</a>
       <a class="is-current" href="{% url 'notifications:center' %}">{% trans "Notifications" %} <b>{{ unread_count }}</b></a>
-      <a href="{% url 'notifications:system_status' %}">{% trans "System status" %}</a>
+      {% if can_view_system_tools %}<a href="{% url 'notifications:system_status' %}">{% trans "System status" %}</a>{% endif %}
     </nav>
   </section>
 
