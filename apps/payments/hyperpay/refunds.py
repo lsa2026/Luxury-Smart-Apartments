@@ -238,7 +238,13 @@ class HyperPayRefundService:
             )
             calculation["hyperpay_refund"] = detail
             if status is HyperPayStatus.SUCCESS:
+                from apps.payments.website_financial_messages import refund_provider_evidence
+
                 detail["state"] = "confirmed"
+                proof = refund_provider_evidence(document, refund, payment)
+                detail.pop("verified_financial_notice", None)
+                if proof is not None:
+                    detail["verified_financial_notice"] = proof
                 refund.status = RefundObligation.Status.TRANSFERRED
                 refund.transfer_reference = provider_refund_id[:100]
                 refund.transferred_at = timezone.now()

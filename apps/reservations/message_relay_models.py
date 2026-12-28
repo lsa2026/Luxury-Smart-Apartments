@@ -5,6 +5,13 @@ import uuid
 from django.db import models
 from django.utils import timezone
 
+FINANCIAL_MESSAGE_KINDS = (
+    "site_capture_confirmed",
+    "site_increase_paid",
+    "site_cancel_refunded",
+    "site_decrease_refunded",
+)
+
 
 class WebsiteMessageRelay(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -49,6 +56,13 @@ class WebsiteMessageRelay(models.Model):
                 fields=["scenario", "financial", "event_id", "message_type", "recipient_epoch_id"],
                 name="website_relay_recipient_epoch_uniq",
                 condition=models.Q(recipient_epoch_id__isnull=False),
+            ),
+            models.UniqueConstraint(
+                fields=["source_binding_sha256"],
+                condition=models.Q(
+                    scenario="01", financial=True, message_type__in=FINANCIAL_MESSAGE_KINDS
+                ),
+                name="website_financial_movement_uniq",
             ),
             models.CheckConstraint(
                 condition=models.Q(recipient_epoch_id__isnull=True) | models.Q(scenario="07"),

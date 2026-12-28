@@ -262,8 +262,10 @@ def handle_refund_due(obligation_id: object) -> None:
 
 def handle_refund_submitted(obligation_id: object) -> None:
     """Tell the guest only after HyperPay accepts or confirms a refund."""
+    from apps.payments.website_financial_messages import observe_refund
     from apps.reservations.models import RefundObligation
 
+    observe_refund(obligation_id)
     try:
         refund = RefundObligation.objects.select_related("reservation__booking_intent").get(
             pk=obligation_id
@@ -335,8 +337,10 @@ def handle_paid_booking_needs_review(reservation_id: object) -> None:
 
 
 def handle_reservation_confirmed(reservation_id: object) -> None:
+    from apps.payments.website_financial_messages import observe_booking
     from apps.reservations.models import Reservation, StayExtension
 
+    observe_booking(reservation_id)
     try:
         reservation = Reservation.objects.select_related("booking_intent").get(pk=reservation_id)
         intent = reservation.booking_intent
@@ -363,8 +367,10 @@ def handle_reservation_confirmed(reservation_id: object) -> None:
 
 def handle_modification_completed(modification_id: object) -> None:
     """Queue one final customer email only after Hostaway state is reconciled."""
+    from apps.payments.website_financial_messages import observe_modification
     from apps.reservations.models import BookingModificationRequest
 
+    observe_modification(modification_id)
     try:
         modification = BookingModificationRequest.objects.select_related(
             "reservation__booking_intent"

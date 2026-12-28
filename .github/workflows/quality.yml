@@ -183,6 +183,7 @@ jobs:
           tests/test_direct_message_result.py
           tests/test_direct_message_worker.py
           tests/test_direct_message_pg.py
+          tests/test_website_financial_messages.py
           tests/test_direct_manual_messages.py
           tests/test_direct_morning_current.py
           tests/test_direct_morning_projection.py
