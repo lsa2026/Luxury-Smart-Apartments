@@ -133,9 +133,8 @@ def manager_scope(request, manager_id):
             pk=manager_id,
             is_enabled=True,
         )
-        if (
-            manager.email == settings.OPERATIONS_OWNER_EMAIL
-            or request.POST.get("version") != str(manager.access_version)
+        if manager.email == settings.OPERATIONS_OWNER_EMAIL or request.POST.get("version") != str(
+            manager.access_version
         ):
             messages.error(request, "تعذّر تغيير الصلاحية. راجع الحالة الحالية وحاول مجددًا.")
             return redirect("accounts:operations_users")

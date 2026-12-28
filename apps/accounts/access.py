@@ -168,9 +168,7 @@ def _operations_access_required(view, *, full):
         if authenticated and has_operations_access(request, full=full):
             return view(request, *args, **kwargs)
         if not authenticated or (
-            full
-            and not settings.OPERATIONS_OWNER_ENFORCEMENT_ENABLED
-            and not request.user.is_staff
+            full and not settings.OPERATIONS_OWNER_ENFORCEMENT_ENABLED and not request.user.is_staff
         ):
             from django.contrib.auth.views import redirect_to_login
             from django.urls import reverse

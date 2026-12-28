@@ -100,9 +100,7 @@ def _detail_url(contact, params, model_admin):
 
 
 def _context(request, model_admin, params):
-    view = (
-        "admin:core_contactmessage_changelist" if model_admin else "notifications:contact_inbox"
-    )
+    view = "admin:core_contactmessage_changelist" if model_admin else "notifications:contact_inbox"
     inbox_url = reverse(view)
     return {
         **(model_admin.admin_site.each_context(request) if model_admin else {}),
