@@ -3,7 +3,7 @@ from django.urls import path, reverse_lazy
 
 from .address_places import AccountAddressDetailsView, AccountAddressView
 from .history_views import restore_bookings, restore_status
-from .operations_users import manager_list, manager_revoke
+from .operations_users import manager_list, manager_revoke, manager_scope
 from .password_reset import LuxurySetPasswordForm, QueuedPasswordResetForm
 from .phone_views import phone_confirm, phone_format, phone_start, profile_phone_format
 from .views import (
@@ -25,6 +25,11 @@ urlpatterns = [
         "admin/operations/users/<int:manager_id>/revoke/",
         manager_revoke,
         name="operations_user_revoke",
+    ),
+    path(
+        "admin/operations/users/<int:manager_id>/scope/",
+        manager_scope,
+        name="operations_user_scope",
     ),
     path("register/", RegisterView.as_view(), name="register"),
     path("login/", LoginView.as_view(), name="login"),

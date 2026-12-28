@@ -13,6 +13,8 @@ from django.utils.translation import gettext_lazy as _
 from django.views.decorators.http import require_POST
 
 from apps.accounts.access import (
+    full_operations_access_required,
+    has_operations_access,
     is_operations_owner,
     operations_access_required,
     require_operations_owner,
@@ -37,12 +39,16 @@ def admin_landing(request: HttpRequest) -> HttpResponse:
     return redirect("notifications:hub")
 
 
-@staff_member_required
+@full_operations_access_required
 def notification_center(request: HttpRequest) -> HttpResponse:
-    _require_operations_permission(request)
+    owner = is_operations_owner(request.user)
     queryset = Notification.objects.select_related("recipient_user").filter(
         status=Notification.Status.ACTIVE
     )
+    if not owner:
+        queryset = queryset.filter(
+            Q(audience_type=Notification.Audience.ADMIN) | Q(recipient_user=request.user)
+        )
     notification_type = request.GET.get("type", "")
     severity = request.GET.get("severity", "")
     query = request.GET.get("q", "").strip()
@@ -66,6 +72,7 @@ def notification_center(request: HttpRequest) -> HttpResponse:
         "admin/notifications/center.html",
         {
             "title": _("Notification centre"),
+            "can_view_system_tools": owner,
             "page_obj": page,
             "notification_types": Notification.Type.choices,
             "severities": Notification.Severity.choices,
@@ -77,10 +84,9 @@ def notification_center(request: HttpRequest) -> HttpResponse:
     )
 
 
-@staff_member_required
+@full_operations_access_required
 @require_POST
 def mark_notification_read(request: HttpRequest, notification_id: str) -> HttpResponse:
-    _require_operations_permission(request)
     notification = get_object_or_404(Notification, pk=notification_id)
     if notification.audience_type == Notification.Audience.USER:
         if notification.recipient_user_id != request.user.pk:
@@ -91,10 +97,9 @@ def mark_notification_read(request: HttpRequest, notification_id: str) -> HttpRe
     return redirect("notifications:center")
 
 
-@staff_member_required
+@full_operations_access_required
 @require_POST
 def mark_all_notifications_read(request: HttpRequest) -> HttpResponse:
-    _require_operations_permission(request)
     Notification.objects.filter(
         audience_type=Notification.Audience.ADMIN,
         status=Notification.Status.ACTIVE,
@@ -103,9 +108,8 @@ def mark_all_notifications_read(request: HttpRequest) -> HttpResponse:
     return redirect("notifications:center")
 
 
-@staff_member_required
+@full_operations_access_required
 def operations_dashboard(request: HttpRequest) -> HttpResponse:
-    _require_operations_permission(request)
     selected_period = request.GET.get("period", "30")
     start_date, end_date = report_period(
         selected_period,
@@ -117,6 +121,7 @@ def operations_dashboard(request: HttpRequest) -> HttpResponse:
         "admin/notifications/dashboard.html",
         {
             "title": _("Operational reports dashboard"),
+            "can_view_system_tools": is_operations_owner(request.user),
             "report": operations_report(start_date, end_date),
             "selected_period": selected_period,
         },
@@ -128,29 +133,30 @@ def operations_hub(request: HttpRequest) -> HttpResponse:
     """A local-only entrance, separate from the reservations and invoice lists."""
 
     owner = is_operations_owner(request.user)
+    full_operations = owner or has_operations_access(request, full=True)
     return render(
         request,
         "admin/notifications/operations_hub.html",
         {
             "title": "مركز الإدارة",
             "can_manage_users": owner,
-            "can_view_contacts": owner,
+            "show_manager_reports": full_operations and not owner,
+            "can_view_contacts": full_operations,
             "new_contact_count": (
                 ContactMessage.objects.filter(status=ContactMessage.Status.NEW).count()
-                if owner
+                if full_operations
                 else 0
             ),
-            "can_manage_loyalty": owner
+            "can_manage_loyalty": full_operations
             and settings.LOYALTY_ENABLED
             and settings.LOYALTY_UI_ENABLED,
         },
     )
 
 
-@staff_member_required
+@full_operations_access_required
 @require_POST
 def export_report(request: HttpRequest, report_name: str) -> HttpResponse:
-    _require_operations_permission(request)
     try:
         headers, rows = report_rows(report_name)
     except ValueError as exc:

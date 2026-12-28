@@ -8,7 +8,12 @@ from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.http import HttpRequest, HttpResponse, HttpResponseNotAllowed
 
-from .access import MANAGER_VIEW_NAMES, has_operations_access, is_operations_owner
+from .access import (
+    FULL_OPERATIONS_VIEW_NAMES,
+    MANAGER_VIEW_NAMES,
+    has_operations_access,
+    is_operations_owner,
+)
 
 
 class OwnerOnlyAdminMiddleware:
@@ -38,10 +43,12 @@ class OwnerOnlyAdminMiddleware:
                 name = ""
             # A signed-in guest may start the Google admin flow, but cannot
             # use its guest/email-code session to access any operational data.
-            if name not in {"admin:login", "admin:logout"} and (
-                name not in MANAGER_VIEW_NAMES or not has_operations_access(request)
-            ):
-                raise PermissionDenied
+            if name not in {"admin:login", "admin:logout"}:
+                full = name in FULL_OPERATIONS_VIEW_NAMES
+                if (not full and name not in MANAGER_VIEW_NAMES) or not has_operations_access(
+                    request, full=full
+                ):
+                    raise PermissionDenied
         return self.get_response(request)
 
 

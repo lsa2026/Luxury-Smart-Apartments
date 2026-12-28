@@ -97,8 +97,26 @@ MANAGER_VIEW_NAMES = frozenset(
     )
 ) | {"admin_landing", "admin:login", "admin:logout"}
 
+FULL_OPERATIONS_VIEW_NAMES = frozenset(
+    {
+        "notifications:channel_bookings",
+        "notifications:channel_booking_detail",
+        "notifications:unified_booking_create",
+        "notifications:dashboard",
+        "notifications:export",
+        "notifications:center",
+        "notifications:mark_read",
+        "notifications:mark_all_read",
+        "notifications:contact_inbox",
+        "notifications:contact_detail",
+        "admin_customers",
+        "loyalty:admin",
+        "loyalty:tree",
+    }
+)
 
-def has_operations_access(request) -> bool:
+
+def has_operations_access(request, *, full=False) -> bool:
     """Check the current allowlist and a server-established Google session."""
     if is_operations_owner(request.user):
         return True
@@ -117,30 +135,47 @@ def has_operations_access(request) -> bool:
         return False
     from .models import OperationsManager
 
-    return OperationsManager.objects.filter(
+    grants = OperationsManager.objects.filter(
         pk=proof.get("grant_id"),
         email=email,
         is_enabled=True,
         access_version=proof.get("version"),
-    ).exists()
+    )
+    if full:
+        grants = grants.filter(full_operations=True)
+    return grants.exists()
 
 
-def require_operations_access(request) -> None:
-    if not has_operations_access(request):
+def require_operations_access(request, *, full=False) -> None:
+    if not has_operations_access(request, full=full):
         raise PermissionDenied
 
 
 def operations_access_required(view):
     """Custom operations access does not grant Django staff/superuser privileges."""
+    return _operations_access_required(view, full=False)
 
+
+def full_operations_access_required(view):
+    """Require a full operations grant for additional operational pages."""
+    return _operations_access_required(view, full=True)
+
+
+def _operations_access_required(view, *, full):
     @wraps(view)
     def wrapped(request, *args, **kwargs):
-        if not request.user.is_authenticated:
+        authenticated = request.user.is_authenticated
+        if authenticated and has_operations_access(request, full=full):
+            return view(request, *args, **kwargs)
+        if not authenticated or (
+            full
+            and not settings.OPERATIONS_OWNER_ENFORCEMENT_ENABLED
+            and not request.user.is_staff
+        ):
             from django.contrib.auth.views import redirect_to_login
             from django.urls import reverse
 
             return redirect_to_login(request.get_full_path(), reverse("admin:login"))
-        require_operations_access(request)
-        return view(request, *args, **kwargs)
+        raise PermissionDenied
 
     return never_cache(wrapped)

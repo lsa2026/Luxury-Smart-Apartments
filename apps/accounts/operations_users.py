@@ -103,12 +103,49 @@ def manager_revoke(request, manager_id):
             messages.error(request, "أكد إلغاء وصول المدير أولًا.")
         elif manager.is_enabled:
             manager.is_enabled = False
+            manager.full_operations = False
             manager.access_version += 1
-            manager.save(update_fields=["is_enabled", "access_version", "updated_at"])
+            manager.save(
+                update_fields=["is_enabled", "full_operations", "access_version", "updated_at"]
+            )
             _audit(request, manager, "revoked")
             messages.success(
                 request,
                 "أُلغي الوصول إلى الإدارة من الطلب التالي، بما فيه الجلسات المفتوحة. "
                 "لم تُحذف بيانات الحساب أو الحجوزات.",
+            )
+    return redirect("accounts:operations_users")
+
+
+@staff_member_required
+@never_cache
+@require_POST
+def manager_scope(request, manager_id):
+    require_operations_owner(request.user)
+    scope = request.POST.get("scope")
+    if scope not in {"full", "standard"}:
+        messages.error(request, "اختر صلاحية تشغيل صالحة.")
+        return redirect("accounts:operations_users")
+
+    with transaction.atomic():
+        manager = get_object_or_404(
+            OperationsManager.objects.select_for_update(),
+            pk=manager_id,
+            is_enabled=True,
+        )
+        if (
+            manager.email == settings.OPERATIONS_OWNER_EMAIL
+            or request.POST.get("version") != str(manager.access_version)
+        ):
+            messages.error(request, "تعذّر تغيير الصلاحية. راجع الحالة الحالية وحاول مجددًا.")
+            return redirect("accounts:operations_users")
+        full = scope == "full"
+        if manager.full_operations != full:
+            manager.full_operations = full
+            manager.access_version += 1
+            manager.save(update_fields=["full_operations", "access_version", "updated_at"])
+            _audit(request, manager, "full_scope_granted" if full else "full_scope_revoked")
+            messages.success(
+                request, "حُفظ نطاق التشغيل. يلزم المدير تسجيل الدخول مجددًا عبر Google."
             )
     return redirect("accounts:operations_users")

@@ -242,6 +242,7 @@ class OperationsManager(models.Model):
     email = models.EmailField(unique=True)
     display_name = models.CharField(max_length=150, blank=True)
     is_enabled = models.BooleanField(default=True)
+    full_operations = models.BooleanField(default=False, db_default=False)
     # Invalidates previously authenticated sessions on revoke/re-enable.
     access_version = models.PositiveIntegerField(default=1)
     created_by = models.ForeignKey(

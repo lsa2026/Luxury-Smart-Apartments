@@ -17,7 +17,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.html import strip_tags
 
-from apps.accounts.access import require_operations_owner
+from apps.accounts.access import full_operations_access_required, require_operations_owner
 from apps.notifications.models import EmailDelivery
 from apps.notifications.services.audit import record_audit
 from apps.notifications.services.email import queue_email, recipient_hmac
@@ -94,15 +94,21 @@ def _queryset(params):
     return rows.order_by("-created_at", "-pk")
 
 
-def _detail_url(contact, params):
-    return reverse("admin:core_contactmessage_change", args=[contact.pk]) + _suffix(params)
+def _detail_url(contact, params, model_admin):
+    view = "admin:core_contactmessage_change" if model_admin else "notifications:contact_detail"
+    return reverse(view, args=[contact.pk]) + _suffix(params)
 
 
 def _context(request, model_admin, params):
+    view = (
+        "admin:core_contactmessage_changelist" if model_admin else "notifications:contact_inbox"
+    )
+    inbox_url = reverse(view)
     return {
-        **model_admin.admin_site.each_context(request),
+        **(model_admin.admin_site.each_context(request) if model_admin else {}),
         "title": "رسائل التواصل",
-        "inbox_url": reverse("admin:core_contactmessage_changelist") + _suffix(params),
+        "inbox_url": inbox_url + _suffix(params),
+        "inbox_clear_url": inbox_url,
         "status_choices": list(STATUS_LABELS.items()),
         "selected_status": params.get("status", ""),
         "query": params.get("q", ""),
@@ -111,6 +117,15 @@ def _context(request, model_admin, params):
 
 def inbox(request, model_admin):
     require_operations_owner(request.user)
+    return _inbox(request, model_admin)
+
+
+@full_operations_access_required
+def operations_inbox(request):
+    return _inbox(request, None)
+
+
+def _inbox(request, model_admin):
     if request.method not in {"GET", "POST"}:
         return HttpResponseNotAllowed(["GET", "POST"])
     params = _params(request)
@@ -128,7 +143,7 @@ def inbox(request, model_admin):
         {
             "item": item,
             "status_label": STATUS_LABELS.get(item.status, "غير محددة"),
-            "url": _detail_url(item, params),
+            "url": _detail_url(item, params, model_admin),
             "translation": translations[item.pk],
         }
         for item in page.object_list
@@ -139,7 +154,7 @@ def inbox(request, model_admin):
             "rows": rows,
             "page_obj": page,
             "selection_token": selection_token(request.user, params, maximum_pk),
-            "can_bulk_delete": model_admin.has_delete_permission(request),
+            "can_bulk_delete": bool(model_admin and model_admin.has_delete_permission(request)),
             "new_count": ContactMessage.objects.filter(status=ContactMessage.Status.NEW).count(),
             "previous_page_url": (
                 _suffix({**params, "page": page.previous_page_number()})
@@ -226,7 +241,7 @@ def _queue_reply(request, contact, values):
             action="contact.reply_queued",
             object_type="ContactReply",
             object_reference=str(reply.pk),
-            summary="Owner requested a contact email reply.",
+            summary="The operator requested a contact email reply.",
             metadata={"status": delivery.status},
         )
         return reply, True
@@ -234,6 +249,15 @@ def _queue_reply(request, contact, values):
 
 def detail(request, model_admin, object_id):
     require_operations_owner(request.user)
+    return _detail(request, model_admin, object_id)
+
+
+@full_operations_access_required
+def operations_detail(request, object_id):
+    return _detail(request, None, object_id)
+
+
+def _detail(request, model_admin, object_id):
     if request.method not in {"GET", "POST"}:
         return HttpResponseNotAllowed(["GET", "POST"])
     try:
@@ -285,7 +309,7 @@ def detail(request, model_admin, object_id):
                 if created:
                     enqueue(draft_job)
                 messages.success(request, "طُلبت مسودة للمراجعة؛ لم يُرسل أي بريد.")
-                return redirect(_detail_url(contact, params) + "#reply-form")
+                return redirect(_detail_url(contact, params, model_admin) + "#reply-form")
             except ValidationError as exc:
                 form.add_error(None, exc)
         elif action == "translate":
@@ -315,7 +339,7 @@ def detail(request, model_admin, object_id):
                             ]
                         )
                         enqueue(retry)
-                return redirect(_detail_url(contact, params))
+                return redirect(_detail_url(contact, params, model_admin))
             except ValidationError as exc:
                 form.add_error(None, exc)
         elif action == "status":
@@ -328,11 +352,11 @@ def detail(request, model_admin, object_id):
                     action="contact.status_changed",
                     object_type="ContactMessage",
                     object_reference=str(contact.pk),
-                    summary="Owner updated contact follow-up status.",
+                    summary="The operator updated contact follow-up status.",
                     metadata={"status": status},
                 )
                 messages.success(request, "تم تحديث حالة الرسالة.")
-                return redirect(_detail_url(contact, params))
+                return redirect(_detail_url(contact, params, model_admin))
             messages.error(request, "اختر حالة صحيحة للرسالة.")
         elif action in {"preview", "send"}:
             form = ReplyForm(request.POST)
@@ -349,7 +373,9 @@ def detail(request, model_admin, object_id):
                             if created
                             else "الرد مسجّل مسبقًا؛ لم يُكرر الإرسال.",
                         )
-                        return redirect(_detail_url(contact, params) + "#reply-history")
+                        return redirect(
+                            _detail_url(contact, params, model_admin) + "#reply-history"
+                        )
                 except ValidationError as exc:
                     form.add_error(None, exc)
                 except DatabaseError:
@@ -390,8 +416,8 @@ def detail(request, model_admin, object_id):
             "reply_form": form,
             "preview_body": preview,
             "replies": replies,
-            "previous_message_url": _detail_url(newer, params) if newer else "",
-            "next_message_url": _detail_url(older, params) if older else "",
+            "previous_message_url": _detail_url(newer, params, model_admin) if newer else "",
+            "next_message_url": _detail_url(older, params, model_admin) if older else "",
             "email_enabled": settings.EMAIL_DELIVERY_ENABLED,
             "business_sender": parseaddr(settings.DEFAULT_FROM_EMAIL)[1],
             "business_alert_recipient": settings.OPERATIONS_EMAIL,

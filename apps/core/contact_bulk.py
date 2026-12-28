@@ -69,9 +69,9 @@ def handle_bulk(request, model_admin, params, rows, context):
         messages.error(request, "اختر إجراءً صحيحًا للرسائل المحددة.")
         return redirect(context["inbox_url"])
     allowed = (
-        model_admin.has_delete_permission(request)
+        bool(model_admin and model_admin.has_delete_permission(request))
         if action == "delete"
-        else model_admin.has_change_permission(request)
+        else model_admin is None or model_admin.has_change_permission(request)
     )
     if not allowed:
         raise PermissionDenied
@@ -129,7 +129,7 @@ def handle_bulk(request, model_admin, params, rows, context):
                 action=f"contact.bulk_{action}",
                 object_type="ContactMessage",
                 object_reference=membership,
-                summary="Owner applied an explicit bulk contact inbox action.",
+                summary="The operator applied a bulk contact inbox action.",
                 metadata={"count": len(identities), "status": ACTIONS[action], "source": scope},
             )
         verb = {"read": "تحويلها إلى مقروءة", "unread": "تحويلها إلى غير مقروءة", "delete": "حذفها"}

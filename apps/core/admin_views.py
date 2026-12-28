@@ -1,20 +1,30 @@
 """Purpose-built staff views that combine related operational records."""
 
-from django.contrib.admin.views.decorators import staff_member_required
+from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import Q
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import render
+from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
+from django.views.decorators.cache import never_cache
 
+from apps.accounts.access import has_operations_access, is_operations_owner
 from apps.payments.models import PaymentAttempt
 from apps.reservations.models import BookingIntent
 
 
-@staff_member_required
+@never_cache
 def customer_overview(request: HttpRequest) -> HttpResponse:
-    if not (request.user.is_superuser or request.user.has_perm("reservations.view_bookingintent")):
+    full_operations = has_operations_access(request, full=True)
+    if not full_operations and not (request.user.is_active and request.user.is_staff):
+        return redirect_to_login(request.get_full_path(), reverse("admin:login"))
+    if not (
+        full_operations
+        or request.user.is_superuser
+        or request.user.has_perm("reservations.view_bookingintent")
+    ):
         raise PermissionDenied
 
     queryset = (
@@ -26,7 +36,9 @@ def customer_overview(request: HttpRequest) -> HttpResponse:
     booking_status = request.GET.get("status", "").strip()
     payment_status = request.GET.get("payment", "").strip()
     can_view_pii = bool(
-        request.user.is_superuser or request.user.has_perm("reservations.view_bookingintent_pii")
+        full_operations
+        or request.user.is_superuser
+        or request.user.has_perm("reservations.view_bookingintent_pii")
     )
     if query:
         filters = (
@@ -80,5 +92,6 @@ def customer_overview(request: HttpRequest) -> HttpResponse:
             "booking_statuses": BookingIntent.Status.choices,
             "payment_statuses": PaymentAttempt.Status.choices,
             "can_view_pii": can_view_pii,
+            "can_view_system_tools": is_operations_owner(request.user),
         },
     )

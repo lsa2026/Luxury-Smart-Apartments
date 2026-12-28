@@ -21,7 +21,11 @@ from django.utils.translation import get_language
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
-from apps.accounts.access import require_operations_owner
+from apps.accounts.access import (
+    full_operations_access_required,
+    is_operations_owner,
+    require_operations_owner,
+)
 from apps.accounts.dashboard_copy import account_copy
 from apps.accounts.models import VerifiedPhone
 from apps.accounts.phone_auth import allowed as phone_allowed
@@ -413,6 +417,10 @@ def guest_rewards(request):
 
 def _owner(request):
     require_operations_owner(request.user)
+    return _operations_labels()
+
+
+def _operations_labels():
     if not (settings.LOYALTY_ENABLED and settings.LOYALTY_UI_ENABLED):
         raise Http404
     return copy()
@@ -420,9 +428,9 @@ def _owner(request):
 
 @arabic_admin
 @never_cache
-@staff_member_required
+@full_operations_access_required
 def admin_workspace(request):
-    labels = _owner(request)
+    labels = _operations_labels()
     if request.method != "GET":
         return HttpResponseNotAllowed(["GET"])
     query = request.GET.get("q", "").strip()[:80]
@@ -462,6 +470,7 @@ def admin_workspace(request):
             "booking_phone": phone,
             "booking_matches": matches,
             "loyalty_preview": preview_mode(),
+            "can_manage_member_accounts": is_operations_owner(request.user),
             "program_balance": (totals["c"] or ZERO) - (totals["d"] or ZERO),
         },
     )
@@ -469,9 +478,9 @@ def admin_workspace(request):
 
 @arabic_admin
 @never_cache
-@staff_member_required
+@full_operations_access_required
 def admin_tree(request):
-    labels = _owner(request)
+    labels = _operations_labels()
     if request.method != "GET":
         return HttpResponseNotAllowed(["GET"])
     from .referrals import graph

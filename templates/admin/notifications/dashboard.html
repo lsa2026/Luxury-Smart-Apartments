@@ -9,7 +9,7 @@
     <nav class="lsa-section-nav" aria-label="{% trans "Operations screens" %}">
       <a class="is-current" href="{% url 'notifications:dashboard' %}">{% trans "Reports" %}</a>
       <a href="{% url 'notifications:center' %}">{% trans "Notifications" %}</a>
-      <a href="{% url 'notifications:system_status' %}">{% trans "System status" %}</a>
+      {% if can_view_system_tools %}<a href="{% url 'notifications:system_status' %}">{% trans "System status" %}</a>{% endif %}
     </nav>
   </section>
 
@@ -27,12 +27,12 @@
   </form>
 
   <section class="lsa-stat-grid lsa-stat-grid--six" aria-label="{% trans "Report indicators" %}">
-    <a class="lsa-stat" href="{% url 'admin:properties_property_changelist' %}"><span class="lsa-stat__meta">{% trans "Published properties" %}</span><strong>{{ report.properties_visible }}</strong><small>{% blocktrans with hidden=report.properties_hidden archived=report.properties_archived %}{{ hidden }} hidden · {{ archived }} archived{% endblocktrans %}</small></a>
-    <a class="lsa-stat" href="{% url 'admin:properties_propertyimage_changelist' %}"><span class="lsa-stat__meta">{% trans "Property images" %}</span><strong>{{ report.images_total }}</strong><small>{% blocktrans with total=report.properties_total %}across {{ total }} local properties{% endblocktrans %}</small></a>
-    <a class="lsa-stat" href="{% url 'admin:reviews_review_changelist' %}"><span class="lsa-stat__meta">{% trans "Reviews" %}</span><strong>{{ report.reviews_total }}</strong><small>{% blocktrans with average=report.average_rating|floatformat:1|default:"—" %}average {{ average }} out of 5{% endblocktrans %}</small></a>
-    <a class="lsa-stat" href="{% url 'admin:core_contactmessage_changelist' %}"><span class="lsa-stat__meta">{% trans "New messages" %}</span><strong>{{ report.new_contacts }}</strong><small>{% trans "Within the selected period" %}</small></a>
+    <a class="lsa-stat"{% if can_view_system_tools %} href="{% url 'admin:properties_property_changelist' %}"{% endif %}><span class="lsa-stat__meta">{% trans "Published properties" %}</span><strong>{{ report.properties_visible }}</strong><small>{% blocktrans with hidden=report.properties_hidden archived=report.properties_archived %}{{ hidden }} hidden · {{ archived }} archived{% endblocktrans %}</small></a>
+    <a class="lsa-stat"{% if can_view_system_tools %} href="{% url 'admin:properties_propertyimage_changelist' %}"{% endif %}><span class="lsa-stat__meta">{% trans "Property images" %}</span><strong>{{ report.images_total }}</strong><small>{% blocktrans with total=report.properties_total %}across {{ total }} local properties{% endblocktrans %}</small></a>
+    <a class="lsa-stat"{% if can_view_system_tools %} href="{% url 'admin:reviews_review_changelist' %}"{% endif %}><span class="lsa-stat__meta">{% trans "Reviews" %}</span><strong>{{ report.reviews_total }}</strong><small>{% blocktrans with average=report.average_rating|floatformat:1|default:"—" %}average {{ average }} out of 5{% endblocktrans %}</small></a>
+    <a class="lsa-stat" href="{% if can_view_system_tools %}{% url 'admin:core_contactmessage_changelist' %}{% else %}{% url 'notifications:contact_inbox' %}{% endif %}"><span class="lsa-stat__meta">{% trans "New messages" %}</span><strong>{{ report.new_contacts }}</strong><small>{% trans "Within the selected period" %}</small></a>
     <a class="lsa-stat" href="{% url 'notifications:center' %}"><span class="lsa-stat__meta">{% trans "Unread alerts" %}</span><strong>{{ report.notification_unread }}</strong><small>{% trans "Needs team follow-up" %}</small></a>
-    <a class="lsa-stat" href="{% url 'admin:integrations_hostawaywebhookevent_changelist' %}"><span class="lsa-stat__meta">{% trans "Failed webhooks" %}</span><strong>{{ report.failed_webhooks }}</strong><small>{% trans "Within the selected period" %}</small></a>
+    <a class="lsa-stat"{% if can_view_system_tools %} href="{% url 'admin:integrations_hostawaywebhookevent_changelist' %}"{% endif %}><span class="lsa-stat__meta">{% trans "Failed webhooks" %}</span><strong>{{ report.failed_webhooks }}</strong><small>{% trans "Within the selected period" %}</small></a>
   </section>
 
   <section class="lsa-report-grid">
