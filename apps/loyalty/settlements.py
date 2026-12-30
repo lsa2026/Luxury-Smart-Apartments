@@ -331,7 +331,12 @@ def priced_nights(availability):
 
     from .site_adapter import _lodging
 
-    if _lodging(sanitized_components(quote), quote.total_price) != quote.total_price:
+    try:
+        lodging = _lodging(sanitized_components(quote), quote.total_price)
+    except ValueError:
+        # A verified quote can lack enough detail to allocate it to lodging.
+        return {}
+    if lodging != quote.total_price:
         return {}
     return {
         "currency": quote.currency,
