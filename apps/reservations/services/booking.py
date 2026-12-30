@@ -90,10 +90,7 @@ def create_quote_for_property(
     components = sanitized_components(price_quote)
     from apps.loyalty.settlements import priced_nights
 
-    try:
-        night_prices = priced_nights(availability)
-    except ValueError:
-        night_prices = {}
+    night_prices = priced_nights(availability)
     if len(components) > 100:
         raise ValueError("Price component count exceeds the safe limit.")
 

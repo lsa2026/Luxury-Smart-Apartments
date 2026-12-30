@@ -187,6 +187,28 @@ def test_earlier_arrival_prices_full_stay_without_buying_retained_nights_again(o
     assert Reservation.objects.get(pk=reservation.pk).check_in == provider.snapshot.check_in
 
 
+@pytest.mark.parametrize("component_type", ["price", "baseRate"])
+def test_earlier_arrival_quotes_with_optional_night_allocation(owner_client, component_type):
+    reservation = confirmed_reservation()
+    provider = EarlierArrivalCalendar(reservation)
+    total = Decimal("100") * provider.quote.nights
+    component = replace(provider.quote.components[0], type=component_type, total=total)
+    provider.quote = replace(provider.quote, total_price=total, components=(component,))
+
+    response = earlier_arrival_from_owner_form(owner_client, reservation, provider)
+
+    assert response.status_code == 302
+    change = reservation.modification_requests.get()
+    assert change.new_total == total
+    assert change.quote_snapshot["components"][0]["type"] == component_type
+    allocation = change.quote_snapshot["night_prices"]
+    if component_type == "baseRate":
+        assert len(allocation["nights"]) == provider.quote.nights
+    else:
+        assert allocation == {}
+    assert not change.hostaway_operations.exists()
+
+
 @pytest.mark.parametrize("blocker", ["new_night", "arrival_rule", "departure_rule", "other_stay"])
 def test_earlier_arrival_still_rejects_added_conflicts_and_unverified_ownership(
     owner_client, blocker
