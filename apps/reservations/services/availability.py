@@ -22,7 +22,10 @@ from apps.integrations.hostaway.exceptions import (
     HostawayAvailabilityError,
     HostawayError,
 )
+from apps.integrations.hostaway.reservation_validators import normalize_hostaway_reservation_status
 from apps.properties.models import Property
+
+from ..models import Reservation
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +67,10 @@ MESSAGES = {
     UNAVAILABLE_DATES: (
         "لا تتوفر هذه الوحدة في التواريخ المحددة. جرّب تواريخ أخرى.",
         "This property is unavailable for the selected dates. Try other dates.",
+    ),
+    "reservation_changed": (
+        "تغير الحجز في Hostaway. أعد فتحه قبل تعديل التواريخ.",
+        "The reservation changed in Hostaway. Reopen it before changing the dates.",
     ),
     INVENTORY_CONFLICT: (
         "لا تتوفر هذه الوحدة في التواريخ المحددة. جرّب تواريخ أخرى.",
@@ -177,11 +184,56 @@ class AvailabilityService:
     def __exit__(self, *args: object) -> None:
         self.close()
 
+    def check_earlier_arrival(
+        self, request: AvailabilityRequest, reservation: Reservation
+    ) -> AvailabilityResult:
+        """Verify the same active Hostaway stay before reusing its reserved nights."""
+        nights = (request.check_out - request.check_in).days
+        invalid = self._validate_request(request)
+        if invalid is not None:
+            return invalid
+        if (
+            reservation.property_id != request.property.pk
+            or reservation.normalized_status not in Reservation.ACTIVE_STATUSES
+            or not reservation.hostaway_reservation_id
+            or not reservation.hostaway_listing_map_id
+            or not request.check_in < reservation.check_in < request.check_out
+            or request.check_out != reservation.check_out
+            or request.guests != reservation.guests
+        ):
+            return self._result("reservation_changed", nights=nights)
+
+        try:
+            snapshot = self.client.get_reservation(reservation.hostaway_reservation_id)
+        except (HostawayError, ValueError):
+            return self._result(HOSTAWAY_TEMPORARILY_UNAVAILABLE, nights=nights)
+        if (
+            snapshot.reservation_id != reservation.hostaway_reservation_id
+            or snapshot.listing_map_id != reservation.hostaway_listing_map_id
+            or normalize_hostaway_reservation_status(snapshot.status)
+            not in Reservation.ACTIVE_STATUSES
+            or snapshot.check_in != reservation.check_in
+            or snapshot.check_out != reservation.check_out
+            or snapshot.guests != reservation.guests
+        ):
+            return self._result("reservation_changed", nights=nights)
+
+        return self._check(request, bypass_cache=True, retained_from=reservation.check_in)
+
     def check(
         self,
         request: AvailabilityRequest,
         *,
         bypass_cache: bool = False,
+    ) -> AvailabilityResult:
+        return self._check(request, bypass_cache=bypass_cache)
+
+    def _check(
+        self,
+        request: AvailabilityRequest,
+        *,
+        bypass_cache: bool,
+        retained_from: date | None = None,
     ) -> AvailabilityResult:
         """Check local rules, calendar restrictions, and finally priceDetails v2."""
         invalid = self._validate_request(request)
@@ -209,6 +261,7 @@ class AvailabilityService:
             calendar.document.days,
             check_in=request.check_in,
             check_out=request.check_out,
+            retained_from=retained_from,
         )
         if calendar_reason != AVAILABLE:
             return self._result(
@@ -547,14 +600,19 @@ def evaluate_calendar(
     check_in: date,
     check_out: date,
     existing_check_in: date | None = None,
+    retained_from: date | None = None,
 ) -> str:
-    """Check the requested inventory; extensions retain their original arrival."""
+    """Check new inventory and all arrival/departure restrictions for the stay."""
     nights = (check_out - check_in).days
     stay_nights = (check_out - (existing_check_in or check_in)).days
     if (
         nights < 1
         or stay_nights > 366
         or (existing_check_in is not None and existing_check_in >= check_in)
+        or (
+            retained_from is not None
+            and (existing_check_in is not None or not check_in < retained_from < check_out)
+        )
     ):
         return INVALID_DATES
 
@@ -574,7 +632,11 @@ def evaluate_calendar(
     if arrival_day.maximum_stay is not None and stay_nights > arrival_day.maximum_stay:
         return MAXIMUM_STAY_EXCEEDED
 
-    decisions = [resolve_day_inventory(by_date[day_date]) for day_date in stay_dates]
+    decisions = [
+        resolve_day_inventory(by_date[day_date])
+        for day_date in stay_dates
+        if retained_from is None or day_date < retained_from
+    ]
     if any(decision.has_conflict for decision in decisions):
         return INVENTORY_CONFLICT
     if any(not decision.is_available for decision in decisions):

@@ -4,6 +4,7 @@ Run this file on PostgreSQL in CI as well as SQLite. The original 500 cannot be
 detected by SQLite, which silently omits SELECT FOR UPDATE.
 """
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from html.parser import HTMLParser
@@ -16,10 +17,12 @@ from django.db import NotSupportedError, connection, transaction
 from django.urls import reverse
 from django.utils import timezone
 
+from apps.integrations.hostaway.reservation_validators import HostawayReservationSnapshot
 from apps.notifications.models import EmailDelivery, WhatsAppDelivery
 from apps.payments.models import PaymentAttempt
 from apps.reservations.models import BookingModificationRequest, RefundObligation, Reservation
 from apps.reservations.services.automatic_modifications import execute_automatic_modification
+from apps.reservations.services.availability import AvailabilityService
 from apps.reservations.services.hostaway_modifications import (
     HostawayModificationService,
     _build_update_request,
@@ -102,6 +105,132 @@ class ExistingStayAvailability(ModificationAvailabilityStub):
         assert kwargs["guests"] == self.reservation.guests
         assert kwargs["bypass_currency_cache"] is True
         return super().calculate_price(listing_id, **kwargs)
+
+
+class EarlierArrivalCalendar(ModificationAvailabilityStub):
+    def __init__(self, reservation):
+        self.arrival = reservation.check_in - timedelta(days=1)
+        super().__init__(
+            reservation,
+            quote=price_quote(reservation, check_in=self.arrival, check_out=reservation.check_out),
+            day_changes={
+                offset: {"is_available": False, "available_units_to_sell": 1}
+                for offset in range(1, reservation.nights + 1)
+            },
+        )
+        self.snapshot = HostawayReservationSnapshot(
+            reservation_id=reservation.hostaway_reservation_id,
+            listing_map_id=reservation.hostaway_listing_map_id,
+            channel_id=2000,
+            status="confirmed",
+            check_in=reservation.check_in,
+            check_out=reservation.check_out,
+            guests=reservation.guests,
+            currency=reservation.currency,
+            total_price=reservation.total_price,
+            payment_status="unpaid",
+            source="direct",
+            updated_at=timezone.now(),
+        )
+
+    def get_reservation(self, reservation_id):
+        assert reservation_id == self.reservation.hostaway_reservation_id
+        return self.snapshot
+
+    def get_listing_calendar(self, listing_id, *, start_date, end_date, include_resources):
+        assert listing_id == self.reservation.property.hostaway_listing_id
+        assert start_date == self.arrival
+        assert end_date == self.reservation.check_out
+        assert include_resources is False
+        return self.fetch_calendar(
+            property_obj=self.reservation.property,
+            start_date=start_date,
+            end_date=end_date,
+            bypass_cache=True,
+        ).document
+
+    def calculate_price(self, listing_id, **kwargs):
+        assert kwargs["check_in"] == self.arrival
+        assert kwargs["check_out"] == self.reservation.check_out
+        assert kwargs["bypass_currency_cache"] is True
+        return super().calculate_price(listing_id, **kwargs)
+
+
+def earlier_arrival_from_owner_form(owner_client, reservation, provider):
+    with patch(
+        "apps.reservations.operations_views.ModificationService",
+        return_value=ModificationService(availability_service=AvailabilityService(client=provider)),
+    ):
+        return owner_client.post(
+            reverse("notifications:booking_detail", args=[reservation.pk]),
+            {
+                "action": "quote_change",
+                "new_check_in": provider.arrival.isoformat(),
+                "new_check_out": reservation.check_out.isoformat(),
+                "new_guests": reservation.guests,
+            },
+        )
+
+
+def test_earlier_arrival_prices_full_stay_without_buying_retained_nights_again(owner_client):
+    reservation = confirmed_reservation()
+    provider = EarlierArrivalCalendar(reservation)
+    response = earlier_arrival_from_owner_form(owner_client, reservation, provider)
+    assert response.status_code == 302
+    change = reservation.modification_requests.get()
+    assert change.quote_snapshot["owner_earlier_arrival"] is True
+    assert change.new_check_in == provider.arrival
+    assert change.new_check_out == reservation.check_out
+    assert change.new_total == Decimal("650.25")
+    assert provider.calendar_calls == provider.price_calls == 1
+    assert not change.hostaway_operations.exists()
+    assert Reservation.objects.get(pk=reservation.pk).check_in == provider.snapshot.check_in
+
+
+@pytest.mark.parametrize("blocker", ["new_night", "arrival_rule", "departure_rule", "other_stay"])
+def test_earlier_arrival_still_rejects_added_conflicts_and_unverified_ownership(
+    owner_client, blocker
+):
+    reservation = confirmed_reservation()
+    provider = EarlierArrivalCalendar(reservation)
+    if blocker == "new_night":
+        provider.day_changes[0] = {"is_available": False, "available_units_to_sell": 1}
+    elif blocker == "arrival_rule":
+        provider.day_changes[0] = {"closed_on_arrival": True}
+    elif blocker == "departure_rule":
+        provider.day_changes[reservation.nights + 1] = {"closed_on_departure": True}
+    else:
+        provider.snapshot = replace(provider.snapshot, listing_map_id=987654)
+    response = earlier_arrival_from_owner_form(owner_client, reservation, provider)
+    assert response.status_code == 200
+    assert not reservation.modification_requests.exists()
+    assert provider.price_calls == 0
+
+
+@pytest.mark.parametrize("failure", [None, "inventory_conflict", "price_changed"])
+def test_earlier_arrival_is_rechecked_before_hostaway_write(owner_client, failure):
+    reservation = confirmed_reservation()
+    provider = EarlierArrivalCalendar(reservation)
+    assert earlier_arrival_from_owner_form(owner_client, reservation, provider).status_code == 302
+    request = reservation.modification_requests.get()
+    approve(owner_client, reservation, request, "650.25")
+    writer = WriteClientStub(snapshot=updated_snapshot(request))
+    if failure == "inventory_conflict":
+        provider.day_changes[0] = {"is_available": False, "available_units_to_sell": 1}
+    elif failure == "price_changed":
+        provider.quote = replace(provider.quote, total_price=Decimal("651"))
+    result = HostawayModificationService(
+        client=writer,
+        modification_service=ModificationService(
+            availability_service=AvailabilityService(client=provider)
+        ),
+    ).execute(request)
+    assert result.code == (failure or "completed")
+    assert writer.calls == (0 if failure else 1)
+    assert provider.calendar_calls == 2
+    reservation.refresh_from_db()
+    assert reservation.check_in == (provider.snapshot.check_in if failure else provider.arrival)
+    assert reservation.check_out == provider.snapshot.check_out
 
 
 def extension_from_owner_form(owner_client, reservation, *, day_changes=None):

@@ -209,15 +209,24 @@ class ModificationService:
             request_type = BookingModificationRequest.RequestType.CHANGE_GUESTS
         else:
             request_type = BookingModificationRequest.RequestType.CHANGE_DATES
-        result = self.availability_service.check(
-            AvailabilityRequest(
-                property=reservation.property,
-                check_in=new_check_in,
-                check_out=new_check_out,
-                guests=new_guests,
-            ),
-            bypass_cache=True,
+        availability_request = AvailabilityRequest(
+            property=reservation.property,
+            check_in=new_check_in,
+            check_out=new_check_out,
+            guests=new_guests,
         )
+        owner_earlier_arrival = (
+            owner_override
+            and new_check_in < reservation.check_in
+            and new_check_out == reservation.check_out
+            and new_guests == reservation.guests
+        )
+        if owner_earlier_arrival:
+            result = self.availability_service.check_earlier_arrival(
+                availability_request, reservation
+            )
+        else:
+            result = self.availability_service.check(availability_request, bypass_cache=True)
         if not result.is_available or result.quote is None:
             return ModificationCreation(result.reason_code)
         return self._persist_priced_request(
@@ -231,6 +240,7 @@ class ModificationService:
             quote=result.quote,
             night_prices=priced_nights(result),
             owner_override=owner_override,
+            owner_earlier_arrival=owner_earlier_arrival,
         )
 
     def set_owner_final_total(
@@ -483,6 +493,16 @@ class ModificationService:
             return ModificationRevalidation("reservation_changed")
         return self._revalidate_quote(modification)
 
+    def revalidate_earlier_arrival_for_execution(
+        self, modification: BookingModificationRequest
+    ) -> ModificationRevalidation:
+        from .owner_settlement import owner_change_blocker
+
+        blocker = owner_change_blocker(modification)
+        if blocker:
+            return ModificationRevalidation(blocker)
+        return self._revalidate_quote(modification)
+
     def _shortening_quote(
         self, reservation: Reservation, new_check_out: date
     ) -> tuple[ModificationRevalidation, dict]:
@@ -568,15 +588,21 @@ class ModificationService:
                     currency_override=reservation.property.price_currency_override,
                 )
             else:
-                result = self.availability_service.check(
-                    AvailabilityRequest(
-                        property=reservation.property,
-                        check_in=modification.new_check_in,
-                        check_out=modification.new_check_out,
-                        guests=modification.new_guests,
-                    ),
-                    bypass_cache=True,
+                request = AvailabilityRequest(
+                    property=reservation.property,
+                    check_in=modification.new_check_in,
+                    check_out=modification.new_check_out,
+                    guests=modification.new_guests,
                 )
+                if is_owner_earlier_arrival(modification):
+                    refusal = policy_blocker(
+                        reservation.property, check_in=request.check_in, check_out=request.check_out
+                    )
+                    if refusal:
+                        return ModificationRevalidation(refusal)
+                    result = self.availability_service.check_earlier_arrival(request, reservation)
+                else:
+                    result = self.availability_service.check(request, bypass_cache=True)
                 if not result.is_available or result.quote is None:
                     return ModificationRevalidation(result.reason_code)
                 quote = result.quote
@@ -606,6 +632,7 @@ class ModificationService:
         quote: object,
         night_prices: dict | None = None,
         owner_override: bool = False,
+        owner_earlier_arrival: bool = False,
     ) -> ModificationCreation:
         if quote.currency != reservation.currency:
             return ModificationCreation("currency_changed")
@@ -687,6 +714,8 @@ class ModificationService:
             "calculated_at": quote.calculated_at.isoformat(),
             "fx": fx_snapshot,
         }
+        if owner_earlier_arrival:
+            snapshot["owner_earlier_arrival"] = True
         request = BookingModificationRequest(
             reservation=reservation,
             request_type=request_type,
@@ -736,6 +765,17 @@ def _status_for_difference(difference: Decimal) -> str:
     if difference > 0:
         return BookingModificationRequest.Status.AWAITING_PAYMENT
     return BookingModificationRequest.Status.READY_FOR_HOSTAWAY
+
+
+def is_owner_earlier_arrival(modification: BookingModificationRequest) -> bool:
+    return (
+        modification.quote_snapshot.get("owner_earlier_arrival") is True
+        and modification.request_type == BookingModificationRequest.RequestType.CHANGE_DATES
+        and modification.new_check_in is not None
+        and modification.new_check_in < modification.old_check_in
+        and modification.new_check_out == modification.old_check_out
+        and modification.new_guests == modification.old_guests
+    )
 
 
 def is_stay_shortening(modification: BookingModificationRequest) -> bool:
