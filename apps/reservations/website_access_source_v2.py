@@ -46,7 +46,7 @@ IDENTITY_FIELDS = (
 
 @sensitive_variables()
 def access_source_values(event, facts, context):
-    """Verify the document fields and binding, allowing an explicitly empty video URL."""
+    """Fail closed if any of the14 fields or its booking/recipient context differ."""
     scenario = facts.get("scenario")
     if (
         scenario not in source.SOURCES
@@ -120,9 +120,7 @@ def access_source_values(event, facts, context):
         local = core_variables(event, scenario, facts=facts)
         values = context.get("values")
         if not isinstance(values, dict) or any(
-            not isinstance(values.get(k), str)
-            or (not values[k].strip() and not (k == "video_url" and values[k] == ""))
-            or len(values[k]) > 4096
+            not isinstance(values.get(k), str) or not values[k].strip() or len(values[k]) > 4096
             for k in DOCUMENT_FIELDS
             if k != "gate_code"
         ):
@@ -146,8 +144,6 @@ def access_source_values(event, facts, context):
         if any(values[k] != local[k] for k in LOCAL_FIELDS):
             return hold("access_document_source_mismatch")
         for key in ("map_url", "video_url"):
-            if key == "video_url" and values[key] == "":
-                continue
             url = urlsplit(values[key])
             if url.scheme != "https" or not url.hostname or url.username or url.password:
                 return hold("access_document_url_unverified")

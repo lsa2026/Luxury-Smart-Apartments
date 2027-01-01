@@ -35,7 +35,7 @@ def test_source01_matches_frozen_backend_selector_and_private_bytes(case, monkey
 
 
 @pytest.mark.parametrize("language", ["ar", "en", "fr"])
-def test_shared_renderer_is_byte_identical_and_only_video_may_be_empty(language):
+def test_shared_renderer_is_byte_identical_and_all_fourteen_values_required(language):
     from io import BytesIO
 
     raw = render_access_guide(PDF["values"], language)
@@ -45,24 +45,8 @@ def test_shared_renderer_is_byte_identical_and_only_video_may_be_empty(language)
     links = [a.get_object().get("/A", {}).get("/URI") for a in reader.pages[0]["/Annots"]]
     assert sorted(links) == sorted([PDF["values"]["map_url"], PDF["values"]["video_url"]])
     for field in PDF["values"]:
-        if field == "video_url":
-            continue
         with pytest.raises(ValueError):
             render_access_guide({**PDF["values"], field: ""}, language)
-
-    no_video = {**PDF["values"], "video_url": ""}
-    reader = PdfReader(BytesIO(render_access_guide(no_video, language)))
-    links = [a.get_object()["/A"]["/URI"] for a in reader.pages[0]["/Annots"]]
-    assert links == [PDF["values"]["map_url"]]
-    from apps.reservations.access_guide_pdf_v2 import WORDS, _visual
-
-    assert _visual(WORDS[language]["video_url"]) not in reader.pages[0].extract_text()
-    for invalid in (None, " ", "http://example.invalid/video"):
-        with pytest.raises(ValueError):
-            render_access_guide({**no_video, "video_url": invalid}, language)
-    del no_video["video_url"]
-    with pytest.raises(ValueError):
-        render_access_guide(no_video, language)
 
 
 def test_source_image_is_checked_not_dropped_and_new_confirmation_never_claims_payment():
