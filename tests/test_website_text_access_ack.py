@@ -9,12 +9,15 @@ from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 
+from apps.notifications import direct_pdf_renderer
+from apps.notifications.direct_message_codec import sha
 from apps.reservations import message_receipts as receipts
 from apps.reservations import message_source_authorization as source
 from apps.reservations import message_source_relay as relay
 from apps.reservations import website_template_policy_v2 as policy
 from apps.reservations import website_template_selector_v2 as selector
 from apps.reservations import website_text_access_v1 as text_profile
+from apps.reservations.access_guide_pdf_v2 import FIELDS
 from apps.reservations.message_receipt_models import WebsiteMessageExpectation
 from apps.reservations.website_financial_source_v2 import core_variables
 from tests import test_message_receipts as old
@@ -183,6 +186,49 @@ def test_body_guide_is_independently_rebuilt_and_ack_is_once_only(text_guide, cl
         list(WebsiteMessageExpectation.objects.filter(relay=row).values()), default=str
     )
     assert context["values"]["wifi_pass"] not in stored and "c" * 43 not in stored
+
+
+def test_document_without_video_matches_direct_pdf_and_rebuilds_ack(text_guide, client):
+    row, event, facts, context, proof, planned, _ = text_guide
+    context["values"]["video_url"] = ""
+    assert policy.policy_from_source(event, facts, context, text_access=True) is None
+    chosen = policy.policy_from_source(event, facts, context)
+    assert chosen is not None
+    message = chosen["message"]
+    assert message["template_ref"] == "lsa_stay_arrival_document_v2"
+    values = {key: context["values"][key] for key in FIELDS}
+    pdf = direct_pdf_renderer.render(
+        {
+            "contract_version": direct_pdf_renderer.VERSION,
+            "language": chosen["language"],
+            "values": values,
+            "values_sha256": sha(values),
+        }
+    )
+    assert message["attachment"]["sha256"] == pdf["sha256"]
+    assert values["video_url"] == ""
+    digest = receipts.content_digest(chosen["language"], message)
+    planned.update(
+        message_input=message,
+        content_digest=digest,
+        selection_ref=chosen["render_policy_ref"],
+        source_pack_sha256=selector.PACK_SHA,
+    )
+    proof["content_digest"] = digest
+
+    for _ in range(2):
+        response = client.post(
+            reverse("integrations:website_message_receipt"),
+            {"request_id": old.REQUEST_ID, "binding_ref": proof["binding_ref"]},
+            content_type="application/json",
+            headers={receipts.HEADER: "c" * 43},
+        )
+        assert response.status_code == 200 and response.json() == {
+            "code": "prepared",
+            "dispatch_allowed": False,
+        }
+    expectation = WebsiteMessageExpectation.objects.get(relay=row)
+    assert expectation.identity["content_digest"] == digest
 
 
 @pytest.mark.parametrize(

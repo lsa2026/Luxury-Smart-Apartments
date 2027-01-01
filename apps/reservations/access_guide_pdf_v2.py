@@ -128,6 +128,8 @@ def validate_fields(values, language):
         raise ValueError("access_source_required")
     for key in FIELDS:
         value = values.get(key)
+        if key == "video_url" and value == "":
+            continue
         if (
             not isinstance(value, str)
             or not value.strip()
@@ -136,6 +138,8 @@ def validate_fields(values, language):
         ):
             raise ValueError("access_source_field_missing")
     for key in ("map_url", "video_url"):
+        if key == "video_url" and values[key] == "":
+            continue
         u = urlsplit(values[key])
         if (
             u.scheme != "https"
@@ -253,6 +257,8 @@ def render_access_guide(values, language):
 
         new_page()
         for key in FIELDS:
+            if key == "video_url" and values[key] == "":
+                continue
             lines = wrap(values[key], 11 if key in ("map_url", "video_url") else 12)
             if y < 105:
                 new_page()
