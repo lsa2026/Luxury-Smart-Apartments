@@ -71,7 +71,7 @@ def _eligible(reservation):
     if (
         not intent
         or not reservation.hostaway_reservation_id
-        or reservation.normalized_status != Reservation.Status.CONFIRMED
+        or reservation.normalized_status not in Reservation.ACTIVE_STATUSES
         or reservation.source_type
         not in {Reservation.SourceType.DIRECT_WEBSITE, Reservation.SourceType.HOSTAWAY_MANUAL}
     ):
@@ -222,10 +222,11 @@ def validate_open(request):
 def _verify_remote(reservation, client=None):
     def check(c):
         snapshot = c.get_reservation(reservation.hostaway_reservation_id)
+        status = normalize_hostaway_reservation_status(snapshot.status)
         if (
             snapshot.reservation_id != reservation.hostaway_reservation_id
             or snapshot.listing_map_id != reservation.hostaway_listing_map_id
-            or normalize_hostaway_reservation_status(snapshot.status) != "confirmed"
+            or status not in Reservation.ACTIVE_STATUSES
             or snapshot.check_in != reservation.check_in
             or snapshot.check_out != reservation.check_out
             or snapshot.guests != reservation.guests
@@ -384,7 +385,7 @@ def complete_request_payment(attempt):
             except (HyperPayError, ValueError, ValidationError):
                 pass
         legacy_invalid = (
-            reservation.normalized_status != Reservation.Status.CONFIRMED
+            reservation.normalized_status not in Reservation.ACTIVE_STATUSES
             or request.fingerprint != fingerprint(reservation)
             or request.status not in {"open", "review"}
             or attempt.amount != request.amount_sar

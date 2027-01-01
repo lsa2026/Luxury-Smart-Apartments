@@ -272,6 +272,57 @@ def test_remote_cancelled_booking_and_offline_payment_block_checkout():
     assert PaymentAttempt.objects.count() == 0
 
 
+def test_existing_link_collects_an_active_booking_after_hostaway_contact_edit():
+    stay = manual_stay()
+    request = issue_request(stay.pk)
+    original_url = page_url(request)
+
+    stay.normalized_status = Reservation.Status.MODIFIED
+    stay.save(update_fields=["normalized_status"])
+    hostaway = remote(stay)
+    hostaway.get_reservation.return_value.status = "modified"
+    hostaway.get_reservation.return_value.guest_email = "corrected@example.test"
+
+    response = Client().get(original_url)
+    assert response.status_code == 200
+    assert response.context["payable"]
+    assert PaymentAttempt.objects.count() == 0
+    hostaway.get_reservation.assert_not_called()
+    assert issue_request(stay.pk).pk == request.pk
+
+    stub = HyperPayStub()
+    attempt = checkout(request, stub=stub, hostaway=hostaway).attempt
+    assert checkout(request, stub=stub, hostaway=hostaway).attempt.pk == attempt.pk
+    assert stub.checkout_calls == 1
+    stub.payment_document = approved_document(attempt)
+    with patch("apps.payments.hyperpay.service.HostawayBookingService") as booking:
+        HyperPayService(client=stub).verify(attempt)
+    booking.assert_not_called()
+
+    request.refresh_from_db()
+    stay.refresh_from_db()
+    assert request.status == ReservationPaymentRequest.Status.PAID
+    assert stay.normalized_status == Reservation.Status.MODIFIED
+    assert stay.payment_status == "paid"
+    assert stay.payment_requests.count() == 1
+    assert page_url(request) == original_url
+    assert not Client().get(original_url).context["payable"]
+
+
+def test_modified_remote_booking_with_a_changed_total_cannot_charge():
+    stay = manual_stay()
+    request = issue_request(stay.pk)
+    stay.normalized_status = Reservation.Status.MODIFIED
+    stay.save(update_fields=["normalized_status"])
+    hostaway = remote(stay)
+    hostaway.get_reservation.return_value.status = "modified"
+    hostaway.get_reservation.return_value.total_price += Decimal("1.00")
+
+    with pytest.raises(HyperPayCheckoutError, match="hostaway_reservation_requires_review"):
+        checkout(request, hostaway=hostaway)
+    assert PaymentAttempt.objects.count() == 0
+
+
 @pytest.mark.parametrize("currency", ["SAR", "MAD"])
 def test_checkout_keeps_final_price_skips_availability_and_reuses_attempt(currency):
     from django.utils import translation
