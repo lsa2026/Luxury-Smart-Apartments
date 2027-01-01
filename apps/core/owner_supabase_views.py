@@ -6,11 +6,12 @@ from django import forms
 from django.conf import settings
 from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import PermissionDenied
-from django.http import Http404, HttpRequest, HttpResponse
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponseNotAllowed
 from django.shortcuts import render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_safe
+from django.views.decorators.csrf import csrf_protect
+from django.views.decorators.http import require_http_methods
 
 from apps.accounts.access import has_owner_google_session, is_operations_owner, normalize_email
 
@@ -30,18 +31,18 @@ def can_see_supabase_reader(user: object) -> bool:
 
 
 class RowSearch(forms.Form):
-    q = forms.ChoiceField(required=False)
+    q = forms.CharField(max_length=reader.MAX_SEARCH_LENGTH, required=False)
     order = forms.ChoiceField(required=False)
     direction = forms.ChoiceField(choices=(("asc", "asc"), ("desc", "desc")), required=False)
     page = forms.IntegerField(min_value=1, max_value=reader.MAX_PAGE, required=False)
+    size = forms.TypedChoiceField(
+        choices=[(size, str(size)) for size in reader.PAGE_SIZES], coerce=int, required=False
+    )
 
-    def __init__(self, *args, relation: reader.ReaderRelation, **kwargs):
+    def __init__(self, *args, columns: tuple[reader.ReaderColumn, ...], **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["order"].choices = [("", "")] + [
-            (column.name, column.name) for column in relation.columns if column.sortable
-        ]
-        self.fields["q"].choices = [("", "")] + [
-            (value, value) for value in reader.searchable_values(relation)
+            (column.name, column.name) for column in columns
         ]
 
 
@@ -58,7 +59,8 @@ def _render(request: HttpRequest, context: dict, *, status: int = 200) -> HttpRe
 
 
 @never_cache
-@require_safe
+@require_http_methods(["GET", "HEAD", "POST"])
+@csrf_protect
 def owner_supabase_reader(
     request: HttpRequest, project_key: str = "", table_key: str = ""
 ) -> HttpResponse:
@@ -75,7 +77,16 @@ def owner_supabase_reader(
         google_login = f"{reverse('google_login')}?{login_query}"
         return _render(request, {"google_login": google_login}, status=403)
 
-    if set(request.GET).difference({"project", "q", "order", "direction", "page"}):
+    filters = request.GET
+    if request.method == "POST":
+        if not table_key or request.POST.get("intent") != "browse":
+            return HttpResponseNotAllowed(["GET", "HEAD"])
+        # Search terms stay out of request URLs and access logs.
+        filters = request.POST
+    public_filters = {"project", "order", "direction", "page", "size"}
+    if set(request.GET).difference(public_filters) or set(filters).difference(
+        public_filters | {"q", "intent", "csrfmiddlewaretoken"}
+    ):
         return _render(request, {"invalid_request": True}, status=400)
     try:
         projects = reader.catalog()
@@ -85,59 +96,52 @@ def owner_supabase_reader(
     project = next((item for item in projects if item["key"] == project_key), None)
     if project is None:
         raise Http404
-    allowed = {item.key: item for item in reader.REVIEWED_RELATIONS if item.project == project_key}
-    metadata = [
-        {
-            **item,
-            "label": allowed[item["key"]].label if item["key"] in allowed else "",
-            "readable": item["key"] in allowed,
-            "awaiting_reader": (project_key, item["key"]) == reader.S02_CATALOG_ENTRY,
-        }
-        for item in project["relations"]
-    ]
-    context: dict = {"projects": projects, "project": project, "relations": metadata}
+    readable = reader.reader_configured(project_key)
+    relations = [{**item, "readable": readable} for item in project["relations"]]
+    context: dict = {"projects": projects, "project": project, "relations": relations}
     if not table_key:
         return _render(request, context)
-    entry = next((item for item in metadata if item["key"] == table_key), None)
+
+    entry = next((item for item in relations if item["key"] == table_key), None)
     if entry is None:
         raise Http404
     context["selected"] = entry
-    relation = allowed.get(table_key)
-    if relation is None:
-        return _render(request, {**context, "rows_disabled": entry["awaiting_reader"]})
+    if not readable or request.method == "HEAD":
+        return _render(request, {**context, "rows_disabled": not readable})
 
-    if not reader.reader_configured():
-        return _render(request, {**context, "rows_disabled": True})
-
-    context.update(
-        selected=entry, columns=relation.columns, search_choices=reader.searchable_values(relation)
-    )
-    if request.method == "HEAD":
-        return _render(request, context)
-    form = RowSearch(request.GET, relation=relation)
+    try:
+        columns = reader.columns(project_key, table_key)
+    except reader.ReaderUnavailable:
+        return _render(request, {**context, "unavailable": True}, status=503)
+    context.update(columns=columns, page_sizes=reader.PAGE_SIZES)
+    form = RowSearch(filters, columns=columns)
     if not form.is_valid():
         return _render(request, {**context, "invalid_request": True}, status=400)
     params = form.cleaned_data
     page = params["page"] or 1
-
-    try:
-        result = reader.read_page(
-            relation,
-            query=params["q"],
-            sort=params["order"],
-            descending=params["direction"] == "desc",
-            page=page,
-        )
-    except reader.ReaderUnavailable:
-        return _render(request, {**context, "unavailable": True}, status=503)
-
+    page_size = params["size"] or reader.PAGE_SIZES[0]
     context.update(
         row_query=params["q"],
         order=params["order"],
         direction=params["direction"],
         page=page,
+        page_size=page_size,
         previous_page=page - 1,
         next_page=page + 1,
-        result=result,
     )
-    return _render(request, context)
+    try:
+        result = reader.read_page(
+            project_key,
+            table_key,
+            columns,
+            query=params["q"],
+            sort=params["order"],
+            descending=params["direction"] == "desc",
+            page=page,
+            page_size=page_size,
+        )
+    except reader.ReaderPageTooLarge:
+        return _render(request, {**context, "page_too_large": True}, status=422)
+    except reader.ReaderUnavailable:
+        return _render(request, {**context, "unavailable": True}, status=503)
+    return _render(request, {**context, "result": result})
