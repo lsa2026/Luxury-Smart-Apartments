@@ -143,7 +143,7 @@ def test_complete_google_callback_reaches_catalog_and_relogin_clears_proof():
     assert catalog.status_code == 200
     assert "no-store" in catalog["Cache-Control"] and "private" in catalog["Cache-Control"]
     assert catalog["X-Robots-Tag"] == "noindex, nofollow, noarchive"
-    assert catalog["Referrer-Policy"] == "no-referrer"
+    assert catalog["Referrer-Policy"] == "same-origin"
     assert reminder_url() in catalog.content.decode()
 
     user = get_user_model().objects.get(email=OWNER_EMAIL)
@@ -299,6 +299,31 @@ def test_row_search_rejects_requests_without_csrf_and_keeps_search_terms_out_of_
         assert client.post(reminder_url(), {"intent": "browse", "q": "a name"}).status_code == 403
         assert client.get(reminder_url(), {"q": "a name"}).status_code == 400
         query.assert_not_called()
+
+
+def test_https_browse_form_accepts_only_same_origin_with_valid_csrf():
+    owner = google_callback()
+    client = Client(enforce_csrf_checks=True)
+    client.cookies = owner.cookies
+    column = reader.ReaderColumn("state", "text", False, True)
+    with (
+        patch.object(reader, "columns", return_value=(column,)),
+        patch.object(reader, "read_page", return_value=reader.ReaderPage((), False)) as read,
+    ):
+        page = client.get(reminder_url(), secure=True)
+        assert page["Referrer-Policy"] == "same-origin"
+        token = client.cookies["csrftoken"].value
+        fields = {"intent": "browse", "q": "sample", "csrfmiddlewaretoken": token}
+        read.reset_mock()
+        for origin in ("null", "https://other.example.test"):
+            response = client.post(reminder_url(), fields, secure=True, headers={"origin": origin})
+            assert response.status_code == 403
+        read.assert_not_called()
+        response = client.post(
+            reminder_url(), fields, secure=True, headers={"origin": "https://testserver"}
+        )
+        assert response.status_code == 200
+        assert read.call_args.kwargs["query"] == "sample"
 
 
 def test_page_sizes_and_unrestricted_page_navigation():

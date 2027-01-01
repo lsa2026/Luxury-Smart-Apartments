@@ -53,7 +53,8 @@ def _render(request: HttpRequest, context: dict, *, status: int = 200) -> HttpRe
         {"title": "استعراض قواعد بيانات Supabase", **context},
         status=status,
     )
-    response["Referrer-Policy"] = "no-referrer"
+    # Native form submissions need the same origin for Django's CSRF checks.
+    response["Referrer-Policy"] = "same-origin"
     response["X-Robots-Tag"] = "noindex, nofollow, noarchive"
     return response
 
