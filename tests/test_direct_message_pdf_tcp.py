@@ -46,8 +46,9 @@ def property_snapshot(language):
 
 
 @pytest.mark.parametrize("language", ["ar", "en", "fr"])
+@pytest.mark.parametrize("video_url", ["https://example.invalid/video", ""])
 def test_actual_tcp_current_then_private_pdf_no_root(
-    live_server, owner, provider, settings, language
+    live_server, owner, provider, settings, language, video_url
 ):
     settings.N8N_WEBSITE_MESSAGE_KEY = KEY
     settings.N8N_WEBSITE_MESSAGES_ENABLED = True
@@ -89,6 +90,7 @@ def test_actual_tcp_current_then_private_pdf_no_root(
         )
         values["property_address"] = prop["address_" + language]
         values = {key: values[key] for key in FIELDS}
+        values["video_url"] = video_url
         body = {
             "contract_version": "site01-direct-pdf-render-1",
             "language": language,
@@ -109,6 +111,9 @@ def test_actual_tcp_current_then_private_pdf_no_root(
         row.refresh_from_db()
         assert row.status == "draft" and row.confirmed_at is None and row.preview == {}
         bad = dict(body, values_sha256="b" * 64)
+        assert httpx.post(path, headers=headers, json=bad).status_code == 409
+        missing = {key: value for key, value in values.items() if key != "video_url"}
+        bad = dict(body, values=missing, values_sha256=sha(missing))
         assert httpx.post(path, headers=headers, json=bad).status_code == 409
         bad = dict(body, values={"guest_name": "untrusted caller"})
         assert httpx.post(path, headers=headers, json=bad).status_code == 409

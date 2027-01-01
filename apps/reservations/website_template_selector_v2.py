@@ -320,11 +320,9 @@ def select_source_message(
         except Exception:
             raise V2Hold("template_timezone_source_unknown") from None
         values["timezone_display"] = ZONE_LABELS.get(zone, {}).get(context["language"], zone)
-    required = set(keys) | (
-        set(FIELDS)
-        if binding.get("asset", {}) and binding["asset"]["kind"] == "document"
-        else set()
-    )
+    asset = binding.get("asset")
+    is_document = bool(asset and asset["kind"] == "document")
+    required = set(keys) | (set(FIELDS) if is_document else set())
     instruction_used = False
     if (
         "gate_code" in required
@@ -351,10 +349,14 @@ def select_source_message(
     curated = {k: values.get(k) for k in sorted(required)}
     if instruction_used:
         curated.update(gate_access_instruction=instruction, gate_access_evidence_ref=evidence)
-    if any(not isinstance(v, str) or not v.strip() for v in curated.values()):
+    optional_video = is_document and "video_url" not in keys
+    if any(
+        not isinstance(v, str)
+        or (not v.strip() and not (optional_video and k == "video_url" and v == ""))
+        for k, v in curated.items()
+    ):
         raise V2Hold("template_source_variable_missing")
     params = [curated[k] for k in keys]
-    asset = binding.get("asset")
     attachment = None
     raw = None
     if asset:
