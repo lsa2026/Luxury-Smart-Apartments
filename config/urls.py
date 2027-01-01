@@ -8,6 +8,7 @@ from django.urls import include, path
 
 from apps.accounts.views import LoginView
 from apps.core.admin_views import customer_overview
+from apps.core.owner_supabase_views import owner_supabase_reader
 from apps.core.paid_feed_views import paid_purchase_csv
 from apps.core.seo import robots_txt, sitemap_xml
 from apps.core.views import service_worker
@@ -30,6 +31,12 @@ urlpatterns = [
     path("", include("apps.core.marketing_urls")),
     path("", include("apps.properties.admin_urls")),
     path("admin/customers/", customer_overview, name="admin_customers"),
+    path("admin/operations/supabase/", owner_supabase_reader, name="owner_supabase_reader"),
+    path(
+        "admin/operations/supabase/<slug:project_key>/<slug:table_key>/",
+        owner_supabase_reader,
+        name="owner_supabase_relation",
+    ),
     path("admin/loyalty/", include("apps.loyalty.urls")),
     path("admin/", admin_landing, name="admin_landing"),
     path("admin/", admin.site.urls),

@@ -45,6 +45,7 @@ class LuxurySocialAccountAdapter(DefaultSocialAccountAdapter):
             or sociallogin.account.extra_data.get("verified_email") is True
         ):
             request._operations_google_email = verified_email
+            request._operations_google_subject = sociallogin.account.uid
 
         with transaction.atomic():
             if verified_email == self._operations_owner_email():

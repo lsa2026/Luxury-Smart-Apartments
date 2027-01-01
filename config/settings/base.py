@@ -724,6 +724,9 @@ OPERATIONS_OWNER_ENFORCEMENT_ENABLED = strict_bool(
 # stored in Django's database or committed to Git.  The buttons remain hidden
 # until their provider has been deliberately enabled and fully configured.
 GOOGLE_SIGN_IN_ENABLED = strict_bool("GOOGLE_SIGN_IN_ENABLED")
+OWNER_SUPABASE_READER_ENABLED = strict_bool("OWNER_SUPABASE_READER_ENABLED")
+OWNER_SUPABASE_READER_CATALOG = env("OWNER_SUPABASE_READER_CATALOG", default="")
+OWNER_SUPABASE_READER_PASSWORD = env("OWNER_SUPABASE_READER_PASSWORD", default="")
 GOOGLE_OAUTH_CLIENT_ID = env("GOOGLE_OAUTH_CLIENT_ID", default="").strip()
 GOOGLE_OAUTH_CLIENT_SECRET = env("GOOGLE_OAUTH_CLIENT_SECRET", default="").strip()
 APPLE_SIGN_IN_ENABLED = strict_bool("APPLE_SIGN_IN_ENABLED")

@@ -1,0 +1,227 @@
+.lsa-supabase {
+    width: min(100%, 1360px);
+    margin-inline: auto;
+    display: grid;
+    gap: 1.1rem;
+}
+
+.lsa-supabase__header {
+    padding: clamp(1.25rem, 3vw, 2rem);
+    border: 1px solid #bc9a59;
+    border-radius: 1.1rem;
+    color: #fffaf0;
+    background: #102445;
+}
+
+.lsa-supabase__header h1 {
+    margin: 0 0 0.4rem;
+    color: inherit;
+    font-size: clamp(1.65rem, 4vw, 2.35rem);
+}
+
+.lsa-supabase__header p {
+    margin: 0;
+    color: #ebd6a6;
+}
+
+.lsa-supabase__layout {
+    display: grid;
+    grid-template-columns: minmax(14rem, 1fr) minmax(0, 3fr);
+    align-items: start;
+    gap: 1rem;
+}
+
+.lsa-supabase__panel {
+    min-inline-size: 0;
+    padding: clamp(1rem, 2vw, 1.45rem);
+    border: 1px solid #ddd0b7;
+    border-radius: 1rem;
+    color: #153b34;
+    background: #fffdf8;
+}
+
+.lsa-supabase__panel h2 {
+    margin: 0 0 0.8rem;
+    color: #153b34;
+    font-size: 1.25rem;
+}
+
+.lsa-supabase__form {
+    display: flex;
+    align-items: end;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    margin-block-end: 1rem;
+}
+
+.lsa-supabase__form > div {
+    flex: 1 1 9rem;
+    min-inline-size: 0;
+}
+
+.lsa-supabase__form label {
+    display: block;
+    margin-block-end: 0.35rem;
+    font-weight: 700;
+}
+
+.lsa-supabase__form input,
+.lsa-supabase__filter input,
+.lsa-supabase__form select {
+    width: 100%;
+    min-height: 44px;
+    box-sizing: border-box;
+    font-size: 16px;
+}
+
+.lsa-supabase__filter {
+    margin-block-end: 0.75rem;
+}
+
+.lsa-supabase__filter label {
+    display: block;
+    margin-block-end: 0.35rem;
+    font-weight: 700;
+}
+
+.lsa-supabase__relations h3 {
+    margin-block: 0.65rem 0.15rem;
+    padding-inline: 0.6rem;
+    color: #575042;
+}
+
+.lsa-supabase__back {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 44px;
+    margin-block-end: 0.45rem;
+    color: #225649 !important;
+    font-weight: 700;
+}
+
+.lsa-supabase__button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-block-size: 44px;
+    box-sizing: border-box;
+    padding: 0.55rem 0.95rem;
+    border: 1px solid #225649;
+    border-radius: 0.65rem;
+    background: #225649;
+    color: #fff !important;
+    cursor: pointer;
+    font: inherit;
+    font-weight: 700;
+}
+
+.lsa-supabase__button--secondary {
+    color: #225649 !important;
+    background: #fffdf8;
+}
+
+.lsa-supabase__button:disabled {
+    cursor: default;
+    opacity: 0.55;
+}
+
+.lsa-supabase :focus-visible {
+    outline: 3px solid #ad792e;
+    outline-offset: 2px;
+}
+
+.lsa-supabase__relations {
+    max-block-size: 52vh;
+    overflow: auto;
+}
+
+.lsa-supabase__relations ul {
+    display: grid;
+    gap: 0.4rem;
+    margin: 0;
+    padding: 0.2rem;
+}
+
+.lsa-supabase__relations li {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.lsa-supabase__relations a {
+    display: grid;
+    gap: 0.15rem;
+    min-block-size: 44px;
+    padding: 0.6rem;
+    border: 1px solid transparent;
+    border-radius: 0.55rem;
+    color: #153b34 !important;
+}
+
+.lsa-supabase__relations a:hover,
+.lsa-supabase__relations [aria-current] {
+    border-color: #d7b97f;
+    background: #f4eddf;
+}
+
+.lsa-supabase__relation-heading code,
+.lsa-supabase__relations code {
+    justify-self: start;
+    color: #565348;
+    overflow-wrap: anywhere;
+}
+
+.lsa-supabase__relation-heading {
+    margin-block-end: 1rem;
+}
+
+.lsa-supabase__relation-heading h2 {
+    margin-block-end: 0.25rem;
+}
+
+.lsa-supabase__table {
+    max-block-size: 48vh;
+    overflow: auto;
+    border: 1px solid #ddd0b7;
+    border-radius: 0.55rem;
+}
+
+.lsa-supabase__table table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+}
+
+.lsa-supabase__table th,
+.lsa-supabase__table td {
+    min-inline-size: 7rem;
+    padding: 0.65rem 0.8rem;
+    border-block-end: 1px solid #ebdfc8;
+    text-align: start;
+}
+
+.lsa-supabase__table th {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    background: #f4eddf;
+    color: #153b34;
+}
+
+.lsa-supabase__table th small { display: block; }
+.lsa-supabase__table tbody tr:nth-child(even) { background: #faf6ed; }
+
+.lsa-supabase__pagination {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    margin-block-start: 0.9rem;
+}
+
+@media (max-width: 900px) {
+    .lsa-supabase__layout { grid-template-columns: minmax(0, 1fr); }
+    .lsa-supabase__layout--selected .lsa-supabase__catalog { display: none; }
+    .lsa-supabase__relations { max-block-size: 13rem; }
+    .lsa-supabase__table { max-block-size: 24rem; }
+}

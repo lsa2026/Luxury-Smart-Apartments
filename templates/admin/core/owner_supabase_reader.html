@@ -1,0 +1,144 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+
+{% block content_title %}{% endblock %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/admin-supabase-reader.css' %}">{% endblock %}
+{% block extrahead %}{{ block.super }}<script src="{% static 'js/admin-supabase-catalog.js' %}" defer></script>{% endblock %}
+{% block content %}
+<main class="lsa-supabase" dir="rtl">
+  <header class="lsa-supabase__header">
+    <h1>استعراض قواعد بيانات Supabase</h1>
+    <p>البيانات المعتمدة للقراءة فقط</p>
+  </header>
+
+  {% if google_login %}
+    <section class="lsa-supabase__panel" aria-label="التحقق من الهوية">
+      <p>سجّل الدخول بحساب Google الخاص بالمالك لاستعراض الجداول.</p>
+      <a class="lsa-supabase__button" href="{{ google_login }}">الدخول بحساب Google</a>
+    </section>
+  {% elif unavailable and not relations %}
+    <p class="lsa-supabase__panel" role="status">تعذر فتح مصدر البيانات. حاول مرة أخرى لاحقًا.</p>
+  {% elif invalid_request and not relations %}
+    <p class="lsa-supabase__panel" role="status">تحقق من قيمة البحث أو أعد اختيار الجدول.</p>
+  {% else %}
+    <div class="lsa-supabase__layout{% if selected %} lsa-supabase__layout--selected{% endif %}">
+      <aside class="lsa-supabase__panel lsa-supabase__catalog" aria-labelledby="supabase-catalog-title" data-catalog>
+        <h2 id="supabase-catalog-title">الجداول والمخططات</h2>
+        <form method="get" action="{% url 'owner_supabase_reader' %}" class="lsa-supabase__form">
+          <div>
+            <label for="supabase-project">المشروع</label>
+            <select name="project" id="supabase-project">
+              {% for item in projects %}
+              <option value="{{ item.key }}"{% if item.key == project.key %} selected{% endif %}>{{ item.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <button class="lsa-supabase__button" type="submit">عرض</button>
+        </form>
+        {% if project.active %}
+        <div class="lsa-supabase__filter" hidden data-catalog-filter>
+          <label for="catalog-query">بحث باسم الجدول أو المخطط</label>
+          <input type="search" id="catalog-query" maxlength="64" autocomplete="off">
+        </div>
+        <nav class="lsa-supabase__relations" aria-labelledby="supabase-catalog-title">
+          {% regroup relations by schema as schemas %}
+          {% for schema in schemas %}
+            <section data-catalog-group>
+              <h3><code dir="ltr">{{ schema.grouper }}</code></h3>
+              <ul>
+                {% for relation in schema.list %}
+                <li data-catalog-item>
+                  <a href="{% url 'owner_supabase_relation' project.key relation.key %}"{% if selected.key == relation.key %} aria-current="page"{% endif %}>
+                    {% if relation.label %}<b>{{ relation.label }}</b>{% endif %}
+                    <code dir="ltr">{{ relation.name }}</code>
+                    <small>{% if relation.readable %}للقراءة فقط{% else %}العرض مقيّد{% endif %}</small>
+                  </a>
+                </li>
+                {% endfor %}
+              </ul>
+            </section>
+          {% endfor %}
+          <p data-catalog-empty hidden role="status">لا توجد جداول مطابقة.</p>
+        </nav>
+        {% endif %}
+      </aside>
+
+      <section class="lsa-supabase__panel lsa-supabase__data" aria-labelledby="supabase-rows-title">
+        {% if selected %}
+          <a class="lsa-supabase__back" href="{% url 'owner_supabase_reader' %}?project={{ project.key }}">العودة إلى قائمة الجداول</a>
+          <div class="lsa-supabase__relation-heading">
+            <h2 id="supabase-rows-title">{{ selected.label|default:selected.name }}</h2>
+            <code dir="ltr">{{ selected.schema }}.{{ selected.name }}</code>
+          </div>
+          {% if rows_disabled %}
+            <p role="status">البيانات الحية غير متاحة حاليًا. يلزم التحقق من عزل صلاحية القارئ قبل إتاحتها.</p>
+          {% elif not selected.readable %}
+            <p>العرض مقيّد. يظهر اسم العلاقة ضمن الجرد الإداري، وتحتاج الأعمدة والصفوف إلى اعتماد قراءة مستقل.</p>
+          {% elif unavailable %}
+            <p role="status">تعذر قراءة البيانات. حاول مرة أخرى لاحقًا.</p>
+          {% else %}
+            {% if invalid_request %}<p role="alert">تحقق من قيم البحث والفرز ورقم الصفحة.</p>{% endif %}
+            <form method="get" action="{% url 'owner_supabase_relation' project.key selected.key %}" class="lsa-supabase__form" id="supabase-row-form">
+              {% if search_choices %}
+                <div>
+                  <label for="row-query">بحث بالنوع أو الحالة</label>
+                  <select name="q" id="row-query">
+                    <option value="">كل النتائج</option>
+                    {% for value in search_choices %}<option value="{{ value }}"{% if row_query == value %} selected{% endif %}>{{ value }}</option>{% endfor %}
+                  </select>
+                </div>
+              {% endif %}
+              <div>
+                <label for="row-order">فرز حسب</label>
+                <select name="order" id="row-order">
+                  <option value="">الترتيب الافتراضي</option>
+                  {% for column in columns %}
+                    {% if column.sortable %}<option value="{{ column.name }}"{% if order == column.name %} selected{% endif %}>{{ column.name }}</option>{% endif %}
+                  {% endfor %}
+                </select>
+              </div>
+              <div>
+                <label for="row-direction">اتجاه الفرز</label>
+                <select name="direction" id="row-direction">
+                  <option value="asc"{% if direction == "asc" %} selected{% endif %}>تصاعدي</option>
+                  <option value="desc"{% if direction == "desc" %} selected{% endif %}>تنازلي</option>
+                </select>
+              </div>
+              <button class="lsa-supabase__button" type="submit" name="page" value="1">عرض</button>
+            </form>
+            {% if result %}
+              <div class="lsa-supabase__table" role="region" aria-label="صفوف الجدول" tabindex="0">
+                <table>
+                  <thead><tr>
+                    {% for column in columns %}
+                    <th scope="col"><code dir="ltr">{{ column.name }}</code><small>{{ column.kind }}</small></th>
+                    {% endfor %}
+                  </tr></thead>
+                  <tbody>
+                    {% for row in result.rows %}
+                    <tr>{% for value in row %}<td><bdi>{{ value|default_if_none:"—" }}</bdi></td>{% endfor %}</tr>
+                    {% empty %}
+                    <tr><td colspan="{{ columns|length }}">لا توجد صفوف مطابقة.</td></tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+              <nav class="lsa-supabase__pagination" aria-label="صفحات البيانات">
+                <button class="lsa-supabase__button lsa-supabase__button--secondary" type="submit" form="supabase-row-form" name="page" value="{{ previous_page }}"{% if page == 1 %} disabled{% endif %}>السابق</button>
+                <span>صفحة {{ page }}</span>
+                <button class="lsa-supabase__button lsa-supabase__button--secondary" type="submit" form="supabase-row-form" name="page" value="{{ next_page }}"{% if not result.has_next %} disabled{% endif %}>التالي</button>
+              </nav>
+            {% endif %}
+          {% endif %}
+        {% elif not project.active %}
+          <h2 id="supabase-rows-title">المشروع متوقف</h2>
+          <p>اختر مشروعًا نشطًا لاستعراض علاقاته.</p>
+        {% else %}
+          <h2 id="supabase-rows-title">بيانات الجدول</h2>
+          <p>اختر جدولًا لاستعراض أعمدته وصفوفه.</p>
+        {% endif %}
+      </section>
+    </div>
+  {% endif %}
+</main>
+{% endblock %}

@@ -48,6 +48,11 @@
       <p>أضف مديرًا ببريده المرتبط بحساب Google، أو ألغِ وصوله إلى الحجوزات والفواتير.</p>
       <strong>فتح إدارة المستخدمين ←</strong>
     </a>{% endif %}
+    {% if can_see_supabase_reader %}<a class="lsa-admin-home__card" href="{% url 'owner_supabase_reader' %}">
+      <span aria-hidden="true">▦</span><h2>جداول Supabase</h2>
+      <p>استعرض الأعمدة والبيانات المعتمدة للقراءة.</p>
+      <strong>فتح مستعرض الجداول ←</strong>
+    </a>{% endif %}
   </section>
 </main>
 {% endblock %}
