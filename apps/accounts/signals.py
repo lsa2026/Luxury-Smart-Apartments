@@ -7,7 +7,12 @@ from django.contrib.auth.signals import user_logged_in
 from django.dispatch import receiver
 from django.utils import timezone
 
-from .access import MANAGER_SESSION_KEY, normalize_email
+from .access import (
+    MANAGER_SESSION_KEY,
+    OWNER_GOOGLE_SESSION_KEY,
+    is_operations_owner,
+    normalize_email,
+)
 from .emails import queue_welcome_email
 from .models import OperationsManager, profile_for
 from .services import claim_reservations_for_verified_email
@@ -42,13 +47,21 @@ def sync_allauth_verified_email(sender, request, email_address, **kwargs):  # ty
 
 @receiver(user_logged_in)
 def set_operations_google_session(sender, request, user, **kwargs):
-    """Non-Google logins cannot inherit a previous manager authentication proof."""
+    """Non-Google logins cannot inherit an earlier operations proof."""
     if request is None:
         return
     request.session.pop(MANAGER_SESSION_KEY, None)
+    request.session.pop(OWNER_GOOGLE_SESSION_KEY, None)
     email = normalize_email(user.email)
     if getattr(request, "_operations_google_email", None) != email:
         return
+    subject = getattr(request, "_operations_google_subject", None)
+    if is_operations_owner(user) and isinstance(subject, str) and subject:
+        request.session[OWNER_GOOGLE_SESSION_KEY] = {
+            "user_id": user.pk,
+            "email": email,
+            "subject": subject,
+        }
     grant = OperationsManager.objects.filter(email=email, is_enabled=True).first()
     if grant is None or not user.is_active:
         return

@@ -20,6 +20,7 @@ from apps.accounts.access import (
     require_operations_owner,
 )
 from apps.core.models import ContactMessage
+from apps.core.owner_supabase_views import can_see_supabase_reader
 from apps.integrations.models import HostawayWebhookEvent, IntegrationSyncRun
 from apps.notifications.exports import report_rows, write_csv
 from apps.notifications.health import readiness_status
@@ -140,6 +141,7 @@ def operations_hub(request: HttpRequest) -> HttpResponse:
         {
             "title": "مركز الإدارة",
             "can_manage_users": owner,
+            "can_see_supabase_reader": can_see_supabase_reader(request.user),
             "show_manager_reports": full_operations and not owner,
             "can_view_contacts": full_operations,
             "new_contact_count": (

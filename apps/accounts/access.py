@@ -42,6 +42,29 @@ def require_operations_owner(user: object) -> None:
 
 
 MANAGER_SESSION_KEY = "operations_google_manager"
+OWNER_GOOGLE_SESSION_KEY = "operations_google_owner"
+
+
+def has_owner_google_session(request) -> bool:
+    """Require Google proof from this login, tied to the current owner and identity."""
+    user = request.user
+    if not settings.GOOGLE_SIGN_IN_ENABLED or not is_operations_owner(user):
+        return False
+    proof = request.session.get(OWNER_GOOGLE_SESSION_KEY)
+    if not isinstance(proof, dict):
+        return False
+    subject = proof.get("subject")
+    if (
+        proof.get("user_id") != user.pk
+        or proof.get("email") != normalize_email(user.email)
+        or not isinstance(subject, str)
+        or not subject
+    ):
+        return False
+    from allauth.socialaccount.models import SocialAccount
+
+    return SocialAccount.objects.filter(user=user, provider="google", uid=subject).exists()
+
 
 # Explicit names, not a broad /admin/ prefix: managers never reach system tools.
 MANAGER_VIEW_NAMES = frozenset(
