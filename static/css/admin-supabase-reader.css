@@ -208,6 +208,15 @@
     color: #153b34;
 }
 
+.lsa-supabase__table td bdi {
+    display: block;
+    max-inline-size: min(32rem, 72vw);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.lsa-supabase__table td summary { cursor: pointer; }
+
 .lsa-supabase__table th small { display: block; }
 .lsa-supabase__table tbody tr:nth-child(even) { background: #faf6ed; }
 

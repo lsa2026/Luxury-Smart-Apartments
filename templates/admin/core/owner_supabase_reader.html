@@ -8,7 +8,7 @@
 <main class="lsa-supabase" dir="rtl">
   <header class="lsa-supabase__header">
     <h1>استعراض قواعد بيانات Supabase</h1>
-    <p>البيانات المعتمدة للقراءة فقط</p>
+    <p>جداول العمل للقراءة فقط</p>
   </header>
 
   {% if google_login %}
@@ -67,33 +67,31 @@
         {% if selected %}
           <a class="lsa-supabase__back" href="{% url 'owner_supabase_reader' %}?project={{ project.key }}">العودة إلى قائمة الجداول</a>
           <div class="lsa-supabase__relation-heading">
-            <h2 id="supabase-rows-title">{{ selected.label|default:selected.name }}</h2>
+            <h2 id="supabase-rows-title">{{ selected.name }}</h2>
             <code dir="ltr">{{ selected.schema }}.{{ selected.name }}</code>
           </div>
           {% if rows_disabled %}
-            <p role="status">البيانات الحية غير متاحة حاليًا. يلزم التحقق من عزل صلاحية القارئ قبل إتاحتها.</p>
+            <p role="status">الاتصال المباشر ببيانات هذا المشروع غير متاح حاليًا.</p>
           {% elif not selected.readable %}
             <p>العرض مقيّد. يظهر اسم العلاقة ضمن الجرد الإداري، وتحتاج الأعمدة والصفوف إلى اعتماد قراءة مستقل.</p>
           {% elif unavailable %}
             <p role="status">تعذر قراءة البيانات. حاول مرة أخرى لاحقًا.</p>
           {% else %}
             {% if invalid_request %}<p role="alert">تحقق من قيم البحث والفرز ورقم الصفحة.</p>{% endif %}
-            <form method="get" action="{% url 'owner_supabase_relation' project.key selected.key %}" class="lsa-supabase__form" id="supabase-row-form">
-              {% if search_choices %}
-                <div>
-                  <label for="row-query">بحث بالنوع أو الحالة</label>
-                  <select name="q" id="row-query">
-                    <option value="">كل النتائج</option>
-                    {% for value in search_choices %}<option value="{{ value }}"{% if row_query == value %} selected{% endif %}>{{ value }}</option>{% endfor %}
-                  </select>
-                </div>
-              {% endif %}
+            {% if page_too_large %}<p role="alert">حجم الصفحة كبير. اختر عددًا أقل من الصفوف في الصفحة.</p>{% endif %}
+            <form method="post" action="{% url 'owner_supabase_relation' project.key selected.key %}" class="lsa-supabase__form" id="supabase-row-form">
+              {% csrf_token %}
+              <input type="hidden" name="intent" value="browse">
+              <div>
+                <label for="row-query">بحث في الصفوف</label>
+                <input type="search" id="row-query" name="q" value="{{ row_query }}" maxlength="100" autocomplete="off">
+              </div>
               <div>
                 <label for="row-order">فرز حسب</label>
                 <select name="order" id="row-order">
                   <option value="">الترتيب الافتراضي</option>
                   {% for column in columns %}
-                    {% if column.sortable %}<option value="{{ column.name }}"{% if order == column.name %} selected{% endif %}>{{ column.name }}</option>{% endif %}
+                    <option value="{{ column.name }}"{% if order == column.name %} selected{% endif %}>{{ column.name }}</option>
                   {% endfor %}
                 </select>
               </div>
@@ -102,6 +100,12 @@
                 <select name="direction" id="row-direction">
                   <option value="asc"{% if direction == "asc" %} selected{% endif %}>تصاعدي</option>
                   <option value="desc"{% if direction == "desc" %} selected{% endif %}>تنازلي</option>
+                </select>
+              </div>
+              <div>
+                <label for="row-size">الصفوف في الصفحة</label>
+                <select name="size" id="row-size">
+                  {% for size in page_sizes %}<option value="{{ size }}"{% if page_size == size %} selected{% endif %}>{{ size }}</option>{% endfor %}
                 </select>
               </div>
               <button class="lsa-supabase__button" type="submit" name="page" value="1">عرض</button>
@@ -116,7 +120,7 @@
                   </tr></thead>
                   <tbody>
                     {% for row in result.rows %}
-                    <tr>{% for value in row %}<td><bdi>{{ value|default_if_none:"—" }}</bdi></td>{% endfor %}</tr>
+                    <tr>{% for value in row %}<td>{% if value|length > 160 %}<details><summary>عرض القيمة</summary><bdi>{{ value }}</bdi></details>{% else %}<bdi>{{ value|default_if_none:"—" }}</bdi>{% endif %}</td>{% endfor %}</tr>
                     {% empty %}
                     <tr><td colspan="{{ columns|length }}">لا توجد صفوف مطابقة.</td></tr>
                     {% endfor %}

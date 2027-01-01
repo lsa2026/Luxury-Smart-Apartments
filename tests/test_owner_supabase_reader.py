@@ -1,10 +1,9 @@
 import base64
 import json
-from datetime import UTC, datetime
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-import psycopg
+import httpx
 import pytest
 from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount, SocialApp, SocialLogin
@@ -19,27 +18,8 @@ from apps.core import owner_supabase_reader as reader
 from apps.core.owner_supabase_views import OWNER_EMAIL
 
 pytestmark = pytest.mark.django_db
-_DUMMY_PASSWORD = "synthetic-reader-password"
-TEST_REMINDERS = reader.ReaderRelation(
-    key="s02-reminders",
-    project="messages",
-    label="تذكيرات تجريبية",
-    schema="test_projections",
-    name="sample_reminders",
-    source=reader.ReaderSource(host="reader.example.test", principal="demo_reader.fixture"),
-    columns=(
-        reader.ReaderColumn("reminder_kind", "choice", True, True, ("checkin", "checkout")),
-        reader.ReaderColumn("state", "choice", True, True, ("waiting", "complete")),
-        reader.ReaderColumn("due_at", "timestamp", sortable=True),
-        reader.ReaderColumn("updated_at", "timestamp", sortable=True),
-    ),
-    default_order=(
-        ("due_at", "desc"),
-        ("updated_at", "desc"),
-        ("reminder_kind", "asc"),
-        ("state", "asc"),
-    ),
-)
+DUMMY_TOKEN = "sbp_fc_synthetic_fixture_token_for_testing_only"
+PROJECT_REF = "m" * 20
 TEST_CATALOG = [
     [
         "messages",
@@ -66,10 +46,9 @@ def enabled_reader():
             OWNER_SUPABASE_READER_CATALOG=base64.urlsafe_b64encode(
                 json.dumps(TEST_CATALOG).encode()
             ).decode(),
-            OWNER_SUPABASE_READER_PASSWORD=_DUMMY_PASSWORD,
+            OWNER_SUPABASE_READER_MANAGEMENT_TOKEN=DUMMY_TOKEN,
+            OWNER_SUPABASE_READER_PROJECTS=json.dumps({"messages": PROJECT_REF}),
         ),
-        patch.object(reader, "LIVE_ROWS_APPROVED", True),
-        patch.object(reader, "REVIEWED_RELATIONS", (TEST_REMINDERS,)),
     ):
         yield
 
@@ -108,7 +87,7 @@ def google_callback(email=OWNER_EMAIL, *, verified=True, subject="synthetic-owne
 
 
 def reminder_url():
-    return reverse("owner_supabase_relation", args=[TEST_REMINDERS.project, TEST_REMINDERS.key])
+    return reverse("owner_supabase_relation", args=["messages", "s02-reminders"])
 
 
 @pytest.mark.parametrize("full", [False, True])
@@ -186,130 +165,217 @@ def test_unverified_google_or_revoked_subject_cannot_read():
         read.assert_not_called()
 
 
-def test_only_the_reviewed_relation_can_query_and_all_values_are_checked():
+def provider_response(records, *, role="supabase_read_only_user", tx="on"):
+    return [{"source_role": role, "transaction_mode": tx, "records": records}]
+
+
+def column_record(name, kind="text", primary_key=False, native_sort=True):
+    return {
+        "name": name,
+        "kind": kind,
+        "primary_key": primary_key,
+        "native_sort": native_sort,
+    }
+
+
+def mock_transport(handler):
+    make_client = httpx.Client
+    return patch.object(
+        reader.httpx,
+        "Client",
+        side_effect=lambda **options: make_client(
+            transport=httpx.MockTransport(handler), **options
+        ),
+    )
+
+
+def test_all_catalogued_columns_and_rows_available_to_the_owner():
     client = google_callback()
-    raw = reverse("owner_supabase_relation", args=["messages", "public--sample_private"])
-    disabled = reverse("owner_supabase_reader") + "?project=gold"
-    with patch.object(reader, "read_page") as read:
+    source_calls = []
+    row = {"id": "42", "notes": "<script>alert(1)</script>\nسطر ثانٍ", "details": '{"full":123}'}
+
+    def consume(request):
+        payload = json.loads(request.content)
+        source_calls.append(payload)
+        assert (
+            request.url
+            == f"https://api.supabase.com/v1/projects/{PROJECT_REF}/database/query/read-only"
+        )
+        assert request.headers["authorization"] == f"Bearer {DUMMY_TOKEN}"
+        assert request.method == "POST"
+        assert "transaction_read_only" in payload["query"]
+        assert "disable_statement_timeout" not in payload
+        if "pg_catalog.pg_attribute" in payload["query"]:
+            assert payload["parameters"] == ["public", "sample_private", "r"]
+            return httpx.Response(
+                201,
+                json=provider_response(
+                    [
+                        column_record("id", "bigint", primary_key=True),
+                        column_record("notes"),
+                        column_record("details", "jsonb", native_sort=False),
+                    ]
+                ),
+            )
+        return httpx.Response(201, json=provider_response([row]))
+
+    url = reverse("owner_supabase_relation", args=["messages", "public--sample_private"])
+    with mock_transport(consume):
+        response = client.post(
+            url,
+            {
+                "intent": "browse",
+                "q": "أحمد 'special'",
+                "order": "details",
+                "direction": "desc",
+                "page": 2,
+                "size": 10,
+            },
+        )
+    assert response.status_code == 200
+    assert len(source_calls) == 2
+    statement = source_calls[1]["query"]
+    assert source_calls[1]["parameters"] == ["أحمد 'special'", 11, 10]
+    assert "أحمد" not in statement
+    assert 'FROM "public"."sample_private" AS source_row' in statement
+    assert 'CAST("source_row"."details" AS text) COLLATE "C" DESC' in statement
+    assert '"source_row"."id"' in statement
+    assert b"&lt;script&gt;alert(1)&lt;/script&gt;" in response.content
+    assert b"<script>alert(1)</script>" not in response.content
+    assert b"&quot;full&quot;" in response.content
+    assert DUMMY_TOKEN not in response.content.decode()
+    assert "no-store" in response["Cache-Control"] and "private" in response["Cache-Control"]
+
+
+def test_only_catalogured_relations_and_safe_requests_can_query_the_provider():
+    client = google_callback()
+    with patch.object(reader, "_query") as call:
         for bad in (
             {"sql": "select 1"},
-            {"order": "guest_phone"},
-            {"q": "not-approved"},
-            {"page": 41},
-            {"direction": "another"},
+            {"relation": "other"},
+            {"something": "off"},
         ):
             assert client.get(reminder_url(), bad).status_code == 400
-        for method in ("post", "put", "patch", "delete"):
-            assert getattr(client, method)(reminder_url()).status_code == 405
-        assert client.get(raw).status_code == 200
-        assert "العرض مقيّد" in client.get(raw).content.decode()
-        assert client.get(disabled).status_code == 200
-        assert client.get("/admin/operations/supabase/messages/not-reviewed/").status_code == 404
+        for bad_url in (
+            reverse("owner_supabase_relation", args=["messages", "outside"]),
+            reverse("owner_supabase_relation", args=["absent", "outside"]),
+            reverse("owner_supabase_relation", args=["gold", "outside"]),
+        ):
+            assert client.get(bad_url).status_code == 404
+        for verb in ("post", "put", "patch", "delete"):
+            assert getattr(client, verb)(reminder_url()).status_code == 405
         assert client.head(reminder_url()).status_code == 200
-        read.assert_not_called()
-
-        read.return_value = reader.ReaderPage(
-            (("checkout", "waiting", "2027-01-02T11:00:00+00:00", "2027-01-01T10:00:00+00:00"),),
-            True,
-        )
-        response = client.get(
-            reminder_url(), {"q": "checkout", "order": "state", "direction": "desc", "page": 2}
-        )
-        assert response.status_code == 200
-        html = response.content.decode()
-        assert _DUMMY_PASSWORD not in html
-        assert "guest_phone" not in html and "2027-01-02T11:00" in html
-        read.assert_called_once_with(
-            TEST_REMINDERS, query="checkout", sort="state", descending=True, page=2
-        )
+        call.assert_not_called()
 
 
-def test_query_is_bounded_and_cannot_be_redirected_to_raw_tables():
-    statement, params = reader._row_statement(TEST_REMINDERS, "checkout", "state", True, 2)
-    assert statement.as_string() == (
-        'SELECT "reminder_kind", "state", "due_at", "updated_at" '
-        'FROM "test_projections"."sample_reminders" WHERE "reminder_kind" = %s '
-        'ORDER BY "state" DESC, "due_at" DESC, "updated_at" DESC, "reminder_kind" ASC '
-        "LIMIT %s OFFSET %s"
-    )
-    assert params == ("checkout", 26, 25)
-    with pytest.raises(reader.ReaderUnavailable):
-        reader._row_statement(TEST_REMINDERS, "unknown", "email", False, 1)
-
-
-def test_transport_verifies_role_and_tls_then_displays_only_valid_values():
-    now = datetime(2027, 1, 1, tzinfo=UTC)
-    cursor = Mock()
-    cursor.fetchone.return_value = ("demo_reader", "demo_reader", "on")
-    cursor.fetchmany.return_value = [("checkout", "waiting", now, now)] * 26
-    connection = Mock()
-    connection.__enter__ = Mock(return_value=connection)
-    connection.__exit__ = Mock(return_value=False)
-    cursor_context = Mock()
-    cursor_context.__enter__ = Mock(return_value=cursor)
-    cursor_context.__exit__ = Mock(return_value=False)
-    connection.cursor.return_value = cursor_context
-
-    with patch.object(psycopg, "connect", return_value=connection) as connect:
-        response = reader.read_page(TEST_REMINDERS, query="", sort="", descending=False, page=1)
-        assert len(response.rows) == 25 and response.has_next
-        assert response.rows[0] == (
-            "checkout",
-            "waiting",
-            "2027-01-01T00:00:00+00:00",
-            "2027-01-01T00:00:00+00:00",
-        )
-        assert connect.call_args.kwargs["sslmode"] == "verify-full"
-        assert connect.call_args.kwargs["user"] == TEST_REMINDERS.source.principal
-        assert connection.read_only is True
-        assert cursor.execute.call_args_list[0].args[0] == "SET LOCAL statement_timeout = '2000ms'"
-
-        cursor.fetchmany.return_value = [("checkout", "do-not-expose-this-value", now, now)]
-        with pytest.raises(reader.ReaderUnavailable):
-            reader.read_page(TEST_REMINDERS, query="", sort="", descending=False, page=1)
-
-        cursor.execute.reset_mock()
-        cursor.fetchone.return_value = ("postgres", "postgres", "off")
-        with pytest.raises(reader.ReaderUnavailable):
-            reader.read_page(TEST_REMINDERS, query="", sort="", descending=False, page=1)
-        assert cursor.execute.call_count == 2
-
-
-def test_source_failures_and_disabled_route_do_not_expose_data():
-    client = google_callback()
-    with patch.object(psycopg, "connect", side_effect=psycopg.Error("private diagnostic")):
-        response = client.get(reminder_url())
-        assert response.status_code == 503
-        assert b"private diagnostic" not in response.content
-        assert _DUMMY_PASSWORD.encode() not in response.content
-    with override_settings(OWNER_SUPABASE_READER_ENABLED=False):
-        assert client.get(reminder_url()).status_code == 404
-        assert (
-            reverse("owner_supabase_reader")
-            not in client.get(reverse("notifications:hub")).content.decode()
-        )
-
-
-def test_catalog_remains_available_with_live_rows_disabled():
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"order": 'id"; DROP TABLE users;--'},
+        {"size": "999"},
+        {"page": "2147483648"},
+        {"page": "0"},
+        {"q": "x" * 101},
+        {"q": "x\x00y"},
+    ],
+)
+def test_invalid_filters_do_not_read_rows(options):
     client = google_callback()
     with (
-        patch.object(reader, "LIVE_ROWS_APPROVED", False),
-        patch.object(psycopg, "connect") as connect,
+        patch.object(
+            reader, "columns", return_value=(reader.ReaderColumn("state", "text", False, True),)
+        ),
+        patch.object(reader, "read_page") as read,
     ):
-        assert client.get(reverse("owner_supabase_reader")).status_code == 200
-        detail = client.get(reminder_url())
-        assert detail.status_code == 200
-        assert "البيانات الحية غير متاحة" in detail.content.decode()
-        assert "reminder_kind" not in detail.content.decode()
-        connect.assert_not_called()
+        assert client.post(reminder_url(), {"intent": "browse", **options}).status_code == 400
+        read.assert_not_called()
 
 
-def test_restricted_catalog_accepts_names_only_and_fails_closed_on_bad_payload():
+def test_row_search_rejects_requests_without_csrf_and_keeps_search_terms_out_of_urls():
+    owner = google_callback()
+    client = Client(enforce_csrf_checks=True)
+    client.cookies = owner.cookies
+    with patch.object(reader, "_query") as query:
+        assert client.post(reminder_url(), {"intent": "browse", "q": "a name"}).status_code == 403
+        assert client.get(reminder_url(), {"q": "a name"}).status_code == 400
+        query.assert_not_called()
+
+
+def test_page_sizes_and_unrestricted_page_navigation():
+    selected = (reader.ReaderColumn("state", "text", False, True),)
+    with patch.object(
+        reader, "_query", return_value=[{"state": str(i)} for i in range(11)]
+    ) as call:
+        result = reader.read_page(
+            "messages",
+            "s02-reminders",
+            selected,
+            query="",
+            sort="",
+            descending=False,
+            page=41,
+            page_size=10,
+        )
+    assert result.has_next and len(result.rows) == 10
+    assert call.call_args.args[-1] == ["", 11, 400]
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(201, json=provider_response([{"state": "secret details"}], role="postgres")),
+        httpx.Response(201, json=provider_response([{"state": "secret details"}], tx="off")),
+        httpx.Response(201, text="secret details"),
+        httpx.Response(302, headers={"Location": "https://wrong.example.test/"}),
+        httpx.Response(429, text="secret details"),
+        httpx.Response(403, text="secret details"),
+    ],
+)
+def test_provider_errors_and_read_only_attestation_stop_data_display(response):
     client = google_callback()
-    invalid = [["messages", "fixture", True, [["raw", "demo", "raw", "r", ["private_column"]]]]]
-    encoded = base64.urlsafe_b64encode(json.dumps(invalid).encode()).decode()
-    with override_settings(OWNER_SUPABASE_READER_CATALOG=encoded):
-        response = client.get(reverse("owner_supabase_reader"))
-    assert response.status_code == 503
-    assert b"private_column" not in response.content
-    assert b"demo.raw" not in response.content
+    with mock_transport(lambda request: response) as transport:
+        result = client.get(reminder_url())
+    assert result.status_code == 503
+    assert b"secret details" not in result.content
+    assert transport.call_count == 1
+
+
+def test_large_response_stops_and_offers_smaller_pages(monkeypatch):
+    client = google_callback()
+    monkeypatch.setattr(reader, "_MAX_RESPONSE_BYTES", 1024)
+    with mock_transport(lambda request: httpx.Response(201, content=b"x" * 1100)):
+        with pytest.raises(reader.ReaderPageTooLarge):
+            reader._query("messages", "SELECT 1", [])
+    with (
+        patch.object(
+            reader, "columns", return_value=(reader.ReaderColumn("state", "text", False, True),)
+        ),
+        patch.object(reader, "read_page", side_effect=reader.ReaderPageTooLarge),
+    ):
+        result = client.get(reminder_url())
+    assert result.status_code == 422
+    assert b'value="1"' in result.content
+
+
+def test_expires_or_missing_credential_keeps_the_catalog_available():
+    client = google_callback()
+    with override_settings(OWNER_SUPABASE_READER_MANAGEMENT_TOKEN=""):
+        assert client.get(reverse("owner_supabase_reader")).status_code == 200
+        with patch.object(reader, "_query") as query:
+            response = client.get(reminder_url())
+            assert response.status_code == 200
+            assert b"supabase-row-form" not in response.content
+            query.assert_not_called()
+    with override_settings(OWNER_SUPABASE_READER_ENABLED=False):
+        assert client.get(reverse("owner_supabase_reader")).status_code == 404
+
+
+def test_catalog_rejects_packed_rows_and_relations_with_injected_identifiers():
+    for bad in (
+        [["sample", "Sample", True, [["relation", "public", "table", "r", {"secret": "row"}]]]],
+        [["sample", "Sample", True, [["relation", "public;--", "table", "r"]]]],
+    ):
+        with pytest.raises(reader.ReaderUnavailable):
+            reader._decode_catalog(base64.urlsafe_b64encode(json.dumps(bad).encode()).decode())
+    with override_settings(OWNER_SUPABASE_READER_PROJECTS='{"messages":"wrong.host.com/path"}'):
+        assert not reader.reader_configured("messages")
