@@ -12,6 +12,17 @@ from apps.properties.models import Property
 BUSINESS_PROFILE_PATH = (
     Path(__file__).resolve().parents[2] / "data" / "google_maps_business_profiles.json"
 )
+SANA_AL_HAMRA_LISTING_ID = 674105
+
+
+def _waiting_for_sana_profile(property_obj: Property, mapped_listing_ids: set[str]) -> bool:
+    """Sana is bookable while its own reviewed public map is pending."""
+    return (
+        property_obj.hostaway_listing_id == SANA_AL_HAMRA_LISTING_ID
+        and not property_obj.public_location_enabled
+        and not property_obj.google_maps_cid
+        and str(SANA_AL_HAMRA_LISTING_ID) not in mapped_listing_ids
+    )
 
 
 class Command(BaseCommand):
@@ -26,9 +37,15 @@ class Command(BaseCommand):
         if not properties:
             raise CommandError("There are no local properties to publish.")
 
+        mapped_listing_ids = set(business_profiles)
+        publishable = [
+            property_obj
+            for property_obj in properties
+            if not _waiting_for_sana_profile(property_obj, mapped_listing_ids)
+        ]
         incomplete = [
             str(property_obj.hostaway_listing_id)
-            for property_obj in properties
+            for property_obj in publishable
             if (
                 not property_obj.public_address.strip()
                 or property_obj.latitude is None
@@ -41,8 +58,7 @@ class Command(BaseCommand):
                 + ", ".join(incomplete)
             )
 
-        listing_ids = {str(property_obj.hostaway_listing_id) for property_obj in properties}
-        mapped_listing_ids = set(business_profiles)
+        listing_ids = {str(property_obj.hostaway_listing_id) for property_obj in publishable}
         if listing_ids != mapped_listing_ids:
             missing = sorted(listing_ids - mapped_listing_ids)
             extra = sorted(mapped_listing_ids - listing_ids)
@@ -55,7 +71,7 @@ class Command(BaseCommand):
             raise CommandError(message + "; ".join(details) + ").")
 
         updated = 0
-        for property_obj in properties:
+        for property_obj in publishable:
             listing_key = str(property_obj.hostaway_listing_id)
             profile = business_profiles[listing_key]
             google_maps_cid = profile["google_maps_cid"]
@@ -94,7 +110,8 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.SUCCESS(
                 f"Property locations published{suffix}: {updated} updated, "
-                f"{len(properties) - updated} already current."
+                f"{len(publishable) - updated} already current, "
+                f"{len(properties) - len(publishable)} awaiting a reviewed profile."
             )
         )
 
