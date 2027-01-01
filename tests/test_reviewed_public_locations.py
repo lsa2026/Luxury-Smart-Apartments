@@ -12,6 +12,7 @@ from apps.properties.management.commands.publish_hostaway_property_locations imp
     _load_business_profiles,
 )
 from tests.test_property_airport_directions import make_property
+from tests.test_property_views import make_property as make_unmapped_property
 
 pytestmark = pytest.mark.django_db
 
@@ -65,6 +66,41 @@ def test_publish_reviewed_coordinates_without_changing_imported_data(
     assert f'data-latitude="{reviewed_lat}"' in html
     assert f'data-longitude="{reviewed_lon}"' in html
     assert place_id in html
+
+
+def test_sana_without_reviewed_google_profile_does_not_block_other_maps(monkeypatch):
+    sana = make_unmapped_property(674105)
+    b12 = make_property(343666)
+    b12.public_address = "Reviewed property address"
+    b12.public_location_enabled = False
+    b12.latitude = Decimal("24.837438")
+    b12.longitude = Decimal("46.748188")
+    b12.save(update_fields=["public_address", "public_location_enabled", "latitude", "longitude"])
+    profiles = _load_business_profiles()
+    monkeypatch.setattr(
+        "apps.properties.management.commands.publish_hostaway_property_locations."
+        "_load_business_profiles",
+        lambda: {"343666": profiles["343666"]},
+    )
+
+    call_command("publish_hostaway_property_locations", verbosity=0)
+
+    sana.refresh_from_db()
+    b12.refresh_from_db()
+    assert not sana.public_location_enabled
+    assert not sana.google_maps_cid
+    assert sana.public_location_latitude is None
+    assert sana.public_location_longitude is None
+    assert b12.public_location_enabled
+    assert b12.google_maps_cid == profiles["343666"]["google_maps_cid"]
+
+    unreviewed = make_unmapped_property(999999)
+    unreviewed.public_address = "Another property's address"
+    unreviewed.latitude = Decimal("24.680000")
+    unreviewed.longitude = Decimal("46.580000")
+    unreviewed.save(update_fields=["public_address", "latitude", "longitude"])
+    with pytest.raises(CommandError, match="missing mappings: 999999"):
+        call_command("publish_hostaway_property_locations", verbosity=0)
 
 
 @pytest.mark.parametrize(

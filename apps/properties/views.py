@@ -233,6 +233,7 @@ class PropertyDetailView(DetailView):
                 # One figure for the page and its structured data alike.
                 "rating_summary": rating_summary(property_obj),
                 "property_full_reviews_widget_id": full_review_widget_id(property_obj),
+                "property_reviews_only": property_obj.hostaway_listing_id == 674105,
                 "property_faq_items": FAQItem.objects.filter(
                     is_active=True,
                     property=property_obj,

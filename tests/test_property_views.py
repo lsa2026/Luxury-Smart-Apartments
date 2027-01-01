@@ -151,6 +151,45 @@ def test_property_full_review_page_is_not_available_without_a_checked_widget() -
     assert Client().get(f"{property_obj.get_absolute_url()}reviews/").status_code == 404
 
 
+@pytest.mark.parametrize(
+    ("language", "empty_message", "b12_widget"),
+    [
+        ("ar", "لا توجد مراجعات لعرضها بعد", "0d5d5d3819c15453ea860ea8cde"),
+        ("en", "No reviews to show yet", "36ddefb81d6f545703963efcefa"),
+        ("fr", "Aucun avis à afficher pour le moment", "85b5939812b7546eb906b840499"),
+    ],
+)
+def test_sana_reviews_are_isolated_and_b12_keeps_its_own_list(
+    language: str, empty_message: str, b12_widget: str
+) -> None:
+    sana = make_property(674105)
+    b12 = make_property(343666)
+    b12.trustindex_widget_id = "5a93b318005a42933b066cf6182"
+    b12.save(update_fields=["trustindex_widget_id"])
+    client = Client()
+    sana_url = f"/{language}/properties/{sana.slug}/"
+    b12_url = f"/{language}/properties/{b12.slug}/"
+
+    sana_page = client.get(sana_url)
+    assert sana_page.status_code == 200
+    sana_reviews = sana_page.content.decode().split('<section id="reviews"', 1)[1]
+    sana_reviews = sana_reviews.split("</section>", 1)[0]
+    assert empty_message in sana_reviews
+    assert "<a " not in sana_reviews
+    assert "cdn.trustindex.io/loader.js" not in sana_reviews
+    assert client.get(f"{sana_url}reviews/").status_code == 404
+
+    b12_page = client.get(b12_url)
+    assert b12_page.status_code == 200
+    b12_reviews = b12_page.content.decode().split('<section id="reviews"', 1)[1]
+    b12_reviews = b12_reviews.split("</section>", 1)[0]
+    assert f'href="{b12_url}reviews/"' in b12_reviews
+    assert b12.trustindex_widget_id in b12_reviews
+    b12_full_page = client.get(f"{b12_url}reviews/")
+    assert b12_full_page.status_code == 200
+    assert f"cdn.trustindex.io/loader.js?{b12_widget}" in b12_full_page.content.decode()
+
+
 def test_property_without_a_trustindex_widget_does_not_show_a_rating() -> None:
     property_obj = make_property(17)
     property_obj.average_review_rating = Decimal("9.9")
