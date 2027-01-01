@@ -1,0 +1,58 @@
+.property-description > summary {
+    cursor: pointer;
+    list-style: none;
+}
+
+.property-description > summary::-webkit-details-marker {
+    display: none;
+}
+
+.property-description > summary:focus-visible {
+    outline: 2px solid #225f4e;
+    outline-offset: 4px;
+    border-radius: 0.25rem;
+}
+
+.property-description__preview {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+
+.property-description__toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.65rem;
+    min-block-size: 44px;
+    margin-block-start: 0.35rem;
+    color: #225f4e;
+    font-weight: 700;
+}
+
+.property-description__chevron {
+    inline-size: 0.55rem;
+    block-size: 0.55rem;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: translateY(-0.15rem) rotate(45deg);
+}
+
+.property-description__less,
+.property-description[open] .property-description__more,
+.property-description[open] .property-description__preview {
+    display: none;
+}
+
+.property-description[open] .property-description__less {
+    display: inline;
+}
+
+.property-description[open] .property-description__chevron {
+    transform: translateY(0.15rem) rotate(225deg);
+}
+
+.property-description[open] > .rich-copy {
+    margin-block-start: 0.5rem;
+}

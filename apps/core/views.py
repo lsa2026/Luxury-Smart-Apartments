@@ -13,6 +13,7 @@ from django.views.generic import TemplateView
 
 from apps.properties.cities import supported_city_rows
 from apps.properties.models import Property, PropertyImage
+from apps.properties.sana import LISTING_ID as SANA_LISTING_ID
 from apps.reservations.forms import AvailabilitySearchForm, ReservationAccessForm
 from apps.reservations.security import is_rate_limited
 
@@ -85,7 +86,7 @@ class HomeView(TemplateView):
                 or hero_image.alt_text_ar
             )
             hero_og_url = self.request.build_absolute_uri(hero_image.image.url)
-        featured_properties = list(
+        home_properties = (
             Property.objects.public()
             .prefetch_related(
                 Prefetch(
@@ -94,8 +95,11 @@ class HomeView(TemplateView):
                     to_attr="_public_images",
                 )
             )
-            .order_by("-is_featured", "sort_order", "id")[:6]
+            .order_by("-is_featured", "sort_order", "id")
         )
+        featured_properties = list(home_properties[:6])
+        if all(item.hostaway_listing_id != SANA_LISTING_ID for item in featured_properties):
+            featured_properties.extend(home_properties.filter(hostaway_listing_id=SANA_LISTING_ID))
         context.update(
             {
                 "featured_properties": featured_properties,
