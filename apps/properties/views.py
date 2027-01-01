@@ -293,7 +293,11 @@ class PropertyDetailView(DetailView):
             building_map, arrival, amenities = sana_guest_details()
             if context["public_location_map"] is None:
                 context.update(public_location_map=building_map, arrival_directions=arrival)
-            context.update(reviewed_amenities=amenities, has_visible_parking=True)
+            context.update(
+                reviewed_amenities=amenities,
+                has_visible_parking=True,
+                expandable_description=True,
+            )
         self.request._public_map_enabled = context["public_location_map"] is not None
         self.request._nearby_map_enabled = context["nearby_config"] is not None
         self.request._trustindex_widget_enabled = bool(property_obj.trustindex_widget_id)

@@ -4,7 +4,7 @@ from decimal import Decimal
 import pytest
 from django.test import Client
 from django.utils import timezone, translation
-from django.utils.html import strip_tags
+from django.utils.html import linebreaks, strip_tags
 
 from apps.core.templatetags.presentation import (
     localized_property_description,
@@ -48,6 +48,68 @@ def test_hidden_and_inactive_properties_are_not_public() -> None:
     assert "وحدة 1" in content
     assert "وحدة 2" not in content
     assert "وحدة 3" not in content
+
+
+@pytest.mark.parametrize(
+    ("visible", "active", "featured", "expected_ids"),
+    [
+        (True, True, False, [1, 2, 3, 4, 5, 6, 674105]),
+        (True, True, True, [674105, 1, 2, 3, 4, 5]),
+        (False, True, False, [1, 2, 3, 4, 5, 6]),
+        (True, False, False, [1, 2, 3, 4, 5, 6]),
+    ],
+)
+def test_home_shows_public_sana_once_without_displacing_the_existing_selection(
+    visible: bool, active: bool, featured: bool, expected_ids: list[int]
+) -> None:
+    for listing_id in range(1, 8):
+        make_property(listing_id)
+    sana = make_property(674105, visible=visible, active=active)
+    sana.is_featured = featured
+    sana.save(update_fields=["is_featured"])
+
+    response = Client().get("/ar/")
+
+    assert response.status_code == 200
+    featured_properties = response.context["featured_properties"]
+    assert [item.hostaway_listing_id for item in featured_properties] == expected_ids
+    assert response.context["hero_property"] == featured_properties[0]
+    cards = response.content.decode().split('data-analytics-list="featured_properties"', 1)[1]
+    cards = cards.split("</section>", 1)[0]
+    assert (f'/ar/properties/{sana.slug}/"' in cards) == (visible and active)
+
+
+@pytest.mark.parametrize(
+    ("language", "more", "less"),
+    [
+        ("ar", "اقرأ المزيد", "عرض أقل"),
+        ("en", "Read more", "Show less"),
+        ("fr", "Voir plus", "Voir moins"),
+    ],
+)
+def test_sana_description_expands_without_changing_the_saved_copy(
+    language: str, more: str, less: str
+) -> None:
+    description = ("Start of the original property description. " * 30).strip()
+    description += "\n\nThe last paragraph must be rendered exactly once."
+    sana = make_property(674105)
+    other = make_property(100)
+    for property_obj in (sana, other):
+        field = f"description_{language}"
+        setattr(property_obj, field, description)
+        property_obj.save(update_fields=[field])
+    client = Client()
+    response = client.get(f"/{language}/properties/{sana.slug}/")
+    control = client.get(f"/{language}/properties/{other.slug}/")
+
+    assert response.status_code == control.status_code == 200
+    content = response.content.decode()
+    about = content.split('aria-labelledby="about-property-title"', 1)[1].split("</section>", 1)[0]
+    assert '<details class="property-description">' in about
+    assert "property-description__preview" in about
+    assert more in about and less in about
+    assert about.count(linebreaks(description)) == 1
+    assert 'class="property-description"' not in control.content.decode()
 
 
 def test_hidden_images_are_not_rendered_on_detail() -> None:

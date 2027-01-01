@@ -24,6 +24,9 @@
 {% endblock %}
 {% block structured_data %}{% json_ld property_structured_data csp_nonce %}{% json_ld breadcrumb_structured_data csp_nonce %}{% endblock %}
 {% block extra_head %}
+{% if expandable_description %}
+<link rel="stylesheet" href="{% static 'css/property-description.css' %}">
+{% endif %}
 {% if nearby_config %}
 <link rel="stylesheet" href="{% static 'css/property-nearby.css' %}?v=1">
 <script type="module" src="{% static 'js/property-nearby.js' %}?v=1" nonce="{{ csp_nonce }}"></script>
@@ -128,7 +131,21 @@
     </div>
     <div class="section container property-layout">
         <div class="property-content">
-            <section class="content-section" aria-labelledby="about-property-title"><p class="eyebrow">{% trans "The property" %}</p><h2 id="about-property-title">{% trans "About this stay" %}</h2>{% with description=property|localized_property_description %}{% if description %}<div class="rich-copy">{{ description|linebreaks }}</div>{% else %}<p>{% trans "A detailed description is being prepared." %}</p>{% endif %}{% endwith %}</section>
+            <section class="content-section" aria-labelledby="about-property-title">
+                <p class="eyebrow">{% trans "The property" %}</p>
+                <h2 id="about-property-title">{% trans "About this stay" %}</h2>
+                {% with description=property|localized_property_description %}
+                    {% if description %}
+                        {% if expandable_description %}
+                            {% include "properties/_expandable_description.html" %}
+                        {% else %}
+                            <div class="rich-copy">{{ description|linebreaks }}</div>
+                        {% endif %}
+                    {% else %}
+                        <p>{% trans "A detailed description is being prepared." %}</p>
+                    {% endif %}
+                {% endwith %}
+            </section>
             <section class="content-section" aria-labelledby="amenities-title">
                 <p class="eyebrow">{% trans "Included" %}</p>
                 <h2 id="amenities-title">{% trans "Amenities" %}</h2>

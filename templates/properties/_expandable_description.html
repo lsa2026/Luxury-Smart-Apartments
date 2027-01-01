@@ -1,0 +1,17 @@
+{% load i18n %}
+{% get_current_language as description_language %}
+<details class="property-description">
+    <summary>
+        <span class="property-description__preview rich-copy" aria-hidden="true">{{ description|truncatewords:85 }}</span>
+        <span class="property-description__toggle">
+            <span class="property-description__more">
+                {% if description_language == "ar" %}اقرأ المزيد{% elif description_language == "fr" %}Voir plus{% else %}{% trans "Read more" %}{% endif %}
+            </span>
+            <span class="property-description__less">
+                {% if description_language == "fr" %}Voir moins{% else %}{% trans "Show less" %}{% endif %}
+            </span>
+            <span class="property-description__chevron" aria-hidden="true"></span>
+        </span>
+    </summary>
+    <div class="rich-copy">{{ description|linebreaks }}</div>
+</details>
