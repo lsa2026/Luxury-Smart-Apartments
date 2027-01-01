@@ -24,6 +24,10 @@
         <button class="button button--outline property-arrival__other property-arrival__nearby" type="button" data-nearby-open aria-haspopup="dialog" aria-controls="property-nearby-dialog">
             {% trans "Discover nearby" %}
         </button>
+        {% elif arrival_directions.nearby_url %}
+        <a class="button button--outline property-arrival__other property-arrival__nearby" href="{{ arrival_directions.nearby_url }}" target="_blank" rel="noopener noreferrer">
+            {% trans "Discover nearby" %}
+        </a>
         {% endif %}
     </div>
     <p id="airport-arrival-note" class="property-arrival__note">{% trans "Distance and travel time are approximate and depend on the route and traffic. Directions open in Google Maps." %}</p>

@@ -129,15 +129,42 @@
     <div class="section container property-layout">
         <div class="property-content">
             <section class="content-section" aria-labelledby="about-property-title"><p class="eyebrow">{% trans "The property" %}</p><h2 id="about-property-title">{% trans "About this stay" %}</h2>{% with description=property|localized_property_description %}{% if description %}<div class="rich-copy">{{ description|linebreaks }}</div>{% else %}<p>{% trans "A detailed description is being prepared." %}</p>{% endif %}{% endwith %}</section>
-            <section class="content-section" aria-labelledby="amenities-title"><p class="eyebrow">{% trans "Included" %}</p><h2 id="amenities-title">{% trans "Amenities" %}</h2>{% if visible_amenities %}<ul class="amenity-list">{% for link in visible_amenities %}{% with amenity_name=link.amenity|localized_amenity %}{% if amenity_name %}<li><span aria-hidden="true">✓</span> {{ amenity_name }}</li>{% endif %}{% endwith %}{% endfor %}</ul>{% else %}<div class="empty-state"><h3>{% trans "Amenities are being reviewed" %}</h3><p>{% trans "Please contact us if you need a specific amenity." %}</p></div>{% endif %}</section>
+            <section class="content-section" aria-labelledby="amenities-title">
+                <p class="eyebrow">{% trans "Included" %}</p>
+                <h2 id="amenities-title">{% trans "Amenities" %}</h2>
+                {% if reviewed_amenities or visible_amenities %}
+                <ul class="amenity-list">
+                    {% if reviewed_amenities %}
+                        {% for amenity_name in reviewed_amenities %}
+                        <li><span aria-hidden="true">✓</span> {{ amenity_name }}</li>
+                        {% endfor %}
+                    {% else %}
+                        {% for link in visible_amenities %}
+                            {% with amenity_name=link.amenity|localized_amenity %}
+                            {% if amenity_name %}<li><span aria-hidden="true">✓</span> {{ amenity_name }}</li>{% endif %}
+                            {% endwith %}
+                        {% endfor %}
+                    {% endif %}
+                </ul>
+                {% else %}
+                <div class="empty-state">
+                    <h3>{% trans "Amenities are being reviewed" %}</h3>
+                    <p>{% trans "Please contact us if you need a specific amenity." %}</p>
+                </div>
+                {% endif %}
+            </section>
             {% include "properties/_stay_policy.html" %}
             <section class="content-section location-panel" aria-labelledby="location-title">
                 <p class="eyebrow">{% trans "Location" %}</p>
                 <h2 id="location-title">{{ property|localized_city }}</h2>
                 {% if public_location_map %}
+                {% if public_location_map.building_address %}
+                <p class="location-panel__address">{{ public_location_map.building_address }}</p>
+                {% else %}
                 <p>{% trans "The exact property location is shown below. Use Google Maps for directions." %}</p>
                 {% if property.public_address %}
                 <p class="location-panel__address"><strong>{% trans "Full address" %}</strong><br>{{ property.public_address|localized_public_address }}</p>
+                {% endif %}
                 {% endif %}
                 <div
                     class="property-map"
@@ -149,7 +176,8 @@
                 ></div>
                 {% if arrival_directions %}
                 {% include "properties/_arrival_directions.html" %}
-                {% else %}
+                {% endif %}
+                {% if public_location_map.building_address or not arrival_directions %}
                 <a class="button button--outline location-panel__map-link" href="{{ public_location_map.external_url }}" target="_blank" rel="noopener noreferrer">
                     <span aria-hidden="true">📍</span>
                     {% trans "Open directions in Google Maps" %}

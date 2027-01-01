@@ -190,6 +190,48 @@ def test_sana_reviews_are_isolated_and_b12_keeps_its_own_list(
     assert f"cdn.trustindex.io/loader.js?{b12_widget}" in b12_full_page.content.decode()
 
 
+@pytest.mark.parametrize(
+    ("language", "address", "laundry", "airport_terminal"),
+    [
+        ("ar", "موقع المبنى", "غسالة ملابس", "الصالة ٥"),
+        ("en", "Building location", "Washer", "Terminal 5"),
+        ("fr", "Emplacement de l’immeuble", "Lave-linge", "terminal 5"),
+    ],
+)
+def test_sana_shows_reviewed_amenities_and_building_pin_without_a_business_profile(
+    language: str, address: str, laundry: str, airport_terminal: str
+) -> None:
+    sana = make_property(674105)
+    sana.public_address = "Unreviewed address"
+    sana.save(update_fields=["public_address"])
+    other_property = make_property(99)
+    client = Client()
+
+    response = client.get(f"/{language}/properties/{sana.slug}/")
+
+    assert response.status_code == 200
+    content = response.content.decode()
+    amenities = content.split('aria-labelledby="amenities-title"', 1)[1].split("</section>", 1)[0]
+    location = content.split('aria-labelledby="location-title"', 1)[1].split("</section>", 2)[0]
+    assert amenities.count("<li>") == 10
+    assert laundry in amenities
+    assert address in location
+    assert airport_terminal in location
+    assert 'data-latitude="24.7760778"' in location
+    assert 'data-longitude="46.7655816"' in location
+    assert "query=24.7760778%2C46.7655816" in content
+    assert content.count("destination=24.7760778%2C46.7655816") == 2
+    assert "restaurants+and+caf%C3%A9s" in location
+    assert "Unreviewed address" not in location
+    assert "cid=" not in location
+    assert "data-airport-live" not in location
+    assert "data-nearby-open" not in location
+
+    other = client.get(f"/{language}/properties/{other_property.slug}/").content.decode()
+    assert 'data-latitude="24.7760778"' not in other
+    assert laundry not in other
+
+
 def test_property_without_a_trustindex_widget_does_not_show_a_rating() -> None:
     property_obj = make_property(17)
     property_obj.average_review_rating = Decimal("9.9")
