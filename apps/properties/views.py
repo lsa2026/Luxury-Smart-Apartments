@@ -18,6 +18,8 @@ from .directions import airport_directions
 from .forms import PropertyBrowseDatesForm
 from .models import Property, PropertyAmenity, PropertyImage
 from .nearby import nearby_config
+from .sana import LISTING_ID as SANA_LISTING_ID
+from .sana import guest_details as sana_guest_details
 from .trustindex import full_review_widget_id
 
 
@@ -233,7 +235,7 @@ class PropertyDetailView(DetailView):
                 # One figure for the page and its structured data alike.
                 "rating_summary": rating_summary(property_obj),
                 "property_full_reviews_widget_id": full_review_widget_id(property_obj),
-                "property_reviews_only": property_obj.hostaway_listing_id == 674105,
+                "property_reviews_only": property_obj.hostaway_listing_id == SANA_LISTING_ID,
                 "property_faq_items": FAQItem.objects.filter(
                     is_active=True,
                     property=property_obj,
@@ -287,6 +289,11 @@ class PropertyDetailView(DetailView):
                 },
             }
         )
+        if property_obj.hostaway_listing_id == SANA_LISTING_ID:
+            building_map, arrival, amenities = sana_guest_details()
+            if context["public_location_map"] is None:
+                context.update(public_location_map=building_map, arrival_directions=arrival)
+            context.update(reviewed_amenities=amenities, has_visible_parking=True)
         self.request._public_map_enabled = context["public_location_map"] is not None
         self.request._nearby_map_enabled = context["nearby_config"] is not None
         self.request._trustindex_widget_enabled = bool(property_obj.trustindex_widget_id)
