@@ -24,6 +24,22 @@
     <div class="lsa-supabase__layout{% if selected %} lsa-supabase__layout--selected{% endif %}">
       <aside class="lsa-supabase__panel lsa-supabase__catalog" aria-labelledby="supabase-catalog-title" data-catalog>
         <h2 id="supabase-catalog-title">الجداول والمخططات</h2>
+        <section class="lsa-supabase__favorites" aria-labelledby="supabase-favorites-title">
+          <h3 id="supabase-favorites-title">المفضلات</h3>
+          <ul>
+            {% for favorite in favorites %}
+              <li class="lsa-supabase__relation-item">
+                <a href="{% url 'owner_supabase_relation' favorite.project_key favorite.key %}">
+                  <code dir="ltr">{{ favorite.schema }}.{{ favorite.name }}</code>
+                  <small>{{ favorite.project_name }}</small>
+                </a>
+                {% include "admin/core/supabase_favorite_button.html" with target_project=favorite.project_key target_relation=favorite.key relation_name=favorite.name is_favorite=True only_current=False %}
+              </li>
+            {% empty %}
+              <li class="lsa-supabase__muted">لم تُضف أي جدول إلى المفضلات.</li>
+            {% endfor %}
+          </ul>
+        </section>
         <form method="get" action="{% url 'owner_supabase_reader' %}" class="lsa-supabase__form">
           <div>
             <label for="supabase-project">المشروع</label>
@@ -47,12 +63,13 @@
               <h3><code dir="ltr">{{ schema.grouper }}</code></h3>
               <ul>
                 {% for relation in schema.list %}
-                <li data-catalog-item>
+                <li class="lsa-supabase__relation-item" data-catalog-item>
                   <a href="{% url 'owner_supabase_relation' project.key relation.key %}"{% if selected.key == relation.key %} aria-current="page"{% endif %}>
                     {% if relation.label %}<b>{{ relation.label }}</b>{% endif %}
                     <code dir="ltr">{{ relation.name }}</code>
                     <small>{% if relation.readable %}للقراءة فقط{% else %}العرض مقيّد{% endif %}</small>
                   </a>
+                  {% include "admin/core/supabase_favorite_button.html" with target_project=project.key target_relation=relation.key relation_name=relation.name is_favorite=relation.favorite only_current=False %}
                 </li>
                 {% endfor %}
               </ul>
@@ -67,8 +84,20 @@
         {% if selected %}
           <a class="lsa-supabase__back" href="{% url 'owner_supabase_reader' %}?project={{ project.key }}">العودة إلى قائمة الجداول</a>
           <div class="lsa-supabase__relation-heading">
-            <h2 id="supabase-rows-title">{{ selected.name }}</h2>
+            <div class="lsa-supabase__relation-title">
+              <h2 id="supabase-rows-title">{{ selected.name }}</h2>
+              {% include "admin/core/supabase_favorite_button.html" with target_project=project.key target_relation=selected.key relation_name=selected.name is_favorite=selected.favorite only_current=True %}
+            </div>
             <code dir="ltr">{{ selected.schema }}.{{ selected.name }}</code>
+            {% if columns %}
+              <dl class="lsa-supabase__metrics"{% if result %} data-row-stats{% endif %}>
+                <div><dt>الأعمدة</dt><dd>{{ columns|length }}</dd></div>
+                {% if result %}
+                  <div><dt>إجمالي الصفوف</dt><dd data-stat-total>…</dd></div>
+                  {% if has_filters %}<div><dt>الصفوف المطابقة</dt><dd data-stat-matches>…</dd></div>{% endif %}
+                {% endif %}
+              </dl>
+            {% endif %}
           </div>
           {% if rows_disabled %}
             <p role="status">الاتصال المباشر ببيانات هذا المشروع غير متاح حاليًا.</p>
@@ -85,6 +114,29 @@
               <div>
                 <label for="row-query">بحث في الصفوف</label>
                 <input type="search" id="row-query" name="q" value="{{ row_query }}" maxlength="100" autocomplete="off">
+              </div>
+              <div>
+                <label for="row-column">تصفية حسب العمود</label>
+                <select name="column" id="row-column">
+                  <option value="">بدون تصفية</option>
+                  {% for column in columns %}<option value="{{ column.name }}"{% if filter_column == column.name %} selected{% endif %}>{{ column.name }}</option>{% endfor %}
+                </select>
+              </div>
+              <div>
+                <label for="row-operator">شرط المطابقة</label>
+                <select name="operator" id="row-operator">
+                  <option value="exact"{% if filter_operator == "exact" %} selected{% endif %}>يساوي</option>
+                  <option value="null"{% if filter_operator == "null" %} selected{% endif %}>قيمة غائبة (NULL)</option>
+                  <option value="not_null"{% if filter_operator == "not_null" %} selected{% endif %}>قيمة موجودة</option>
+                </select>
+              </div>
+              <div data-value-entry>
+                <label for="row-value">قيمة العمود</label>
+                <input id="row-value" name="value" dir="auto" value="{{ filter_value }}" maxlength="512" autocomplete="off" aria-describedby="row-value-status">
+                <select id="row-suggestions" aria-label="قيم العمود المتاحة" hidden>
+                  <option value="">اختر من القيم الموجودة</option>
+                </select>
+                <small id="row-value-status" role="status"></small>
               </div>
               <div>
                 <label for="row-order">فرز حسب</label>
@@ -109,6 +161,9 @@
                 </select>
               </div>
               <button class="lsa-supabase__button" type="submit" name="page" value="1">عرض</button>
+              {% if has_filters %}
+                <button class="lsa-supabase__button lsa-supabase__button--secondary" type="submit" name="clear" value="1">إزالة الفلاتر</button>
+              {% endif %}
             </form>
             {% if result %}
               <div class="lsa-supabase__table" role="region" aria-label="صفوف الجدول" tabindex="0">

@@ -1,0 +1,13 @@
+<form method="post" action="{% url 'owner_supabase_relation' target_project target_relation %}" class="lsa-supabase__favorite-form">
+  {% csrf_token %}
+  <input type="hidden" name="intent" value="favorite">
+  <input type="hidden" name="return_project" value="{{ project.key }}">
+  {% if only_current %}<input type="hidden" name="return_to" value="detail">{% endif %}
+  {% if is_favorite %}
+    <button type="submit" name="favorite" value="no" class="lsa-supabase__star lsa-supabase__star--active"
+            aria-label="إزالة {{ relation_name }} من المفضلات" title="إزالة من المفضلات">★</button>
+  {% else %}
+    <button type="submit" name="favorite" value="yes" class="lsa-supabase__star"
+            aria-label="إضافة {{ relation_name }} إلى المفضلات" title="إضافة إلى المفضلات">☆</button>
+  {% endif %}
+</form>

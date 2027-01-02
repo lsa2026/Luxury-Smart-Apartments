@@ -11,9 +11,12 @@ import httpx
 from django.conf import settings
 from psycopg import sql
 
-PAGE_SIZES = (25, 10, 1)
+PAGE_SIZES = (100, 200, 25, 10, 1)
 MAX_PAGE = 2_147_483_647
 MAX_SEARCH_LENGTH = 100
+MAX_FILTER_VALUE = 512
+DISTINCT_LIMIT = 50
+COUNT_LIMIT = 50_000
 _MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 _CATALOG_IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _PROJECT_REF = re.compile(r"[a-z0-9]{20}")
@@ -34,6 +37,13 @@ class ReaderColumn:
     kind: str
     primary_key: bool
     native_sort: bool
+
+
+@dataclass(frozen=True)
+class RowFilter:
+    column: str
+    operator: str
+    value: str
 
 
 @dataclass(frozen=True)
@@ -134,7 +144,7 @@ def _relation(project_key: str, relation_key: str) -> dict:
     raise ReaderUnavailable
 
 
-def _query(project_key: str, statement: str, parameters: list) -> list:
+def _query(project_key: str, statement: str, parameters: list, *, timeout: float = 12.0) -> list:
     if not reader_configured(project_key):
         raise ReaderUnavailable
     project_ref = _project_refs()[project_key]
@@ -153,7 +163,7 @@ def _query(project_key: str, statement: str, parameters: list) -> list:
     try:
         with (
             httpx.Client(
-                timeout=httpx.Timeout(12.0, connect=3.0),
+                timeout=httpx.Timeout(timeout, connect=3.0),
                 follow_redirects=False,
                 trust_env=False,
             ) as client,
@@ -237,7 +247,45 @@ def columns(project_key: str, relation_key: str) -> tuple[ReaderColumn, ...]:
     return tuple(ReaderColumn(**item) for item in result)
 
 
-def _row_statement(relation: dict, selected: tuple[ReaderColumn, ...], sort: str, descending: bool):
+def _column_identifier(columns: tuple[ReaderColumn, ...], name: str):
+    if not any(column.name == name for column in columns):
+        raise ReaderUnavailable
+    return sql.Identifier("source_row", name)
+
+
+def _row_filter(columns: tuple[ReaderColumn, ...], query: str, column_filter: RowFilter | None):
+    if len(query) > MAX_SEARCH_LENGTH or "\x00" in query:
+        raise ReaderUnavailable
+    predicates = [
+        sql.SQL("""($1::text = '' OR pg_catalog.strpos(
+            pg_catalog.lower(CAST(source_row AS text)), pg_catalog.lower($1::text)
+        ) > 0)""")
+    ]
+    parameters = [query]
+    if column_filter is not None:
+        column = _column_identifier(columns, column_filter.column)
+        if column_filter.operator == "exact":
+            if len(column_filter.value) > MAX_FILTER_VALUE or "\x00" in column_filter.value:
+                raise ReaderUnavailable
+            predicates.append(sql.SQL("CAST({} AS text) = $2::text").format(column))
+            parameters.append(column_filter.value)
+        elif column_filter.operator == "null":
+            predicates.append(sql.SQL("{} IS NULL").format(column))
+        elif column_filter.operator == "not_null":
+            predicates.append(sql.SQL("{} IS NOT NULL").format(column))
+        else:
+            raise ReaderUnavailable
+    return sql.SQL(" AND ").join(predicates), parameters
+
+
+def _row_statement(
+    relation: dict,
+    selected: tuple[ReaderColumn, ...],
+    sort: str,
+    descending: bool,
+    condition,
+    parameter_count: int,
+):
     chosen = next((column for column in selected if column.name == sort), None)
     if sort and chosen is None:
         raise ReaderUnavailable
@@ -262,11 +310,9 @@ def _row_statement(relation: dict, selected: tuple[ReaderColumn, ...], sort: str
             """
         SELECT {projection}
         FROM {relation} AS source_row
-        WHERE ($1::text = '' OR pg_catalog.strpos(
-            pg_catalog.lower(CAST(source_row AS text)), pg_catalog.lower($1::text)
-        ) > 0)
+        WHERE {condition}
         ORDER BY {ordering}
-        LIMIT $2::int OFFSET $3::bigint
+        LIMIT {limit} OFFSET {offset}
         """
         )
         .format(
@@ -277,7 +323,10 @@ def _row_statement(relation: dict, selected: tuple[ReaderColumn, ...], sort: str
                 for column in selected
             ),
             relation=sql.Identifier(relation["schema"], relation["name"]),
+            condition=condition,
             ordering=sql.SQL(", ").join(order),
+            limit=sql.SQL("$" + f"{parameter_count + 1}::int"),
+            offset=sql.SQL("$" + f"{parameter_count + 2}::bigint"),
         )
         .as_string()
     )
@@ -293,19 +342,19 @@ def read_page(
     descending: bool,
     page: int,
     page_size: int,
+    column_filter: RowFilter | None = None,
 ) -> ReaderPage:
     if (
         not selected
-        or len(query) > MAX_SEARCH_LENGTH
-        or "\x00" in query
         or type(page) is not int
         or not 1 <= page <= MAX_PAGE
         or page_size not in PAGE_SIZES
     ):
         raise ReaderUnavailable
     relation = _relation(project_key, relation_key)
-    statement = _row_statement(relation, selected, sort, descending)
-    result = _query(project_key, statement, [query, page_size + 1, (page - 1) * page_size])
+    condition, parameters = _row_filter(selected, query, column_filter)
+    statement = _row_statement(relation, selected, sort, descending, condition, len(parameters))
+    result = _query(project_key, statement, [*parameters, page_size + 1, (page - 1) * page_size])
     expected = {column.name for column in selected}
     if len(result) > page_size + 1 or any(
         row.keys() != expected
@@ -317,3 +366,88 @@ def read_page(
         rows=tuple(tuple(row[column.name] for column in selected) for row in result[:page_size]),
         has_next=page < MAX_PAGE and len(result) > page_size,
     )
+
+
+def distinct_values(project_key, relation_key, columns, column_name):
+    relation = _relation(project_key, relation_key)
+    column = _column_identifier(columns, column_name)
+    statement = sql.SQL("""
+        SELECT DISTINCT CAST({column} AS text) COLLATE "C" AS value
+        FROM {relation} AS source_row
+        WHERE {column} IS NOT NULL AND pg_catalog.length(CAST({column} AS text)) <= $1::int
+        ORDER BY value LIMIT $2::int
+    """).format(
+        column=column,
+        relation=sql.Identifier(relation["schema"], relation["name"]),
+    )
+    rows = _query(
+        project_key,
+        statement.as_string(),
+        [MAX_FILTER_VALUE, DISTINCT_LIMIT + 1],
+        timeout=5,
+    )
+    values = [row.get("value") for row in rows]
+    if len(values) > DISTINCT_LIMIT + 1 or any(
+        not isinstance(value, str) or len(value) > MAX_FILTER_VALUE for value in values
+    ):
+        raise ReaderUnavailable
+    return {"values": values[:DISTINCT_LIMIT], "more": len(values) > DISTINCT_LIMIT}
+
+
+_ESTIMATE_QUERY = """
+    SELECT CASE WHEN c.reltuples >= 0 THEN c.reltuples::bigint END AS estimate
+    FROM pg_catalog.pg_class AS c
+    JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+    WHERE n.nspname = $1::text AND c.relname = $2::text AND c.relkind::text = $3::text
+"""
+
+
+def _count_value(value, estimate=None):
+    if type(value) is int and 0 <= value <= COUNT_LIMIT:
+        return {"value": value, "kind": "exact"}
+    if type(estimate) is int and estimate >= 0 and (value is None or estimate >= value):
+        return {"value": estimate, "kind": "estimate"}
+    if type(value) is int and value == COUNT_LIMIT + 1:
+        return {"value": value, "kind": "at_least"}
+    return None
+
+
+def row_counts(project_key, relation_key, columns, *, query, column_filter):
+    relation = _relation(project_key, relation_key)
+    source = sql.Identifier(relation["schema"], relation["name"])
+    total = sql.SQL(
+        "(SELECT pg_catalog.count(*) FROM (SELECT 1 FROM {} LIMIT {}) AS bounded_total)"
+    ).format(source, sql.Literal(COUNT_LIMIT + 1))
+    # Report a lower bound beyond the scan budget rather than presenting it as exact.
+    parameters = []
+    matches = sql.SQL("NULL::bigint")
+    if query or column_filter is not None:
+        condition, parameters = _row_filter(columns, query, column_filter)
+        matches = sql.SQL(
+            "(SELECT pg_catalog.count(*) FROM "
+            "(SELECT 1 FROM {} AS source_row WHERE {} LIMIT {}) AS bounded_matches)"
+        ).format(source, condition, sql.Literal(COUNT_LIMIT + 1))
+    statement = sql.SQL("SELECT {} AS total, {} AS matches").format(total, matches)
+    try:
+        rows = _query(project_key, statement.as_string(), parameters, timeout=5)
+    except ReaderUnavailable:
+        rows = []
+    result = rows[0] if len(rows) == 1 else {}
+    raw_total = result.get("total")
+    estimate = None
+    if raw_total is None or raw_total == COUNT_LIMIT + 1:
+        try:
+            estimates = _query(
+                project_key,
+                _ESTIMATE_QUERY,
+                [relation["schema"], relation["name"], relation["kind"]],
+                timeout=3,
+            )
+        except ReaderUnavailable:
+            estimates = []
+        if len(estimates) == 1:
+            estimate = estimates[0].get("estimate")
+    return {
+        "total": _count_value(raw_total, estimate),
+        "matches": _count_value(result.get("matches")),
+    }

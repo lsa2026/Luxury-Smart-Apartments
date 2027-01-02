@@ -482,3 +482,21 @@ class ContactAIDraft(models.Model):
 
     def __str__(self):
         return f"Contact draft {self.pk}"
+
+
+class OwnerSupabaseFavorite(models.Model):
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    project_key = models.SlugField(max_length=128)
+    relation_key = models.SlugField(max_length=128)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["owner", "project_key", "relation_key"],
+                name="owner_supabase_favorite_unique",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.project_key}/{self.relation_key}"
