@@ -404,3 +404,170 @@ def test_catalog_rejects_packed_rows_and_relations_with_injected_identifiers():
             reader._decode_catalog(base64.urlsafe_b64encode(json.dumps(bad).encode()).decode())
     with override_settings(OWNER_SUPABASE_READER_PROJECTS='{"messages":"wrong.host.com/path"}'):
         assert not reader.reader_configured("messages")
+
+
+def test_favorites_are_saved_per_owner_and_separate_matching_relation_names():
+    client = google_callback()
+    second_project = [
+        "mail",
+        "مشروع آخر",
+        True,
+        [["s02-reminders", "other_schema", "sample_reminders", "v"]],
+    ]
+    catalog = base64.urlsafe_b64encode(
+        json.dumps([*TEST_CATALOG, second_project]).encode()
+    ).decode()
+    other_relation = reverse("owner_supabase_relation", args=["mail", "s02-reminders"])
+    with override_settings(OWNER_SUPABASE_READER_CATALOG=catalog):
+        for url in (reminder_url(), reminder_url(), other_relation):
+            answer = client.post(url, {"intent": "favorite", "favorite": "yes"})
+            assert answer.status_code == 302
+
+        refreshed = Client()
+        refreshed.cookies = client.cookies
+        page = refreshed.get(reverse("owner_supabase_reader"))
+        body = page.content.decode()
+        section = body.split('id="supabase-favorites-title"', 1)[1].split("</section>", 1)[0]
+        assert section.count("test_projections.sample_reminders") == 1
+        assert section.count("other_schema.sample_reminders") == 1
+        assert "مشروع آخر" in section
+
+        client.post(reminder_url(), {"intent": "favorite", "favorite": "no"})
+        section = refreshed.get(reverse("owner_supabase_reader")).content.decode()
+        section = section.split('id="supabase-favorites-title"', 1)[1].split("</section>", 1)[0]
+        assert "test_projections.sample_reminders" not in section
+        assert "other_schema.sample_reminders" in section
+
+
+def test_favorites_and_row_tools_reject_manager_access():
+    from apps.core.models import OwnerSupabaseFavorite
+
+    manager_email = "favorite-manager@example.test"
+    OperationsManager.objects.create(email=manager_email, full_operations=True)
+    client = google_callback(manager_email, subject="favorite-manager")
+    with patch.object(reader, "_query") as provider:
+        for intent, fields in (
+            ("favorite", {"favorite": "yes"}),
+            ("stats", {}),
+            ("values", {"column": "state"}),
+        ):
+            assert client.post(reminder_url(), {"intent": intent, **fields}).status_code == 403
+        provider.assert_not_called()
+    assert not OwnerSupabaseFavorite.objects.exists()
+
+
+@pytest.mark.parametrize(("form", "size"), [({}, 100), ({"size": 200}, 200), ({"size": 25}, 25)])
+def test_row_page_default_and_available_large_sizes(form, size):
+    client = google_callback()
+    columns = (reader.ReaderColumn("state", "text", False, True),)
+    with (
+        patch.object(reader, "columns", return_value=columns),
+        patch.object(reader, "read_page", return_value=reader.ReaderPage((), False)) as page,
+    ):
+        result = client.get(reminder_url(), form)
+        assert result.status_code == 200
+        assert page.call_args.kwargs["page_size"] == size
+        assert b'value="200"' in result.content
+
+
+def test_exact_column_filter_is_bound_before_page_and_can_be_removed():
+    client = google_callback()
+    columns = (reader.ReaderColumn("state", "text", False, True),)
+    sql_values = []
+    with (
+        patch.object(reader, "columns", return_value=columns),
+        patch.object(reader, "_query", return_value=[{"state": "waiting"}]) as query,
+    ):
+        fields = {
+            "intent": "browse",
+            "column": "state",
+            "operator": "exact",
+            "value": "waiting",
+            "page": 2,
+        }
+        assert client.post(reminder_url(), fields).status_code == 200
+        _, statement, parameters = query.call_args.args
+        assert 'CAST("source_row"."state" AS text) = $2::text' in statement
+        assert statement.index("= $2::text") < statement.index("LIMIT")
+        assert parameters == ["", "waiting", 101, 100]
+        sql_values.extend(parameters)
+        assert client.post(reminder_url(), {**fields, "clear": 1}).status_code == 200
+        assert query.call_args.args[-1] == ["", 101, 0]
+        assert (
+            client.post(reminder_url(), {**fields, "column": "injected_column"}).status_code == 400
+        )
+    assert "waiting" in sql_values
+
+
+@pytest.mark.parametrize(
+    ("operator", "sql_operator"), [("null", "IS NULL"), ("not_null", "IS NOT NULL")]
+)
+def test_null_filters_keep_values_out_of_the_statement(operator, sql_operator):
+    columns = (reader.ReaderColumn("state", "text", False, True),)
+    with patch.object(reader, "_query", return_value=[]) as query:
+        reader.read_page(
+            "messages",
+            "s02-reminders",
+            columns,
+            query="",
+            sort="",
+            descending=False,
+            page=1,
+            page_size=100,
+            column_filter=reader.RowFilter("state", operator, "unused"),
+        )
+    assert f'"source_row"."state" {sql_operator}' in query.call_args.args[1]
+    assert query.call_args.args[2] == ["", 101, 0]
+
+
+def test_distinct_values_and_stats_only_for_valid_columns_with_same_filter():
+    client = google_callback()
+    columns = (reader.ReaderColumn("state", "text", False, True),)
+    with (
+        patch.object(reader, "columns", return_value=columns),
+        patch.object(reader, "_query") as query,
+    ):
+        query.return_value = [{"value": value} for value in ("cancelled", "complete", "waiting")]
+        values = client.post(reminder_url(), {"intent": "values", "column": "state"})
+        assert values.json() == {"values": ["cancelled", "complete", "waiting"], "more": False}
+        assert "SELECT DISTINCT" in query.call_args.args[1]
+        assert "no-store" in values["Cache-Control"]
+        query.reset_mock()
+        assert (
+            client.post(reminder_url(), {"intent": "values", "column": "invented"}).status_code
+            == 400
+        )
+        query.assert_not_called()
+        query.return_value = [{"total": 1750, "matches": 130}]
+        count = client.post(
+            reminder_url(),
+            {"intent": "stats", "column": "state", "operator": "exact", "value": "waiting"},
+        )
+        assert count.json() == {
+            "total": {"value": 1750, "kind": "exact"},
+            "matches": {"value": 130, "kind": "exact"},
+        }
+        assert query.call_args.args[-1] == ["", "waiting"]
+
+
+def test_counts_make_estimates_and_lower_bounds_explicit():
+    columns = (reader.ReaderColumn("state", "text", False, True),)
+    with patch.object(
+        reader,
+        "_query",
+        side_effect=[
+            [{"total": reader.COUNT_LIMIT + 1, "matches": reader.COUNT_LIMIT + 1}],
+            [{"estimate": 100_000}],
+        ],
+    ):
+        counts = reader.row_counts(
+            "messages",
+            "s02-reminders",
+            columns,
+            query="",
+            column_filter=reader.RowFilter("state", "exact", "waiting"),
+        )
+    assert counts == {
+        "total": {"value": 100_000, "kind": "estimate"},
+        "matches": {"value": reader.COUNT_LIMIT + 1, "kind": "at_least"},
+    }
